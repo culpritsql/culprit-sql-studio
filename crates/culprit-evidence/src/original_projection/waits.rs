@@ -3,11 +3,14 @@
 use super::{OriginalProjection, invalid};
 use culprit_model::{
     Result,
-    derived_diagnosis::{CollectedAnalysisLimit, CollectedAnalysisLimitation, runtime::window::admit_limit},
+    derived_diagnosis::{
+        CollectedAnalysisLimit, CollectedAnalysisLimitation,
+        runtime::{CountedWaits, window::admit_limit},
+    },
     locate_error,
     runtime_measurement::WaitMeasurement,
     waits::{QueryWaitCoverage, RecordedWait, WaitClass, WaitStat, WaitSum, compare_wait_duration},
-    workload::{QueryStat, RecordedWaits},
+    workload::{QueryStat, RecordedWaits, family::UnreadWork, share::WorkMeasure},
 };
 use culprit_protocol::{
     ExportedRecord, TelemetryStream,
@@ -60,23 +63,35 @@ impl<'a> WaitProjection<'a> {
 
     /// What the source recorded for all statements together, to say how much of it one statement has. That share is also
     /// right when waits weren't captured all the time, because this leaves out every statement's waits alike. `None`
-    /// when a row is missing or can't be counted.
-    pub fn recorded<'r>(&self, rows: impl IntoIterator<Item = &'r WaitMeasurement>) -> Option<RecordedWaits> {
+    /// when a row is missing or can't be counted. A row without its number only withholds its own kind of wait.
+    pub fn recorded<'r>(&self, rows: impl IntoIterator<Item = &'r WaitMeasurement>) -> Option<CountedWaits> {
         let semantics =
             self.semantics.filter(|meaning| self.all_read && meaning.capture != WaitCaptureState::Unavailable)?;
         let mut known = BTreeMap::<WaitClass, WaitTotal>::new();
         let mut unassigned = WaitTotal::default();
+        let mut unread = BTreeMap::<WaitClass, u32>::new();
         for row in rows {
             let total = match semantics.categories.get(&row.category)?.disposition {
                 WaitDisposition::Ignore => continue,
+                WaitDisposition::Analyze(class) if row.total.is_none() => {
+                    row.key.references.is_resolved().then_some(())?;
+                    *unread.entry(class).or_default() += 1;
+                    continue;
+                }
                 WaitDisposition::Unknown => &mut unassigned,
                 WaitDisposition::Analyze(class) => known.entry(class).or_default(),
             };
             (total.add(row.total.as_ref()?, row.unit) && row.key.references.is_resolved()).then_some(())?;
         }
-        Some(RecordedWaits {
-            known_ms: known.into_iter().map(|(class, total)| (class, total.observed_ms())).collect(),
-            unassigned_ms: unassigned.observed_ms(),
+        let known_ms: BTreeMap<_, _> = known.into_iter().map(|(class, total)| (class, total.observed_ms())).collect();
+        let unread = unread.into_iter().map(|(class, rows)| UnreadWork {
+            measure: WorkMeasure::Wait { class },
+            rows,
+            known: known_ms.get(&class).copied().unwrap_or(0.0),
+        });
+        Some(CountedWaits {
+            unread: unread.collect(),
+            recorded: RecordedWaits { known_ms, unassigned_ms: unassigned.observed_ms() },
         })
     }
 

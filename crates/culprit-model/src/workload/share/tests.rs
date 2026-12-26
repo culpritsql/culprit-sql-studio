@@ -108,6 +108,20 @@ fn there_is_no_share_of_nothing_or_of_something_unknown() {
 }
 
 #[test]
+fn a_share_of_a_whole_without_some_numbers_says_how_many_rows_are_missing() {
+    let missing = |measure| crate::workload::family::UnreadWork { measure, rows: 2, known: 4_900.0 };
+    let mut one = hours(&HOURS[..2]);
+    assert_eq!(share(&one, LOCKS).unwrap().whole_unread, None);
+    one.whole[0].work.unread = vec![missing(LOCKS)];
+    let part = share(&one, LOCKS).unwrap();
+    assert_eq!((part.own, part.whole, part.whole_unread), (11_542.0, 4_900.0 + 6_823.0, Some(2)));
+    assert_eq!(share(&one, WorkMeasure::Calls).unwrap().whole_unread, None, "only this kind of work");
+    assert!(!one.knows(LOCKS), "nobody can say that no other statement did more");
+    one.statements[0].members[0].periods[0].work.unread = vec![missing(LOCKS)];
+    assert_eq!(share(&one, LOCKS), None, "nobody knows how much its own part is");
+}
+
+#[test]
 fn a_share_keeps_what_limits_it() {
     let mut one = hours(&HOURS[..1]);
     one.statements[0].also_in_callers = true;
@@ -132,6 +146,7 @@ fn an_impossible_share_is_refused() {
     assert!(!valid(|share| (share.own, share.whole) = (0.0, 0.0)));
     assert!(!valid(|share| share.whole = f64::INFINITY));
     assert!(!valid(|share| share.periods = 0));
+    assert!(valid(|share| share.whole_unread = Some(1)) && !valid(|share| share.whole_unread = Some(0)));
     assert!(!valid(|share| share.periods = share.expected_periods + 1));
     assert!(valid(|share| share.calls = None));
     assert!(!valid(|share| share.calls = Some(-1.0)));

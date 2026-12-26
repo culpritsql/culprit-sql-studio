@@ -11007,6 +11007,7 @@
   "view.case.impact.lost": "The source can have lost a part of its counts. The real amounts can be higher, and the share can differ.",
   "view.case.impact.periods": "Only {read} of the {all} intervals in this time were read.",
   "view.case.impact.share": "From {from} until {until} it had {share} {of} ({own} of {whole}).",
+  "view.case.impact.unread": "{n, plural, one {One row has} other {{count} rows have}} no usable number for this. So the whole is at least this much, and the share can be smaller.",
   "view.case.impact.waited": "At {at}, {least, select, yes {at least } other {}}{n, plural, one {{count} request} other {{count} requests}} waited.",
   "view.case.limit.one_look": "This is one look at the server. It can't say how often this happens.",
   "view.case.limit.one_scan": "One scan has only the totals of the whole time that it covers. It can't say when most of it happened.",

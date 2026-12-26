@@ -103,6 +103,7 @@ fn work_adds_up_and_stays_unknown_or_a_lower_bound_when_one_part_is() {
         failed_calls: Some(1.0),
         cpu_ms: Some(1.0),
         totals: locks(ms),
+        unread: Vec::new(),
     };
     let mut sum = RecordedWork::nothing();
     sum.add(&part(4.0));
@@ -135,6 +136,52 @@ fn of_two_amounts_the_larger_one_of_each_kind_is_kept() {
     assert_eq!(highest, work(7.0, 9.0, &[(WaitClass::Lock, 3.0), (WaitClass::Io, 5.0)]));
     highest.raise_to(&RecordedWork { elapsed_ms: None, ..work(8.0, 0.0, &[]) });
     assert_eq!((highest.calls, highest.elapsed_ms), (8.0, None), "the unknown one can be larger");
+}
+
+#[test]
+fn work_with_rows_without_a_number_says_how_many_and_what_the_others_did() {
+    let lock = WorkMeasure::Wait { class: WaitClass::Lock };
+    let unread = |measure, rows, known| UnreadWork { measure, rows, known };
+    let waits = |ms| RecordedWaits { known_ms: [(WaitClass::Lock, ms)].into(), unassigned_ms: 0.0 };
+    let known = RecordedWork {
+        calls: 1.0,
+        elapsed_ms: Some(30.0),
+        totals: RecordedTotals { waits: Some(waits(4.0)), ..RecordedTotals::nothing() },
+        ..RecordedWork::nothing()
+    };
+    let partly = RecordedWork {
+        elapsed_ms: None,
+        unread: vec![unread(WorkMeasure::Elapsed, 1, 20.0), unread(lock, 2, 4.0)],
+        ..known.clone()
+    };
+    for (one, other) in [(&known, &partly), (&partly, &known)] {
+        let mut sum = one.clone();
+        sum.add(other);
+        assert_eq!(sum.unread, [unread(WorkMeasure::Elapsed, 1, 50.0), unread(lock, 2, 8.0)]);
+        assert_eq!((sum.amount(WorkMeasure::Elapsed), sum.amount(lock)), (None, None));
+        assert_eq!((sum.amount(WorkMeasure::Cpu), sum.is_valid()), (Some(0.0), true));
+        let mut highest = one.clone();
+        highest.raise_to(other);
+        assert_eq!(highest.at_least(WorkMeasure::Elapsed), Some(unread(WorkMeasure::Elapsed, 1, 30.0)));
+        assert_eq!(highest.amount(lock), None, "the one without a number can have waited longest");
+    }
+    let mut both = partly.clone();
+    both.add(&partly);
+    assert_eq!(both.unread, [unread(WorkMeasure::Elapsed, 2, 40.0), unread(lock, 4, 8.0)]);
+    let nowhere = RecordedWork { elapsed_ms: None, totals: RecordedTotals::default(), ..known };
+    both.add(&nowhere);
+    assert_eq!((&both.unread[..], both.elapsed_ms, both.amount(lock)), (&[][..], None, None));
+}
+
+#[test]
+fn a_list_of_missing_numbers_names_each_measure_once() {
+    let valid = |unread| RecordedWork { elapsed_ms: None, cpu_ms: None, unread, ..RecordedWork::nothing() }.is_valid();
+    let one = |measure| UnreadWork { measure, rows: 1, known: 0.0 };
+    let (elapsed, cpu) = (one(WorkMeasure::Elapsed), one(WorkMeasure::Cpu));
+    assert!(valid(vec![elapsed, cpu]));
+    assert!(!valid(vec![cpu, elapsed]) && !valid(vec![cpu, cpu]));
+    assert!(!valid(vec![UnreadWork { rows: 0, ..cpu }]));
+    assert!(!valid(vec![UnreadWork { known: -1.0, ..cpu }]) && !valid(vec![UnreadWork { known: f64::NAN, ..cpu }]));
 }
 
 #[test]

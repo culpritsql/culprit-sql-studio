@@ -102,7 +102,13 @@ fn recorded_share(share: &RecordedShare) -> Vec<Message> {
     let read = (share.periods < share.expected_periods).then(|| {
         message!("view.case.impact.periods", read = count(share.periods), all = count(share.expected_periods))
     });
-    std::iter::once(had).chain(calls).chain(read).collect()
+    std::iter::once(had).chain(calls).chain(read).chain(whole_unread(share)).collect()
+}
+
+/// Why a share can be smaller than it says: some rows of the source aren't in the whole.
+pub fn whole_unread(share: &RecordedShare) -> Option<Message> {
+    let rows = share.whole_unread?;
+    Some(message!("view.case.impact.unread", n = rows, count = MessageValue::Count(f64::from(rows))))
 }
 
 fn waiting(waiting: &DerivedWaiting) -> Vec<Message> {

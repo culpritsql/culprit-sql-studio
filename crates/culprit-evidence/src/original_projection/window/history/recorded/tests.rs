@@ -111,7 +111,8 @@ impl Hour {
         let rows = self.runtime.iter().map(Measurement::Runtime).chain(self.waits.iter().map(Measurement::Wait));
         recorded(whole(), rows, resolve, MeasurementRules::default(), |rows| {
             let ms = rows.iter().filter_map(|row| row.total.as_ref()?.exact_real()).sum();
-            Some(RecordedWaits { known_ms: [(WaitClass::Lock, ms)].into(), unassigned_ms: 0.0 })
+            let recorded = RecordedWaits { known_ms: [(WaitClass::Lock, ms)].into(), unassigned_ms: 0.0 };
+            Some(CountedWaits { recorded, unread: Vec::new() })
         })
         .unwrap()
     }

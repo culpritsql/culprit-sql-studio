@@ -217,7 +217,9 @@ function waitingWords({ observed_at: at, requests, at_least, longest_ms }: Deriv
 }
 
 /** A share always stands with both amounts, because a large part of very little is little. */
-function shareWords({ measure, own, whole, from, until, calls, periods, expected_periods }: RecordedShare): string[] {
+function shareWords({
+  measure, own, whole, whole_unread: unread, from, until, calls, periods, expected_periods,
+}: RecordedShare): string[] {
   const amount = AMOUNT[measure.kind];
   const of = t("check.work_share.of", { of: measure.kind === "wait" ? WAITED_FOR[measure.class] : WORK[measure.kind] });
   const had = t("view.case.impact.share", { from, until, share: percent(whole > 0 ? own / whole : 0), of, own: amount(own), whole: amount(whole) });
@@ -225,6 +227,7 @@ function shareWords({ measure, own, whole, from, until, calls, periods, expected
     had,
     ...(calls != null && calls > 0 ? [t("view.case.impact.calls", { calls: count(calls), each: amount(own / calls) })] : []),
     ...(periods < expected_periods ? [t("view.case.impact.periods", { read: count(periods), all: count(expected_periods) })] : []),
+    ...(unread ? [t("view.case.impact.unread", { n: unread, count: count(unread) })] : []),
   ];
 }
 

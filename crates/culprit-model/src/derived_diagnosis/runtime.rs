@@ -16,27 +16,33 @@ use crate::{
     statement_metrics::RunEnd,
     workload::{
         RecordedTotals, RecordedWaits, StatementOrigin, StatementTemporaryWork,
-        family::{RecordedWork, WorkExtent, longer},
+        family::{RecordedWork, UnreadWork, longer},
+        share::WorkMeasure,
     },
 };
-use std::collections::BTreeSet;
+use std::collections::{BTreeMap, BTreeSet};
 
 pub mod window;
 
 pub struct CapturedTotals {
     executions: u128,
-    time_ms: Option<f64>,
-    cpu_ms: Option<f64>,
-    longest_ms: Option<f64>,
-    longest_normal_ms: Option<f64>,
     failed: Option<u64>,
-    /// Waits are recorded on their own, so [`Self::with_waits`] supplies them.
-    recorded: RecordedTotals,
+    /// Without the runs, which are counted exactly above. Waits are recorded on their own, so [`Self::with_waits`]
+    /// supplies them.
+    work: RecordedWork,
     queries: BTreeSet<String>,
+}
+
+/// The waits of some statements. A kind of wait without all its numbers isn't known, but the others are.
+#[derive(Clone, Debug, PartialEq)]
+pub struct CountedWaits {
+    pub recorded: RecordedWaits,
+    pub unread: Vec<UnreadWork>,
 }
 
 pub struct RuntimeDenominator {
     pub executions: f64,
+    /// At least that much, if some rows had no number for it.
     pub time_ms: f64,
     pub cpu_ms: Option<f64>,
     pub query_count: f64,
@@ -59,14 +65,11 @@ impl CapturedTotals {
         let recorded = RecordedTotals { waits: None, planning_ms: None, io_ms: None, ..RecordedTotals::nothing() };
         let mut totals = Self {
             executions: 0,
-            time_ms: Some(0.0),
-            cpu_ms: Some(0.0),
-            longest_ms: Some(0.0),
-            longest_normal_ms: Some(0.0),
             failed: Some(0),
-            recorded,
+            work: RecordedWork { totals: recorded, ..RecordedWork::nothing() },
             queries: BTreeSet::new(),
         };
+        let mut unread = UnreadNumbers::default();
         for row in rows {
             if origin(&row.key.references)?.is_some_and(StatementOrigin::excludes_application_work) {
                 continue;
@@ -82,38 +85,47 @@ impl CapturedTotals {
             if !valid_bounds(row, interval)? {
                 return Ok(None);
             }
-            totals.time_ms = optional_total(totals.time_ms, row.metric(&RuntimeMetricKey::Duration), n, milliseconds);
-            totals.cpu_ms = optional_total(totals.cpu_ms, row.metric(&RuntimeMetricKey::CpuTime), n, milliseconds);
+            let work = &mut totals.work;
+            unread.rows = unread.rows.saturating_add(1);
+            let (duration, cpu) = (row.metric(&RuntimeMetricKey::Duration), row.metric(&RuntimeMetricKey::CpuTime));
+            unread.add(WorkMeasure::Elapsed, &mut work.elapsed_ms, duration, n, milliseconds);
+            unread.add(WorkMeasure::Cpu, &mut work.cpu_ms, cpu, n, milliseconds);
             let longest_run = longest(row.metric(&RuntimeMetricKey::Duration));
-            totals.longest_ms = longer(totals.longest_ms, longest_run);
+            work.longest_ms = longer(work.longest_ms, longest_run);
             match rules.run_end(&row.key.native) {
-                Some(RunEnd::Normal) => totals.longest_normal_ms = longer(totals.longest_normal_ms, longest_run),
+                Some(RunEnd::Normal) => work.longest_normal_ms = longer(work.longest_normal_ms, longest_run),
                 Some(RunEnd::Failed) => totals.failed = totals.failed.and_then(|failed| failed.checked_add(n)),
-                None => (totals.longest_normal_ms, totals.failed) = (None, None),
+                None => (work.longest_normal_ms, totals.failed) = (None, None),
             }
-            let recorded = &mut totals.recorded;
+            let recorded = &mut work.totals;
             let pages = |value, unit| rules.count(value, unit);
             let (logical, physical) =
                 (row.metric(&RuntimeMetricKey::LogicalReads), row.metric(&RuntimeMetricKey::PhysicalReads));
-            recorded.rows = optional_total(recorded.rows, row.metric(&RuntimeMetricKey::Rows), n, counted);
-            recorded.logical_reads = optional_total(recorded.logical_reads, logical, n, pages);
-            recorded.physical_reads = optional_total(recorded.physical_reads, physical, n, pages);
+            unread.add(WorkMeasure::Rows, &mut recorded.rows, row.metric(&RuntimeMetricKey::Rows), n, counted);
+            unread.add(WorkMeasure::LogicalReads, &mut recorded.logical_reads, logical, n, pages);
+            unread.add(WorkMeasure::PhysicalReads, &mut recorded.physical_reads, physical, n, pages);
             let (log, temporary) =
                 (row.metric(&RuntimeMetricKey::LogBytes), row.metric(&RuntimeMetricKey::TemporaryBlocksWritten));
-            recorded.log_bytes = optional_total(recorded.log_bytes, log, n, bytes);
-            recorded.temporary_bytes = optional_total(recorded.temporary_bytes, temporary, n, bytes);
+            unread.add(WorkMeasure::LogBytes, &mut recorded.log_bytes, log, n, bytes);
+            unread.add(WorkMeasure::TemporaryBytes, &mut recorded.temporary_bytes, temporary, n, bytes);
             let Some(query_id) = row.key.references.query.as_ref().and_then(|query| query.definition_id.as_deref())
             else {
                 return Ok(None);
             };
             totals.queries.insert(query_id.to_owned());
         }
+        totals.work.unread = unread.beside_known_ones();
         Ok(Some(totals))
     }
 
     /// The waits of the same statements, or `None` when they aren't all known.
-    pub fn with_waits(mut self, waits: Option<RecordedWaits>) -> Self {
-        self.recorded.waits = waits;
+    pub fn with_waits(mut self, waits: Option<CountedWaits>) -> Self {
+        let work = &mut self.work;
+        work.totals.waits = waits.map(|waits| {
+            work.unread.extend(waits.unread);
+            waits.recorded
+        });
+        work.unread.sort_by_key(|one| one.measure);
         self
     }
 
@@ -123,29 +135,24 @@ impl CapturedTotals {
 
     /// A time denominator may be unavailable even while the exact wire count survives.
     pub fn denominator(&self) -> Option<RuntimeDenominator> {
-        if self.executions > u128::from(MAX_EXACT_COUNT) {
-            return None;
-        }
+        let RecordedWork { calls, cpu_ms, mut totals, unread, .. } = self.work()?;
+        // Whoever takes these totals adds the kinds of waits up, so one that isn't all there withholds them.
+        totals.waits.take_if(|_| unread.iter().any(|one| matches!(one.measure, WorkMeasure::Wait { .. })));
         Some(RuntimeDenominator {
-            executions: self.executions as f64,
-            time_ms: self.time_ms?,
-            cpu_ms: self.cpu_ms,
+            executions: calls,
+            time_ms: self.work.at_least(WorkMeasure::Elapsed)?.known,
+            cpu_ms,
             query_count: self.queries.len() as f64,
-            recorded: self.recorded.clone(),
+            recorded: totals,
         })
     }
 
     /// The same as the work of these statements. `None` when there were too many runs to count exactly.
     pub fn work(&self) -> Option<RecordedWork> {
         (self.executions <= u128::from(MAX_EXACT_COUNT)).then(|| RecordedWork {
-            extent: WorkExtent::Exact,
             calls: self.executions as f64,
-            elapsed_ms: self.time_ms,
-            longest_ms: self.longest_ms,
-            longest_normal_ms: self.longest_normal_ms,
             failed_calls: self.failed.map(|failed| failed as f64),
-            cpu_ms: self.cpu_ms,
-            totals: self.recorded.clone(),
+            ..self.work.clone()
         })
     }
 
@@ -155,12 +162,8 @@ impl CapturedTotals {
             .executions
             .checked_add(other.executions)
             .ok_or_else(|| locate_error!(DeliveryProblem::Integrity.error()))?;
-        self.time_ms = finite_sum(self.time_ms, other.time_ms);
-        self.cpu_ms = finite_sum(self.cpu_ms, other.cpu_ms);
-        self.longest_ms = longer(self.longest_ms, other.longest_ms);
-        self.longest_normal_ms = longer(self.longest_normal_ms, other.longest_normal_ms);
         self.failed = self.failed.zip(other.failed).and_then(|(own, other)| own.checked_add(other));
-        self.recorded.add(&other.recorded);
+        self.work.add(&other.work);
         self.queries.extend(other.queries);
         Ok(())
     }
@@ -173,8 +176,8 @@ impl CapturedTotals {
         CollectedQueryRuntimeTotals {
             executions: self.executions.to_string(),
             query_identities: self.queries.len().to_string(),
-            duration: time(self.time_ms),
-            cpu: time(self.cpu_ms),
+            duration: time(self.work.elapsed_ms),
+            cpu: time(self.work.cpu_ms),
         }
     }
 }
@@ -391,6 +394,41 @@ fn measured_period(
         ));
     }
     part
+}
+
+/// The rows of a source that have a measure without a number for it.
+#[derive(Default)]
+struct UnreadNumbers {
+    /// All rows with runs.
+    rows: u32,
+    of: BTreeMap<WorkMeasure, UnreadWork>,
+}
+
+impl UnreadNumbers {
+    /// Adds one row to a total. From the first row without a number on, the total is unknown, and what the others add up
+    /// to is kept here. A measure that a row doesn't have at all is one that the source doesn't have.
+    fn add(
+        &mut self,
+        measure: WorkMeasure,
+        total: &mut Option<f64>,
+        metric: Option<&RuntimeMetric>,
+        n: u64,
+        convert: impl Fn(f64, RuntimeMetricUnit) -> Option<f64>,
+    ) {
+        let has_number = metric.is_none_or(|metric| metric.average.is_some());
+        let known = self.of.get(&measure).map(|one| one.known).or(*total);
+        let known = if has_number { optional_total(known, metric, n, convert) } else { known };
+        let rows = self.of.remove(&measure).map_or(0, |one| one.rows).saturating_add(u32::from(!has_number));
+        *total = known.filter(|_| rows == 0);
+        if let Some(known) = known.filter(|_| rows > 0) {
+            self.of.insert(measure, UnreadWork { measure, rows, known });
+        }
+    }
+
+    /// Without the measures that no row has a number for. A source has such a column when its version doesn't fill it.
+    fn beside_known_ones(self) -> Vec<UnreadWork> {
+        self.of.into_values().filter(|one| one.rows < self.rows).collect()
+    }
 }
 
 fn optional_total(

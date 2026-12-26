@@ -3,7 +3,7 @@ use culprit_model::{
     NativeIdentity, NativeQueryIdentity, WaitClass,
     workload::{
         RecordedTotals, RecordedWaits,
-        family::{FamilyBasis, FamilyMember, RecordedPeriod, StatementFamily, StatementId, WorkExtent},
+        family::{FamilyBasis, FamilyMember, RecordedPeriod, StatementFamily, StatementId, UnreadWork, WorkExtent},
         share::OmittedStatements,
     },
 };
@@ -82,6 +82,23 @@ fn read(query_ids: QueryIdGeneration, input: &[u8]) -> ReadInterval {
 
 pub(in crate::ledger) const FROM: &str = "2030-05-06T04:00:00Z";
 pub(in crate::ledger) const UNTIL: &str = "2030-05-06T05:00:00Z";
+
+#[test]
+fn an_hour_with_a_row_without_a_number_was_not_measured_by_this_number() {
+    let lock = WorkMeasure::Wait { class: WaitClass::Lock };
+    let measured = |missing: Option<WorkMeasure>| {
+        let mut ranked = ranked(FROM, UNTIL, None);
+        ranked.whole[0].work.unread =
+            missing.map(|measure| UnreadWork { measure, rows: 1, known: 30.0 }).into_iter().collect();
+        let page = page(&ranked).unwrap();
+        assert!(page.is_valid() && page.is_whole(), "the hour itself was read");
+        [WorkMeasure::Elapsed, lock, WorkMeasure::Calls]
+            .map(|measure| page.measured.contains(&LedgerMeasure::Work(measure)))
+    };
+    assert_eq!(measured(None), [true, true, true]);
+    assert_eq!(measured(Some(WorkMeasure::Elapsed)), [false, true, true]);
+    assert_eq!(measured(Some(lock)), [true, false, true]);
+}
 
 #[test]
 fn a_closed_hour_has_the_work_of_each_statement_and_of_the_database() {

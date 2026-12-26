@@ -60,6 +60,9 @@ impl WorkMeasure {
 impl RecordedWork {
     /// `None` when it isn't known. A kind of wait that nobody recorded is zero when all waits are known.
     pub fn amount(&self, measure: WorkMeasure) -> Option<f64> {
+        if self.unread.iter().any(|one| one.measure == measure) {
+            return None;
+        }
         match measure {
             WorkMeasure::Elapsed => self.elapsed_ms,
             WorkMeasure::Cpu => self.cpu_ms,
@@ -98,6 +101,10 @@ pub struct RecordedShare {
     pub of: ShareOf,
     pub whole: f64,
     pub whole_extent: WorkExtent,
+    /// So many rows aren't in the whole, because they had no number that can be right. The share can be smaller then.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[ts(optional)]
+    pub whole_unread: Option<u32>,
     pub from: String,
     pub until: String,
     /// How many of the source's intervals are in both amounts, and how many there are between `from` and `until`.
@@ -211,6 +218,7 @@ impl RecordedShare {
             && (0.0..=self.whole).contains(&self.own)
             && self.whole > 0.0
             && (1..=self.expected_periods).contains(&self.periods)
+            && self.whole_unread != Some(0)
             && self.calls.is_none_or(|calls| calls.is_finite() && calls >= 0.0)
             && self.earlier.as_ref().is_none_or(EarlierHours::is_valid)
             && ObservationBounds::new(&self.from, &self.until).is_some_and(|bounds| bounds.has_positive_duration())
@@ -348,19 +356,22 @@ impl RankedStatements {
         }
     }
 
-    /// `None` when one of the two amounts isn't known, or when nobody did such work.
+    /// `None` when nobody did such work, or when the amount of the statement isn't known. If only some rows of the others
+    /// have no number, the whole is what the rest adds up to.
     pub fn share(&self, statement: &StatementFamily, measure: WorkMeasure) -> Option<RecordedShare> {
         let (first, last) = (self.whole.first()?, self.whole.last()?);
         let mut whole = RecordedWork::nothing();
         self.whole.iter().for_each(|period| whole.add(&period.work));
         let own = statement.work();
+        let of_all = whole.at_least(measure)?;
         let share = RecordedShare {
             measure,
             own: own.amount(measure)?,
             own_extent: own.extent,
             of: ShareOf::RecordedStatements,
-            whole: whole.amount(measure)?,
+            whole: of_all.known,
             whole_extent: whole.extent,
+            whole_unread: Some(of_all.rows).filter(|rows| *rows > 0),
             from: first.interval.from.clone(),
             until: last.interval.until.clone(),
             periods: self.whole.iter().map(|period| period.intervals).sum(),

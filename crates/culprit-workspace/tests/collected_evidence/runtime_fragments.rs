@@ -5,7 +5,7 @@ use culprit_evidence::analytical::evidence::EvidenceFamily;
 use culprit_model::derived_diagnosis::CollectedRuntimeTimeTotal;
 use culprit_model::{
     derived_diagnosis::CollectedAnalysisLimit,
-    runtime_measurement::{MeasurementValue, RuntimeMetricKey},
+    runtime_measurement::{MeasurementValue, NativeDefinitionReference, RuntimeMetricKey},
 };
 #[tokio::test]
 async fn unknown_duration_mean_keeps_exact_population_executions_and_original_endpoints_but_no_time_denominator() {
@@ -34,6 +34,37 @@ async fn unknown_duration_mean_keeps_exact_population_executions_and_original_en
     );
     assert!(report.entries[0].metrics[0].statistics[1].text.as_deref().unwrap().contains("9007199254740993"));
     assert_eq!(report.entries[1].native.native.qualifiers["execution_type"], "3");
+}
+#[tokio::test]
+async fn a_statement_without_a_run_time_leaves_the_hour_of_the_others_with_a_total_of_what_is_known() {
+    let (source, mut records) = query_runtime_fragment_evidence(true);
+    let mut definition = records.iter().find_map(|record| match record {
+        TelemetryRecord::QueryDefinition(query) => Some(query.clone()),
+        _ => None,
+    });
+    let other = definition.as_mut().unwrap();
+    other.identity.query_id = "native-query-18".into();
+    other.id = other.identity.definition_id(&source).unwrap();
+    let Some(TelemetryRecord::QueryRuntime(mut row)) = records.last().cloned() else { panic!("a runtime row") };
+    row.key.native.id = "original-runtime-of-the-other".into();
+    row.key.references.plan = None;
+    row.key.references.query =
+        Some(NativeDefinitionReference { native: other.identity.native(), definition_id: Some(other.id.clone()) });
+    row.executions = culprit_model::Counter::new(4);
+    records.insert(0, TelemetryRecord::QueryDefinition(other.clone()));
+    records.push(TelemetryRecord::QueryRuntime(row));
+    let fixture = Fixture::new(source, records).await;
+    let capture = fixture.read().await;
+    let analysis = crate::collected_evidence::analyze_capture(&capture, None).unwrap();
+    let result = &analysis.analyses[0];
+    let workload = result.workload.as_ref().unwrap();
+    assert_eq!(workload.queries.iter().map(|query| query.total_time_ms).collect::<Vec<_>>(), [4.0]);
+    // Of the first statement, three of the five runs have a time.
+    assert_eq!((workload.total_executions, workload.total_time_ms), (9.0, 7.0));
+    assert!(matches!(result.runtime_totals.as_ref().unwrap().duration, CollectedRuntimeTimeTotal::Incomplete));
+    let has = |reason| result.limitations.iter().any(|limit| limit.reason == reason);
+    assert!(has(CollectedAnalysisLimit::DurationUnavailable));
+    assert!(!has(CollectedAnalysisLimit::RuntimeDenominatorUnavailable));
 }
 #[tokio::test]
 async fn unrepresentable_native_count_keeps_exact_count_and_native_extrema_without_a_rounded_workload() {

@@ -6,7 +6,11 @@
 //!
 //! These types only hold what was found. `culprit-checks` decides which queries are one statement, and asks the engine
 //! what its hashes and keys mean.
-use super::{OneOfBoth, RecordedTotals, share::OmittedStatements, sum_of};
+use super::{
+    OneOfBoth, RecordedTotals,
+    share::{OmittedStatements, WorkMeasure},
+    sum_of,
+};
 use crate::{
     TelemetryInterval,
     identity::{NativePlanIdentity, NativeQueryIdentity},
@@ -60,6 +64,23 @@ pub struct RecordedWork {
     pub failed_calls: Option<f64>,
     pub cpu_ms: Option<f64>,
     pub totals: RecordedTotals,
+    /// The measures of which some rows of the source had no number that can be right. How much it was altogether isn't
+    /// known, so [`Self::amount`] has nothing for them.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    #[ts(as = "Option<Vec<UnreadWork>>", optional)]
+    pub unread: Vec<UnreadWork>,
+}
+
+/// A measure that a part of the rows has no number for.
+#[derive(Serialize, Deserialize, TS, Clone, Copy, Debug, PartialEq, crate::EngineOwners)]
+#[serde(deny_unknown_fields)]
+#[engine_owners(api = crate)]
+pub struct UnreadWork {
+    pub measure: WorkMeasure,
+    /// So many rows have none.
+    pub rows: u32,
+    /// What the other rows add up to. It was at least that much.
+    pub known: f64,
 }
 
 /// Whether the source can have lost a part of the work.
@@ -84,6 +105,7 @@ impl RecordedWork {
             failed_calls: Some(0.0),
             cpu_ms: Some(0.0),
             totals: RecordedTotals::nothing(),
+            unread: Vec::new(),
         }
     }
 
@@ -101,6 +123,7 @@ impl RecordedWork {
 
     /// Everything but the runs.
     fn combine(&mut self, other: &Self, both: OneOfBoth) {
+        self.unread = self.unread_of_both(other, both);
         let one = |own: Option<f64>, other: Option<f64>| both(own?, other?);
         self.extent = self.extent.max(other.extent);
         self.elapsed_ms = one(self.elapsed_ms, other.elapsed_ms);
@@ -111,6 +134,22 @@ impl RecordedWork {
         self.totals.combine(&other.totals, both);
     }
 
+    /// A measure that one of the two doesn't have at all isn't listed. Then the other one says nothing about both.
+    fn unread_of_both(&self, other: &Self, both: OneOfBoth) -> Vec<UnreadWork> {
+        let measures: BTreeSet<_> = self.unread.iter().chain(&other.unread).map(|one| one.measure).collect();
+        let together = measures.into_iter().filter_map(|measure| {
+            let (one, other) = (self.at_least(measure)?, other.at_least(measure)?);
+            Some(UnreadWork { rows: one.rows.saturating_add(other.rows), known: both(one.known, other.known)?, ..one })
+        });
+        together.collect()
+    }
+
+    /// What is certain of a measure, and how many rows can add to it. `None` when the source doesn't have the measure.
+    pub fn at_least(&self, measure: WorkMeasure) -> Option<UnreadWork> {
+        let unread = self.unread.iter().find(|one| one.measure == measure).copied();
+        unread.or_else(|| Some(UnreadWork { measure, rows: 0, known: self.amount(measure)? }))
+    }
+
     pub fn is_valid(&self) -> bool {
         self.calls.fract() == 0.0
             && (0.0..=MAX_EXACT_COUNT as f64).contains(&self.calls)
@@ -119,6 +158,8 @@ impl RecordedWork {
                 .into_iter()
                 .flatten()
                 .all(|ms| ms.is_finite() && ms >= 0.0)
+            && self.unread.is_sorted_by(|one, next| one.measure < next.measure)
+            && self.unread.iter().all(|one| one.rows > 0 && one.known.is_finite() && one.known >= 0.0)
     }
 }
 

@@ -6,7 +6,7 @@ use culprit_model::{
     profile::ReportingProfile,
     workload::{
         RecordedTotals, RecordedWaits,
-        family::RecordedWork,
+        family::{RecordedWork, UnreadWork},
         share::{EarlierHours, ShareOf},
     },
 };
@@ -47,6 +47,28 @@ fn a_statement_with_nearly_all_lock_waits_is_named_with_how_little_time_it_is() 
     assert!(finding.fix.as_ref().unwrap().summary.contains("doesn't say who held the locks"));
     let recorded = finding.facts.recorded_statement.as_ref().unwrap();
     assert_eq!((recorded.shares.len(), recorded.shares[0].own), (1, 4_849.0));
+}
+
+#[test]
+fn a_share_of_all_rows_that_have_a_number_says_how_many_have_none() {
+    let lock = WorkMeasure::Wait { class: WaitClass::Lock };
+    let unread = |measure, known| UnreadWork { measure, rows: 2, known };
+    let elsewhere = |unread| RecordedWork { unread, ..work(50_000.0, 1_240_205.0, 106.0) };
+    let summary = |unread| {
+        let scan = ScanFixture::healthy()
+            .query("update", UPDATE, |_| {})
+            .recorded_statement("0A", &[("update", work(1_014.0, 6_000.0, 4_849.0))])
+            .recorded_elsewhere(&elsewhere(unread));
+        let [finding] = &found(scan)[..] else { panic!("one finding") };
+        assert!(finding.title.contains("98% of all recorded lock waits"), "{}", finding.title);
+        finding.summary.clone()
+    };
+    let told = |summary: &str| summary.matches("2 rows have no usable number for this.").count();
+    assert_eq!(told(&summary(vec![])), 0);
+    assert_eq!(told(&summary(vec![unread(lock, 106.0)])), 1);
+    // The run time is only told beside the lock waits, and its whole can be larger too.
+    let both = summary(vec![unread(WorkMeasure::Elapsed, 1_240_205.0), unread(lock, 106.0)]);
+    assert_eq!(told(&both), 2, "{both}");
 }
 
 #[test]
@@ -228,6 +250,7 @@ fn day(measure: WorkMeasure, own: f64, whole: f64) -> RecordedShare {
         of: ShareOf::RecordedStatements,
         whole,
         whole_extent: WorkExtent::Exact,
+        whole_unread: None,
         from: "2026-10-11T04:00:00Z".into(),
         until: "2026-10-11T11:00:00Z".into(),
         periods: 6,

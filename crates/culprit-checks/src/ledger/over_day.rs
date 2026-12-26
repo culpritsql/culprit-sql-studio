@@ -39,6 +39,7 @@ pub(super) fn share_over_day(
         of: ShareOf::RecordedStatements,
         whole,
         whole_extent,
+        whole_unread: None,
         from: first.start()?.to_string(),
         until: last.end()?.to_string(),
         periods: u32::try_from(read.len()).ok()?,

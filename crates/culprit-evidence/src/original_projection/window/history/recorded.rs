@@ -3,12 +3,12 @@
 use super::{BoundDefinitions, Plan};
 use culprit_model::{
     Result,
-    derived_diagnosis::runtime::{CapturedTotals, MeasurementRules},
+    derived_diagnosis::runtime::{CapturedTotals, CountedWaits, MeasurementRules},
     identity::NativePlanIdentity,
     plan::DefinitionPayload,
     runtime_measurement::{RuntimeMeasurement, StatementReferences, WaitMeasurement},
     workload::{
-        RecordedWaits, StatementOrigin,
+        StatementOrigin,
         family::{RecordedInterval, RecordedPeriod, RecordedQuery, RecordedWork},
     },
 };
@@ -44,7 +44,7 @@ pub(super) fn recorded<'a, Pages: 'a>(
     measurements: impl IntoIterator<Item = Measurement<'a, Pages>>,
     resolve: impl Fn(&StatementReferences) -> Result<BoundDefinitions<'a>>,
     rules: MeasurementRules,
-    waits: impl Fn(Vec<&'a WaitMeasurement>) -> Option<RecordedWaits>,
+    waits: impl Fn(Vec<&'a WaitMeasurement>) -> Option<CountedWaits>,
 ) -> Result<Option<RecordedInterval<'a>>> {
     let mut queries = BTreeMap::<Option<&str>, QueryRows<'a, Pages>>::new();
     for measurement in measurements {

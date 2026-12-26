@@ -259,6 +259,7 @@ fn words(case: &WorkShare<'_>, handle: String) -> Words {
             each = amount(share.measure, each)
         ));
     }
+    summary.extend(whole_unread(share));
     // Most of the waits for locks can be very little of the time, and the title alone doesn't say that.
     let says_time = case.recorded.shares.iter().any(|share| share.measure == WorkMeasure::Elapsed);
     if let Some(time) = case.time.as_ref().filter(|_| !says_time) {
@@ -267,6 +268,7 @@ fn words(case: &WorkShare<'_>, handle: String) -> Words {
             time = format::duration(time.own),
             share = format::percent(time.ratio())
         ));
+        summary.extend(whole_unread(time));
     }
     summary.extend(whole_statement(&case.recorded, share.measure));
     if share.earlier.is_none() {
@@ -327,6 +329,7 @@ pub fn whole_statement(recorded: &FindingStatement, said: WorkMeasure) -> Vec<St
             own = own,
             whole = whole
         ));
+        sentences.extend(whole_unread(share));
     }
     for share in &recorded.over_day {
         let (own, whole) = amounts(share);
@@ -424,6 +427,10 @@ fn difference_words(difference: FamilyDifference) -> String {
         FamilyDifference::Nesting => "nesting",
     };
     t!("check.work_share.differs", what = what)
+}
+
+fn whole_unread(share: &RecordedShare) -> Option<String> {
+    crate::case::words::whole_unread(share).map(|words| words.render())
 }
 
 fn amounts(share: &RecordedShare) -> (String, String) {

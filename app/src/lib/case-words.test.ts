@@ -1,8 +1,9 @@
 import { expect, test } from "bun:test";
 import type { DerivedParticipant } from "../gen/DerivedParticipant";
 import type { DerivedStatement } from "../gen/DerivedStatement";
+import type { RecordedShare } from "../gen/RecordedShare";
 import { warehouseIncidentCase } from "../test/warehouse-incidents";
-import { gapWords, statementWords } from "./case-words";
+import { gapWords, impactWords, statementWords } from "./case-words";
 
 const participant = (): DerivedParticipant => structuredClone(warehouseIncidentCase().report.incidents[0]!.case.participants.entries[0]!);
 
@@ -29,4 +30,15 @@ test("a dispute names both statements and calls neither of them responsible", ()
   const words = statementWords(session.statements[0]!, session);
   expect(words).toContain("0xa1"); expect(words).toContain("0xb2");
   expect(words).toContain("At most one of them can be right."); expect(words).not.toContain("is responsible");
+});
+
+test("a share of all rows with a usable number says how many have none", () => {
+  const known: RecordedShare = {
+    measure: { kind: "elapsed" }, own: 600, own_extent: "exact", of: "recorded-statements", whole: 800, whole_extent: "exact",
+    from: "2030-05-06T04:00:00Z", until: "2030-05-06T05:00:00Z", periods: 1, expected_periods: 1, calls: null, also_in_callers: false, earlier: null,
+  };
+  const words = (share: RecordedShare) => impactWords({ score: 1, waiting: null, shares: [], over_day: [share] }).join(" ");
+  expect(words({ ...known, whole_unread: 3 })).toContain("3 rows have no usable number for this.");
+  expect(words({ ...known, whole_unread: 1 })).toContain("One row has no usable number for this.");
+  expect(words(known)).not.toContain("usable number");
 });

@@ -116,5 +116,6 @@ fn work(calls: f64, totals: &[StatementCounter], longest_ms: Option<f64>, extent
             io_ms: io_wait_ms(totals),
             waits: None,
         },
+        unread: Vec::new(),
     }
 }

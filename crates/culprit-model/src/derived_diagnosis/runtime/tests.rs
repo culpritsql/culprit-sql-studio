@@ -1,7 +1,7 @@
 use super::{
-    CapturedTotals, CollectedAnalysisLimit, CollectedRuntimeTimeTotal, MAX_EXACT_COUNT, MeasurementRules,
-    MeasurementValue, RuntimeMeasurement, RuntimeMetric, RuntimeMetricKey, RuntimeMetricUnit, RuntimeSummary,
-    StatementOrigin, StatementReferences, TelemetryInterval,
+    CapturedTotals, CollectedAnalysisLimit, CollectedRuntimeTimeTotal, CountedWaits, MAX_EXACT_COUNT, MeasurementRules,
+    MeasurementValue, RecordedWork, RuntimeMeasurement, RuntimeMetric, RuntimeMetricKey, RuntimeMetricUnit,
+    RuntimeSummary, StatementOrigin, StatementReferences, TelemetryInterval, UnreadWork, WorkMeasure,
 };
 use crate::{
     NativeIdentity, WaitClass,
@@ -90,6 +90,77 @@ fn a_precise_wire_count_outlives_the_workload_denominator() {
     assert!(RuntimeSummary::combine(parts).is_none());
     assert_eq!(RuntimeMetricUnit::Picoseconds.milliseconds(f64::from_bits(1)), None);
     assert_eq!(RuntimeMetricUnit::Picoseconds.milliseconds(0.0), Some(0.0));
+}
+
+/// The work of three rows, in milliseconds. `None` is a row whose number can't be right.
+fn work_of(means: [Option<f64>; 3]) -> RecordedWork {
+    let rows = means.map(|mean| {
+        let mut row = fragment("normal run", 2, 1.0);
+        row.metrics[0].average = mean;
+        row.metrics.push(RuntimeMetric::average(RuntimeMetricKey::CpuTime, RuntimeMetricUnit::Milliseconds, 3.0));
+        row
+    });
+    let totals = CapturedTotals::from_measurements(&interval(), &rows, RULES, |_| Ok(None)).unwrap().unwrap();
+    let work = totals.work().unwrap();
+    let known = work.at_least(WorkMeasure::Elapsed).map(|elapsed| elapsed.known);
+    assert_eq!(totals.denominator().map(|whole| whole.time_ms), known);
+    let is_complete = matches!(totals.report().duration, CollectedRuntimeTimeTotal::Complete { .. });
+    assert_eq!(is_complete, work.elapsed_ms.is_some());
+    assert_eq!((work.calls, work.cpu_ms), (6.0, Some(18.0)), "the other numbers stay");
+    assert!(work.is_valid());
+    work
+}
+
+#[test]
+fn a_row_without_a_number_leaves_what_the_others_add_up_to() {
+    let elapsed = |work: &RecordedWork| (work.elapsed_ms, work.at_least(WorkMeasure::Elapsed));
+    let known = |rows, known| Some(UnreadWork { measure: WorkMeasure::Elapsed, rows, known });
+    let whole = work_of([Some(10.0), Some(20.0), Some(5.0)]);
+    assert_eq!(elapsed(&whole), (Some(70.0), known(0, 70.0)));
+    for means in [[None, Some(20.0), Some(5.0)], [Some(20.0), None, Some(5.0)], [Some(20.0), Some(5.0), None]] {
+        assert_eq!(elapsed(&work_of(means)), (None, known(1, 50.0)), "{means:?}");
+    }
+    assert_eq!(elapsed(&work_of([None, Some(5.0), None])), (None, known(2, 10.0)));
+    assert_eq!(elapsed(&work_of([None; 3])), (None, None), "the source has no such number at all");
+}
+
+#[test]
+fn a_measure_that_a_row_does_not_have_is_not_a_missing_number() {
+    let mut without = fragment("normal 1", 1, 1.0);
+    without.metrics.clear();
+    let mut unread = fragment("normal 2", 1, 1.0);
+    unread.metrics[0].average = None;
+    let known = fragment("normal 3", 1, 1.0);
+    for rows in [[&without, &unread, &known], [&known, &unread, &without]] {
+        let totals = CapturedTotals::from_measurements(&interval(), rows, RULES, |_| Ok(None)).unwrap().unwrap();
+        assert_eq!(totals.work().unwrap().at_least(WorkMeasure::Elapsed), None);
+    }
+}
+
+#[test]
+fn a_kind_of_wait_without_all_its_numbers_withholds_the_waits_of_a_report_but_not_the_other_kinds() {
+    let lock = WorkMeasure::Wait { class: WaitClass::Lock };
+    let waits = |unread: &[UnreadWork]| CountedWaits {
+        recorded: RecordedWaits { known_ms: [(WaitClass::Lock, 7.0), (WaitClass::Io, 5.0)].into(), unassigned_ms: 0.0 },
+        unread: unread.to_vec(),
+    };
+    let missing = UnreadWork { measure: lock, rows: 1, known: 7.0 };
+    let totals = |unread| {
+        let row = fragment("normal 1", 1, 1.0);
+        let totals = CapturedTotals::from_measurements(&interval(), [&row], RULES, |_| Ok(None)).unwrap().unwrap();
+        totals.with_waits(Some(waits(unread)))
+    };
+    let work = totals(&[missing]).work().unwrap();
+    assert_eq!((work.amount(lock), work.at_least(lock)), (None, Some(missing)));
+    assert_eq!(work.amount(WorkMeasure::Wait { class: WaitClass::Io }), Some(5.0));
+    let of_report = |totals: &CapturedTotals| totals.denominator().unwrap().recorded.waits;
+    assert_eq!(of_report(&totals(&[])), Some(waits(&[]).recorded));
+    assert_eq!(of_report(&totals(&[missing])), None);
+    for (mut one, other) in [(totals(&[missing]), totals(&[])), (totals(&[]), totals(&[missing]))] {
+        one.merge_disjoint(other).unwrap();
+        assert_eq!(of_report(&one), None);
+        assert_eq!(one.work().unwrap().at_least(lock), Some(UnreadWork { known: 14.0, ..missing }));
+    }
 }
 
 #[test]
@@ -266,7 +337,7 @@ fn one_hour_with_unknown_waits_makes_only_the_waits_unknown() {
         CapturedTotals::from_measurements(&interval(), [&fragment("hour", 1, 10.0)], RULES, |_| Ok(None))
             .unwrap()
             .unwrap()
-            .with_waits(recorded)
+            .with_waits(recorded.map(|recorded| CountedWaits { recorded, unread: Vec::new() }))
     };
     let known = Some(RecordedWaits { unassigned_ms: 3.0, ..waits([(WaitClass::Lock, 5.0), (WaitClass::Io, 1.0)]) });
     let mut totals = hour(known.clone());

@@ -1,6 +1,6 @@
 use super::{
-    OriginalProjection, QueryWaitSemantics, RecordedWaits, TelemetryStream, WaitCaptureCoverage, WaitCaptureState,
-    WaitClass, WaitDisposition, WaitMeasurement, WaitProjection,
+    CountedWaits, OriginalProjection, QueryWaitSemantics, RecordedWaits, TelemetryStream, UnreadWork,
+    WaitCaptureCoverage, WaitCaptureState, WaitClass, WaitDisposition, WaitMeasurement, WaitProjection, WorkMeasure,
 };
 use crate::original_projection::tests::{captured, fixture};
 use culprit_model::{
@@ -54,9 +54,16 @@ fn wait(category: &str, ms: u64) -> WaitMeasurement {
     }
 }
 
-fn recorded(capture: WaitCaptureState, all_read: bool, rows: &[WaitMeasurement]) -> Option<RecordedWaits> {
+fn counted(capture: WaitCaptureState, all_read: bool, rows: &[WaitMeasurement]) -> Option<CountedWaits> {
     let semantics = semantics(capture);
     WaitProjection { semantics: Some(&semantics), all_read, complete: false }.recorded(rows)
+}
+
+/// Of rows that all have their number.
+fn recorded(capture: WaitCaptureState, all_read: bool, rows: &[WaitMeasurement]) -> Option<RecordedWaits> {
+    let counted = counted(capture, all_read, rows)?;
+    assert_eq!(counted.unread, []);
+    Some(counted.recorded)
 }
 
 #[test]
@@ -89,8 +96,22 @@ fn a_wait_that_is_missing_or_cannot_be_counted_leaves_the_whole_unknown() {
     assert_eq!(with(wait("lock", u64::MAX)), None);
     let mut unresolved = wait("lock", 1);
     unresolved.key.references.query = None;
-    assert_eq!(with(unresolved), None);
-    assert_eq!(with(WaitMeasurement { total: None, ..wait("lock", 1) }), None);
+    assert_eq!(with(unresolved.clone()), None);
+    assert_eq!(with(WaitMeasurement { total: None, ..unresolved }), None);
+    // Nobody knows of which kind it is, so nobody knows which kind to withhold.
+    assert_eq!(with(WaitMeasurement { total: None, ..wait("unclear", 1) }), None);
+}
+
+#[test]
+fn a_wait_without_its_number_withholds_only_its_own_kind() {
+    let without = |category| WaitMeasurement { total: None, ..wait(category, 1) };
+    let of = |rows: &[WaitMeasurement]| counted(WaitCaptureState::Enabled, true, rows).unwrap();
+    let unread = |class, rows, known| UnreadWork { measure: WorkMeasure::Wait { class }, rows, known };
+    let some = of(&[wait("lock", 5), wait("data", 3), without("data"), wait("other data", 4), without("idle")]);
+    assert_eq!(some.unread, [unread(WaitClass::Io, 1, 7.0)]);
+    assert_eq!(some.recorded.known_ms, [(WaitClass::Lock, 5.0), (WaitClass::Io, 7.0)].into());
+    let none = of(&[wait("lock", 5), without("data"), without("data")]);
+    assert_eq!(none.unread, [unread(WaitClass::Io, 2, 0.0)], "it isn't a kind of wait without any");
 }
 
 #[test]

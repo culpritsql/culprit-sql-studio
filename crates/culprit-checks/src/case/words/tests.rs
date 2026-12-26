@@ -524,6 +524,7 @@ fn a_share_says_what_is_missing_in_its_counts() {
             of: ShareOf::RecordedStatements,
             whole: 800_000.0,
             whole_extent: WorkExtent::Exact,
+            whole_unread: None,
             from: "2030-05-06T04:00:00Z".into(),
             until: "2030-05-06T06:00:00Z".into(),
             periods: 2,
@@ -542,9 +543,14 @@ fn a_share_says_what_is_missing_in_its_counts() {
         assert!(exact.contains(shown), "{shown}: {exact}");
     }
     assert!(!exact.contains(&lost) && !exact.contains(&nested) && !exact.contains("Only"), "{exact}");
+    assert!(!exact.contains("usable number"), "{exact}");
     assert!(share(|share| share.own_extent = WorkExtent::AtLeast).contains(&lost));
     assert!(share(|share| share.whole_extent = WorkExtent::AtLeast).contains(&lost));
     assert!(share(|share| share.also_in_callers = true).contains(&nested));
     assert!(share(|share| share.periods = 1).contains("Only 1 of the 2 intervals"));
     assert!(!share(|share| share.calls = None).contains("times"));
+    let (one, three) = (share(|share| share.whole_unread = Some(1)), share(|share| share.whole_unread = Some(3)));
+    assert!(one.contains("One row has no usable number for this."), "{one}");
+    assert!(three.contains("3 rows have no usable number for this."), "{three}");
+    assert!(three.contains("the share can be smaller"), "{three}");
 }
