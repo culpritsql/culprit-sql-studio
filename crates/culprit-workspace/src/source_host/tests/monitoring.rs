@@ -1118,7 +1118,7 @@ fn without_configured_budget(
 #[test]
 fn a_mysql_server_in_the_inventory_lists_its_group_every_five_minutes_without_a_schedule_of_its_own() {
     let root = tempfile::tempdir().unwrap();
-    let registration = crate::registry::registration(&engine_ids::MYSQL).unwrap();
+    let registration = crate::registry::registration(engine_ids::MYSQL).unwrap();
     let server = RecipeSubject::Shared(SharedResourceKind::Instance);
     let (config, workspace) = without_configured_budget(root.path(), registration, &[server]);
     let plan = Enrollment::resolve(&workspace, &config).unwrap();

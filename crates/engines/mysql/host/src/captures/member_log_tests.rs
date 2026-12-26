@@ -1,7 +1,7 @@
 //! The question about a member that is missing from its group, and what the server's log answers.
 use super::*;
 use culprit_core::telemetry::{CollectionSelection, SourceReadExecutionScope};
-use culprit_model::{SourceState, StateSourceCoverage, error::ErrorCode};
+use culprit_model::{SourceState, StateSourceCoverage, error_detail::CollectionStop};
 use culprit_mysql_knowledge::{
     frozen_capture::InstanceCapture,
     member_log::{MEMBER_LOG_SOURCE, MemberLogEntry, MemberLogEvent, MemberLogRequest},
@@ -66,7 +66,8 @@ fn the_read_gets_the_member_and_the_time_from_the_incident() {
 fn a_member_without_an_address_is_not_asked_about() {
     let mut nameless = lost_member();
     nameless.member.address = None;
-    assert_eq!(prepare_mysql_capture(&asked_about(nameless)).err().unwrap().code, ErrorCode::Other);
+    let refused = prepare_mysql_capture(&asked_about(nameless)).err().unwrap();
+    assert_eq!(CollectionStop::from_error(&refused), CollectionStop::InvalidPage);
 }
 
 #[test]
