@@ -17,13 +17,26 @@ struct Input {
 pub struct CatalogProvenance {
     inputs: BTreeMap<u16, Input>,
     objects: BTreeMap<CatalogObjectRef, Vec<(u16, usize)>>,
-    /// Tables that are not the same ones in all captures. Nothing is said about them.
-    replaced: BTreeSet<(String, String)>,
+    /// In each input, the rows about tables that are not the same ones in all captures. Nothing is said about them.
+    left_out: BTreeMap<u16, BTreeSet<usize>>,
 }
 
 impl CatalogProvenance {
-    pub fn without(replaced: BTreeSet<(String, String)>) -> Self {
-        Self { replaced, ..Self::default() }
+    pub fn without(left_out: BTreeMap<u16, BTreeSet<usize>>) -> Self {
+        Self { left_out, ..Self::default() }
+    }
+
+    fn is_left_out(&self, input: u16, position: usize) -> bool {
+        self.left_out.get(&input).is_some_and(|rows| rows.contains(&position))
+    }
+
+    /// Whether the projection only refused rows that are left out anyway. An index of a table that was created again has
+    /// keys that nobody can name, and that says nothing about the other tables.
+    pub fn refused_only_left_out<T, I>(&self, input: u16, projected: &ProjectedCatalog<T, I>) -> bool {
+        let read: BTreeSet<_> = projected.rows.iter().flat_map(|(positions, _)| positions).collect();
+        let Some(bound) = self.inputs.get(&input) else { return false };
+        let mut refused = (0..bound.ordinals.len()).filter(|position| !read.contains(position)).peekable();
+        refused.peek().is_some() && refused.all(|position| self.is_left_out(input, position))
     }
 
     pub fn bind<Row: RetainedRecord>(&mut self, input: u16, original: &OriginalProjection<'_, Row>) -> Result<()> {
@@ -57,7 +70,7 @@ impl CatalogProvenance {
             return Err(locate_error!(invalid()));
         }
         for (positions, row) in projected.rows {
-            if !self.replaced.is_empty() && row.is_about(&self.replaced) {
+            if positions.iter().any(|position| self.is_left_out(input, *position)) {
                 continue;
             }
             self.record(row.object_reference(), input, positions);
@@ -176,6 +189,28 @@ mod tests {
         let positions = |object| provenance.positions(&[object]).unwrap().into_keys().collect::<Vec<_>>();
         assert_eq!(positions(object), [(0, 0, 0), (1, 1, 2), (1, 2, 0)]);
         assert_eq!(positions(name_only), [(1, 0, 1)]);
+    }
+
+    #[test]
+    fn rows_that_are_left_out_say_nothing_and_make_no_projection_incomplete() {
+        let mut provenance = admitted(vec![0, 1, 2]);
+        provenance.left_out = BTreeMap::from([(0, BTreeSet::from([0, 1]))]);
+        let of_rows = |positions: &[usize]| ProjectedCatalog {
+            complete: false,
+            rows: positions.iter().map(|at| (vec![*at], constraint(ConstraintKind::Check, false, false))).collect(),
+        };
+        for (read, expected) in [(&[2][..], true), (&[1, 2], true), (&[0, 1], false), (&[], false)] {
+            assert_eq!(provenance.refused_only_left_out(0, &of_rows(read)), expected, "{read:?}");
+        }
+        assert!(
+            !provenance.refused_only_left_out(0, &of_rows(&[0, 1, 2])),
+            "no row was refused, so something else was"
+        );
+        let mut rows = CatalogRows::<TableStat, IndexStat>::default();
+        provenance.append(0, of_rows(&[1]), &mut rows).unwrap();
+        assert!(rows.constraints.is_empty() && provenance.objects.is_empty());
+        provenance.append(0, of_rows(&[2]), &mut rows).unwrap();
+        assert_eq!(rows.constraints.len(), 1);
     }
 
     #[test]

@@ -73,8 +73,9 @@ impl CatalogContext {
         &mut self,
         ds: SnapshotDataset,
         index: u16,
-        projected: ProjectedCatalog,
+        mut projected: ProjectedCatalog,
     ) -> Result<()> {
+        projected.complete |= self.provenance.refused_only_left_out(index, &projected);
         self.coverage.record_declared(ds, index, &projected);
         self.provenance.append(index, projected, &mut self.rows)?;
         Ok(())

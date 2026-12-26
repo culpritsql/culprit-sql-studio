@@ -20,6 +20,23 @@ pub(super) struct Subjects<'a> {
     database: Option<&'a str>,
     by_name: BTreeMap<(&'a str, &'a str), BTreeSet<&'a str>>,
     by_number: BTreeMap<&'a str, BTreeSet<(&'a str, &'a str)>>,
+    /// The tables whose columns were saved. `None` if none of the captures is about columns.
+    with_columns: Option<BTreeSet<&'a str>>,
+    with_indexes: Vec<TableNumber<'a>>,
+}
+
+/// Tables that are not the same ones in all captures, by schema and name. Nothing is said about them.
+pub(super) struct Changed<'a>(BTreeSet<(&'a str, &'a str)>);
+
+impl Changed<'_> {
+    pub fn is_empty(&self) -> bool {
+        self.0.is_empty()
+    }
+
+    /// Whether the row is about one of them. A foreign key is about two tables.
+    pub fn has(&self, row: SavedNumbers<'_>) -> bool {
+        [row.table, row.referenced].into_iter().flatten().any(|table| self.0.contains(&(table.schema, table.name)))
+    }
 }
 
 impl<'a> Subjects<'a> {
@@ -41,11 +58,28 @@ impl<'a> Subjects<'a> {
         }
     }
 
-    /// Every name that belonged to two tables, and every table that had two names.
-    pub fn replaced(&self) -> BTreeSet<(String, String)> {
+    pub fn add_columns(&mut self, rows: impl Iterator<Item = SavedNumbers<'a>>) {
+        let rows: Vec<_> = rows.collect();
+        let numbers = rows.iter().filter_map(|row| row.table).map(|table| table.number);
+        self.with_columns.get_or_insert_default().extend(numbers);
+        self.add_tables(rows.into_iter());
+    }
+
+    pub fn add_indexes(&mut self, rows: impl Iterator<Item = SavedNumbers<'a>>) {
+        let rows: Vec<_> = rows.collect();
+        self.with_indexes.extend(rows.iter().filter_map(|row| row.table));
+        self.add_tables(rows.into_iter());
+    }
+
+    /// Every name that belonged to two tables, every table that had two names, and every table that was created after the
+    /// columns were saved. An index names its keys by the numbers of the columns, so nobody can tell what the last ones cover.
+    pub fn changed(&self) -> Changed<'a> {
         let reused = self.by_name.iter().filter(|(_, numbers)| numbers.len() > 1).map(|(name, _)| *name);
         let renamed = self.by_number.values().filter(|names| names.len() > 1).flatten().copied();
-        reused.chain(renamed).map(|(schema, table)| (schema.to_owned(), table.to_owned())).collect()
+        let is_new =
+            |table: &&TableNumber<'a>| self.with_columns.as_ref().is_some_and(|tables| !tables.contains(table.number));
+        let created = self.with_indexes.iter().filter(is_new).map(|table| (table.schema, table.name));
+        Changed(reused.chain(renamed).chain(created).collect())
     }
 }
 
@@ -63,7 +97,7 @@ mod tests {
         for rows in captures {
             subjects.add_tables(rows.iter().copied());
         }
-        subjects.replaced().into_iter().map(|(_, table)| table).collect()
+        subjects.changed().0.into_iter().map(|(_, table)| table.to_owned()).collect()
     }
 
     #[test]
@@ -88,6 +122,24 @@ mod tests {
         assert_eq!(replaced(&[&[row("orders", "1")], &[row("invoices", "1")]]), ["invoices", "orders"]);
         let swapped = replaced(&[&[row("orders", "1")], &[row("orders", "2"), row("orders_old", "1")]]);
         assert_eq!(swapped, ["orders", "orders_old"]);
+    }
+
+    /// Before, the indexes of one new table made those of all others unreadable.
+    #[test]
+    fn a_table_that_was_created_after_the_columns_were_saved_is_left_out_with_its_indexes() {
+        let rows = |tables: &[(&'static str, &'static str)]| {
+            tables.iter().map(|(name, number)| of(None, name, number)).collect::<Vec<_>>().into_iter()
+        };
+        let mut subjects = Subjects::default();
+        subjects.add_indexes(rows(&[("orders", "1"), ("lines", "2")]));
+        assert!(subjects.changed().is_empty(), "without the columns nothing says that a table is new");
+        subjects.add_columns(rows(&[("orders", "1"), ("customers", "3")]));
+        let changed = subjects.changed();
+        let has = |name, number| changed.has(of(None, name, number));
+        assert!(has("lines", "2") && !has("orders", "1"));
+        assert!(!has("customers", "3"), "a table can do without an index");
+        let key = |referenced| SavedNumbers { referenced: of(None, referenced, "9").table, ..of(None, "orders", "1") };
+        assert!(changed.has(key("lines")) && !changed.has(key("customers")));
     }
 
     #[test]

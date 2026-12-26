@@ -83,7 +83,7 @@ async fn a_healthy_schema_publishes_nothing_on_any_engine() {
             assert!(report.changes.is_empty(), "{engine}, report {at}: {:?}", report.changes);
         }
         let read = reports.last().unwrap().description.inputs.len();
-        assert_eq!(read > 1, saved > 2, "{engine}: it was judged with the rest of the schema");
+        assert!(read > 1, "{engine}: it was judged with what was saved before it");
     }
 }
 
@@ -112,13 +112,24 @@ async fn postgresql_never_compares_a_database_with_the_one_that_had_its_name_bef
     assert_eq!(found(last, DUPLICATE).len(), 1, "once the new database was saved as a whole");
 }
 
-/// One table was dropped and created again after the tables were saved. The others are still judged.
+/// One table was created after the others were saved, again or for the first time. Nobody can tell which columns its indexes
+/// have. The other tables are still judged.
 #[tokio::test]
-async fn postgresql_leaves_out_only_the_table_that_was_created_again() {
-    let [tables, columns, keys, _] = postgres_database(&[USERS, TEAMS]);
-    let [.., indexes] = postgres_database(&[Relation { oid: "50007", ..USERS }, TEAMS]);
-    let reports = reports(in_turn([tables, columns, keys, indexes])).await;
-    assert_eq!(found(&reports[3], DUPLICATE), [("public.teams.teams_email_2", 2)]);
+async fn postgresql_leaves_out_only_the_table_that_was_created_in_between() {
+    let again = [Relation { oid: "50007", ..USERS }, TEAMS];
+    let new = [USERS, TEAMS, Relation { oid: "50200", name: "invoices", ..USERS }];
+    let teams = ("public.teams.teams_email_2", 2);
+    let users = ("public.users.users_email_2", 2);
+    for (later, expected) in [(&again[..], vec![teams]), (&new, vec![teams, users])] {
+        let [tables, columns, keys, _] = postgres_database(&[USERS, TEAMS]);
+        let [.., indexes] = postgres_database(later);
+        let reports = reports(in_turn([tables, columns, keys, indexes])).await;
+        let mut subjects = found(&reports[3], DUPLICATE);
+        subjects.sort_unstable();
+        assert_eq!(subjects, expected);
+        let issues = &reports[3].description.context_issues;
+        assert_eq!(*issues, [DerivedContextIssue::ChangedCatalogSubject]);
+    }
 }
 
 #[tokio::test]

@@ -88,7 +88,7 @@ impl CatalogContext {
         let mut context = Self {
             primary: Some((primary.original().clone(), primary.source().target.clone())),
             coverage: CatalogCoverage::with_issues(selected.issues),
-            provenance: CatalogProvenance::without(selected.replaced),
+            provenance: CatalogProvenance::without(selected.left_out),
             ..Default::default()
         };
         for (index, original) in selected.originals {

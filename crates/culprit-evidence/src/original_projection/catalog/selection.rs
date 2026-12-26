@@ -20,7 +20,10 @@ use culprit_protocol::{
     settings::SettingObservation,
     synthesis_catalog::{CatalogPolicy, CatalogRole, SavedNumbers, SavedObject},
 };
-use std::{cmp::Reverse, collections::BTreeSet};
+use std::{
+    cmp::Reverse,
+    collections::{BTreeMap, BTreeSet},
+};
 
 pub(super) type Original<'a, Row> = &'a OriginalProjection<'a, Row>;
 
@@ -168,7 +171,7 @@ where
             role: self.role,
             originals: Vec::new(),
             issues,
-            replaced: BTreeSet::new(),
+            left_out: BTreeMap::new(),
         };
         for head in heads {
             let original = head.original;
@@ -193,8 +196,8 @@ pub struct CatalogSelection<'a, Row: RetainedRecord> {
     role: CatalogRole,
     originals: Vec<(u16, Original<'a, Row>)>,
     issues: Vec<Issue>,
-    /// Tables that are not the same ones in all captures, by schema and name.
-    replaced: BTreeSet<(String, String)>,
+    /// In each original, the rows about tables that are not the same ones in all captures.
+    left_out: BTreeMap<u16, BTreeSet<usize>>,
 }
 
 impl<'a, Row: RetainedRecord> CatalogSelection<'a, Row>
@@ -245,7 +248,7 @@ where
     }
 
     pub fn into_parts(self) -> SelectedCatalogs<'a, Row> {
-        SelectedCatalogs { originals: self.originals, issues: self.issues, replaced: self.replaced }
+        SelectedCatalogs { originals: self.originals, issues: self.issues, left_out: self.left_out }
     }
 }
 
@@ -265,15 +268,27 @@ where
         let mut others = Vec::new();
         for original in newest_first {
             if original.capture() == primary.capture() || subjects.is_of_this_database(numbers_in(original, read)) {
-                subjects.add_tables(numbers_in(original, read));
+                match original.source().catalog_snapshot().map(|header| header.dataset) {
+                    Some(DatasetFields::Columns) => subjects.add_columns(numbers_in(original, read)),
+                    Some(DatasetFields::Indexes) => subjects.add_indexes(numbers_in(original, read)),
+                    _ => subjects.add_tables(numbers_in(original, read)),
+                }
             } else {
                 others.push(original.capture());
             }
         }
-        self.replaced = subjects.replaced();
-        if !others.is_empty() || !self.replaced.is_empty() {
+        let changed = subjects.changed();
+        if !others.is_empty() || !changed.is_empty() {
             self.originals.retain(|(_, original)| !others.contains(&original.capture()));
             self.changed_subject();
+        }
+        if !changed.is_empty() {
+            let is_left_out = |row: &'a Row| row.saved_object().map(read).is_some_and(|row| changed.has(row));
+            let rows_of = |original: Original<'a, Row>| {
+                let rows = original.records().iter().enumerate();
+                rows.filter(|(_, row)| is_left_out(&row.row().record)).map(|(position, _)| position).collect()
+            };
+            self.left_out = self.originals.iter().map(|(input, original)| (*input, rows_of(original))).collect();
         }
     }
 }
@@ -281,5 +296,5 @@ where
 pub struct SelectedCatalogs<'a, Row: RetainedRecord> {
     pub originals: Vec<(u16, Original<'a, Row>)>,
     pub issues: Vec<Issue>,
-    pub replaced: BTreeSet<(String, String)>,
+    pub left_out: BTreeMap<u16, BTreeSet<usize>>,
 }

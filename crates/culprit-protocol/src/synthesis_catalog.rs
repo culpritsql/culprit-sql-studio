@@ -176,13 +176,6 @@ where
             Self::Sequence(sequence) => CatalogObjectRef::Sequence { name: sequence.name.clone() },
         }
     }
-
-    /// Whether the row is about one of these tables, given by schema and name. A foreign key is about two.
-    pub fn is_about(&self, tables: &std::collections::BTreeSet<(String, String)>) -> bool {
-        let named = |schema: &str, table: &str| tables.contains(&(schema.to_owned(), table.to_owned()));
-        self.object_reference().table().is_some_and(|(schema, table)| named(schema, table))
-            || matches!(self, Self::ForeignKey(key) if named(&key.ref_schema, &key.ref_table))
-    }
 }
 
 /// Positions refer to the unchanged record order in one authenticated input. A foreign key or
