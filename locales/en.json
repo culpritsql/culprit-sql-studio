@@ -3557,6 +3557,7 @@
   "collection.unread_lock_waits": "The start of the lock waits wasn't read. This server can hold {possible} locks, and one read may go through at most {limit} of them, so that it doesn't hold up other sessions.",
   "collection.unread_log.before": "{source} was read back to {time}. Older entries were left out.",
   "collection.unread_log.newest_file": "The newest file of {source}, {file}, is {size}. That's too large to read within the time limit, so nothing was read.",
+  "collection.unread_texts": "Some statements are still without their SQL, because it wasn't read.",
   "collection.unsupported": "This provider does not expose a telemetry source.",
   "collector.end.journal_broken": "The last run ended because it couldn't record its work any more, at {rule}. Check the disk of the state directory.",
   "collector.end.owner_lost": "The last run ended because another collector had taken over, at {rule}.",

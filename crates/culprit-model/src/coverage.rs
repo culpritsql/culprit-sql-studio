@@ -1008,6 +1008,10 @@ pub struct StateSourceCoverage {
     #[serde(default, skip_serializing_if = "Option::is_none")]
     #[ts(optional)]
     pub unread_blockers: Option<UnreadAnswer>,
+    /// Set when the read that asks for the SQL of statements ended early. The other rows are complete.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[ts(optional)]
+    pub unread_texts: Option<UnreadAnswer>,
 }
 impl StateSourceCoverage {
     /// What the source did deliver stays.
@@ -1097,12 +1101,14 @@ impl StateSourceCoverage {
         let waits = self.unread_lock_waits.as_ref().map(UnreadLockWaits::message);
         let blockers = self.unread_blockers.as_ref();
         let blockers = blockers.map(|unread| unread.message(crate::message!("collection.unread_blockers")));
+        let texts = self.unread_texts.as_ref();
+        let texts = texts.map(|unread| unread.message(crate::message!("collection.unread_texts")));
         let unplaced = self.unplaced.as_ref().map(UnplacedAnswer::message);
         let placed = self.unplaced.as_ref().is_none_or(|answer| answer.right.is_none());
         // Rows of an unknown server already say which right would show it.
         let right = self.missing_right.as_ref().filter(|_| placed).and_then(MissingRight::message);
         let counts = self.unread_counts_message();
-        let known = [part, costliest, without_entry, log, counts, refused, right, waits, blockers, unplaced];
+        let known = [part, costliest, without_entry, log, counts, refused, right, waits, blockers, texts, unplaced];
         let messages = known.into_iter().flatten().collect::<Vec<_>>();
         (!messages.is_empty()).then(|| crate::i18n::Message::paragraph(messages))
     }
@@ -1171,6 +1177,7 @@ impl StateSourceCoverage {
             unread_lock_waits: None,
             unplaced: None,
             unread_blockers: None,
+            unread_texts: None,
         }
     }
     pub fn unavailable(source: String, failure: impl Into<SourceFailure>, stopped: Option<CollectionStop>) -> Self {
@@ -1192,6 +1199,7 @@ impl StateSourceCoverage {
             unread_lock_waits: None,
             unplaced: None,
             unread_blockers: None,
+            unread_texts: None,
         }
     }
     pub fn not_applicable(source: String) -> Self {
@@ -1212,6 +1220,7 @@ impl StateSourceCoverage {
             unread_lock_waits: None,
             unplaced: None,
             unread_blockers: None,
+            unread_texts: None,
         }
     }
     /// A stopped source may have produced no rows. A partial read can supply a point only
@@ -1255,7 +1264,7 @@ impl StateSourceCoverage {
                 .as_ref()
                 .is_none_or(|locks| self.records > 0 && locks.possible_locks > locks.limit)
             && self.unplaced.as_ref().is_none_or(|answer| self.state == SourceState::Partial && answer.is_valid())
-            && (self.unread_blockers.is_none() || self.records > 0)
+            && ((self.unread_blockers.is_none() && self.unread_texts.is_none()) || self.records > 0)
     }
 
     fn unread_counts_are_valid(&self) -> bool {
@@ -1577,6 +1586,20 @@ mod tests {
         let nobody = StateSourceCoverage::collected("sessions".into(), 0);
         assert!(!nobody.with_unread_blockers(Some(late)).is_valid(), "nobody was there to wait");
         assert!(serde_json::to_value(poll).unwrap().get("unread_blockers").is_none());
+    }
+
+    #[test]
+    fn sessions_stay_complete_when_only_the_sql_of_their_statements_was_not_read() {
+        let mut poll = StateSourceCoverage::collected("sessions".into(), 3);
+        assert!(serde_json::to_value(&poll).unwrap().get("unread_texts").is_none());
+        poll.unread_texts = Some(UnreadAnswer::Stopped(CollectionStop::TimedOut));
+        assert!(poll.is_valid() && poll.fully_observed());
+        let outcome = read_outcome(&poll, 3, true).unwrap();
+        assert_eq!(outcome.state, SourceState::Collected);
+        let words = "Some statements are still without their SQL, because it wasn't read.";
+        assert_eq!(outcome.reason_text().unwrap(), format!("{words} {}", CollectionStop::TimedOut.message().render()));
+        poll.records = 0;
+        assert!(!poll.is_valid(), "nobody was there to show a statement");
     }
 
     #[test]
