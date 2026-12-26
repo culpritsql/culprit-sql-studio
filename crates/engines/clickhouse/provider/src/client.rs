@@ -192,7 +192,7 @@ impl Client {
         let port = spec.port.or_else(|| engine.spec().default_port()).ok_or_else(invalid)?;
         let mut options = culprit_http::HttpClientOptions::direct(limits::OBSERVE_TIMEOUT + Duration::from_secs(2))
             .https_only(scheme == "https")
-            .marks_unsent();
+            .marks_unserved();
         if let Some(path) = ca {
             let certs = load_ca_certificates(&expand_home(path))?;
             options = options.root_certs(Arc::new(certs));
@@ -657,10 +657,8 @@ impl Client {
         let mut reply = match request.send(sql) {
             Ok(reply) => reply,
             Err(error) => {
-                let (unsent, error) = culprit_http::take_unsent(error);
-                // The first bytes weren't HTTP. ClickHouse's ports for other protocols answer like that, and none of
-                // them runs a statement that comes as HTTP.
-                let other_protocol = matches!(error, ureq::Error::Protocol(_));
+                // ClickHouse's ports for other protocols count too: none of them runs a statement that comes as HTTP.
+                let (unserved, error) = culprit_http::take_unserved(error);
                 let class = match error {
                     ureq::Error::Timeout(_) => DatabaseFailure::Timeout,
                     ureq::Error::Io(io) if io.kind() == std::io::ErrorKind::TimedOut => DatabaseFailure::Timeout,
@@ -671,7 +669,7 @@ impl Client {
                     _ => DatabaseFailure::Other,
                 };
                 return (
-                    unsent || other_protocol,
+                    unserved,
                     Err(Error::database(ErrorCode::ConnectionFailed, class, None)
                         .with_message(message!("provider.clickhouse.connect"))),
                 );

@@ -328,7 +328,8 @@ async fn a_person_s_statement_has_settings_of_its_own_and_culprit_s_reads_keep_t
 async fn an_answer_that_isn_t_clickhouse_s_says_so_and_blocks_only_where_a_proxy_may_have_passed_the_statement_on() {
     let gateway = |status: u16| culprit_model::t!("provider.clickhouse.gateway", status = status);
     let other = culprit_model::t!("provider.clickhouse.other_server");
-    let cases: [(&'static [u8], String, SourceShutdown); 9] = [
+    let connect = culprit_model::t!("provider.clickhouse.connect");
+    let cases: [(&'static [u8], String, SourceShutdown); 13] = [
         // ClickHouse's port for its own protocol.
         (
             b"HTTP/1.0 400 Bad Request\r\n\r\nPort 9000 is for clickhouse-client program\r\n",
@@ -336,7 +337,12 @@ async fn an_answer_that_isn_t_clickhouse_s_says_so_and_blocks_only_where_a_proxy
             SourceShutdown::Quiescent,
         ),
         // Its port for the protocol of MySQL.
-        (b"J\0\0\0\x0a26.8.1.1\0", culprit_model::t!("provider.clickhouse.connect"), SourceShutdown::Quiescent),
+        (b"J\0\0\0\x0a26.8.1.1\0", connect.clone(), SourceShutdown::Quiescent),
+        // ClickHouse itself may have begun these before the connection broke.
+        (b"", connect.clone(), SourceShutdown::Unconfirmed),
+        (b"HT", connect.clone(), SourceShutdown::Unconfirmed),
+        (b"HTTP/1.1 200 OK\r\nContent-Le", connect.clone(), SourceShutdown::Unconfirmed),
+        (b"HTTP/1.1 200 OK\r\nno header\r\n\r\n", connect, SourceShutdown::Unconfirmed),
         (b"HTTP/1.1 200 OK\r\nContent-Length: 6\r\n\r\n<html>", other, SourceShutdown::Quiescent),
         (
             b"HTTP/1.1 302 Found\r\nLocation: https://login.example.test/\r\nContent-Length: 0\r\n\r\n",

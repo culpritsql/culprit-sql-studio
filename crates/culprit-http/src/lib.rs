@@ -19,7 +19,7 @@ use ureq::{
     tls::{Certificate, RootCerts, TlsConfig},
     unversioned::{
         resolver::{DefaultResolver, ResolvedSocketAddrs, Resolver},
-        transport::{ConnectionDetails, Connector, DefaultConnector, NextTimeout},
+        transport::{Buffers, ConnectionDetails, Connector, DefaultConnector, NextTimeout, Transport},
     },
 };
 
@@ -52,7 +52,7 @@ pub struct HttpClientOptions {
     global_timeout: Option<Duration>,
     user_agent: Option<&'static str>,
     root_certs: Option<Arc<Vec<Certificate<'static>>>>,
-    marks_unsent: bool,
+    marks_unserved: bool,
 }
 
 impl HttpClientOptions {
@@ -66,7 +66,7 @@ impl HttpClientOptions {
             global_timeout: Some(timeout),
             user_agent: None,
             root_certs: None,
-            marks_unsent: false,
+            marks_unserved: false,
         }
     }
 
@@ -108,9 +108,9 @@ impl HttpClientOptions {
         self
     }
 
-    /// Mark the error of a request that never left, so that [`take_unsent`] can tell it from a lost reply.
-    pub fn marks_unsent(mut self) -> Self {
-        self.marks_unsent = true;
+    /// Mark the error of a request that no HTTP server took, so that [`take_unserved`] can tell it from a lost reply.
+    pub fn marks_unserved(mut self) -> Self {
+        self.marks_unserved = true;
         self
     }
 
@@ -161,69 +161,124 @@ impl HttpClientOptions {
                 global_timeout: self.global_timeout,
             });
         }
-        if self.marks_unsent {
-            let connector = BeforeSending(DefaultConnector::default());
-            return Agent::with_parts(outer.build(), connector, BeforeSending(DefaultResolver::default()));
+        if self.marks_unserved {
+            let (connector, resolver) = (Marking(DefaultConnector::default()), Marking(DefaultResolver::default()));
+            return Agent::with_parts(outer.build(), connector, resolver);
         }
         outer.build().into()
     }
 }
 
-/// The error of a request that never left: its host wasn't found, didn't accept the connection or failed the TLS
-/// handshake. Where it failed is the proof. The kind of the error isn't, because a lost reply can have the same one.
+/// The error of a request that no HTTP server took. Either it never left, because its host wasn't found, didn't accept
+/// the connection or failed the TLS handshake, or something answered that doesn't speak HTTP. Where it failed is the
+/// proof. The kind of the error isn't, because a lost reply can have the same one.
 #[derive(Debug)]
-struct Unsent(ureq::Error);
+struct Unserved(ureq::Error);
 
-impl std::fmt::Display for Unsent {
+impl std::fmt::Display for Unserved {
     fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
         f.write_str(safe_error_reason(&self.0))
     }
 }
 
-impl std::error::Error for Unsent {}
+impl std::error::Error for Unserved {}
 
-/// Whether the request never left, and the error itself. Only an agent built with
-/// [`HttpClientOptions::marks_unsent`] knows. For any other, the answer is `false`.
-pub fn take_unsent(error: ureq::Error) -> (bool, ureq::Error) {
+/// Whether no HTTP server took the request, and the error itself. Only an agent built with
+/// [`HttpClientOptions::marks_unserved`] knows. For any other, the answer is `false`.
+pub fn take_unserved(error: ureq::Error) -> (bool, ureq::Error) {
     match error {
-        ureq::Error::Other(other) => match other.downcast::<Unsent>() {
-            Ok(unsent) => (true, unsent.0),
+        ureq::Error::Other(other) => match other.downcast::<Unserved>() {
+            Ok(unserved) => (true, unserved.0),
             Err(other) => (false, ureq::Error::Other(other)),
         },
         error => (false, error),
     }
 }
 
-/// Everything ureq does before it writes a request goes through its resolver and its connector.
+/// Everything ureq does before it writes a request goes through its resolver and its connector, and each answer comes
+/// through the transport that the connector gives it.
 #[derive(Debug)]
-struct BeforeSending<T>(T);
+struct Marking<T>(T);
 
-fn unsent(error: ureq::Error) -> ureq::Error {
-    ureq::Error::Other(Box::new(Unsent(error)))
+fn unserved(error: ureq::Error) -> ureq::Error {
+    ureq::Error::Other(Box::new(Unserved(error)))
 }
 
-impl<T: Resolver> Resolver for BeforeSending<T> {
+impl<T: Resolver> Resolver for Marking<T> {
     fn resolve(
         &self,
         uri: &Uri,
         config: &ureq::config::Config,
         timeout: NextTimeout,
     ) -> std::result::Result<ResolvedSocketAddrs, ureq::Error> {
-        self.0.resolve(uri, config, timeout).map_err(unsent)
+        self.0.resolve(uri, config, timeout).map_err(unserved)
     }
 }
 
-impl<T: Connector> Connector for BeforeSending<T> {
-    type Out = T::Out;
+impl<T: Connector> Connector for Marking<T> {
+    type Out = OnlyHttp<T::Out>;
 
     fn connect(
         &self,
         details: &ConnectionDetails,
         chained: Option<()>,
     ) -> std::result::Result<Option<Self::Out>, ureq::Error> {
-        self.0.connect(details, chained).map_err(unsent)
+        let transport = self.0.connect(details, chained).map_err(unserved)?;
+        Ok(transport.map(|transport| OnlyHttp { transport, answered: false }))
     }
 }
+
+/// Refuses the first answer of a connection by its first bytes, if they aren't those of HTTP.
+#[derive(Debug)]
+struct OnlyHttp<T> {
+    transport: T,
+    answered: bool,
+}
+
+impl<T: Transport> Transport for OnlyHttp<T> {
+    fn buffers(&mut self) -> &mut dyn Buffers {
+        self.transport.buffers()
+    }
+    fn transmit_output(&mut self, amount: usize, timeout: NextTimeout) -> std::result::Result<(), ureq::Error> {
+        self.transport.transmit_output(amount, timeout)
+    }
+    fn await_input(&mut self, timeout: NextTimeout) -> std::result::Result<bool, ureq::Error> {
+        let progress = self.transport.await_input(timeout)?;
+        if !self.answered {
+            // ureq leaves the bytes in the buffer until the whole header is there.
+            match begins_as_http(self.transport.buffers().input()) {
+                Some(false) => return Err(unserved(ureq::Error::Other(Box::new(NotHttp)))),
+                begins => self.answered = begins.is_some(),
+            }
+        }
+        Ok(progress)
+    }
+    fn is_open(&mut self) -> bool {
+        self.transport.is_open()
+    }
+    fn is_tls(&self) -> bool {
+        self.transport.is_tls()
+    }
+}
+
+/// Whether an answer begins with a status line, which may have empty lines before it. `None` while too few bytes came.
+fn begins_as_http(answer: &[u8]) -> Option<bool> {
+    const STATUS_LINE: &[u8] = b"HTTP/";
+    let start = answer.iter().position(|byte| !matches!(byte, b'\r' | b'\n')).unwrap_or(answer.len());
+    let first = &answer[start..answer.len().min(start + STATUS_LINE.len())];
+    if STATUS_LINE.starts_with(first) { (first.len() == STATUS_LINE.len()).then_some(true) } else { Some(false) }
+}
+
+#[derive(Debug)]
+struct NotHttp;
+
+impl std::fmt::Display for NotHttp {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.write_str("the answer isn't HTTP")
+    }
+}
+
+impl std::error::Error for NotHttp {}
 
 // Ambient proxy selection is for HTTPS requests. Validate even inactive variables so an
 // invalid environment never silently causes a direct connection.
@@ -510,7 +565,7 @@ pub fn read_bounded_string(
 mod tests {
     use crate::{
         DEFAULT_CONNECT_TIMEOUT, HttpClientOptions, MAX_REDIRECTS, ProxyPolicy, direct_agent, read_bounded_string,
-        rejection_class, take_unsent,
+        rejection_class, take_unserved,
     };
     use chrono::{DateTime, Utc};
     use culprit_model::error::{FailureClass, HttpFailure};
@@ -622,23 +677,28 @@ MIGHAgEAMBMGByqGSM49AgEGCCqGSM49AwEHBG0wawIBAQQgtbM+UC2rjjmIKEB+\n\
     }
 
     #[test]
-    fn a_request_that_never_left_differs_from_a_lost_reply() {
-        let marking = HttpClientOptions::direct(Duration::from_secs(5)).https_only(false).marks_unsent().build();
-        let send = |agent: &ureq::Agent, address: String| take_unsent(agent.post(address).send("x").unwrap_err());
+    fn a_request_that_no_http_server_took_differs_from_a_lost_reply() {
+        let marking = HttpClientOptions::direct(Duration::from_secs(5)).https_only(false).marks_unserved().build();
+        let send = |agent: &ureq::Agent, address: String| take_unserved(agent.post(address).send("x").unwrap_err());
         let refused = TcpListener::bind("127.0.0.1:0").unwrap().local_addr().unwrap().port();
         for (address, why) in [
             // RFC 6761 keeps this ending free of hosts.
             ("http://culprit-fixture.invalid:1/".to_owned(), "nobody has this name"),
             (format!("http://127.0.0.1:{refused}/"), "nobody listens"),
             (format!("https://127.0.0.1:{}/", answer_once("HTTP/1.1 400 Bad Request\r\n\r\n")), "it doesn't speak TLS"),
+            (format!("http://127.0.0.1:{}/", answer_once("J\0\0\0\n26.8.1.1\0")), "it doesn't speak HTTP"),
         ] {
             assert!(send(&marking, address).0, "{why}");
         }
-        let (unsent, error) = send(&marking, format!("http://127.0.0.1:{}/", answer_once("")));
-        assert!(!unsent, "the request arrived: {error}");
+        for reply in
+            ["", "HT", "\r\nHTTP/1.1 2", "HTTP/1.1 200 OK\r\nContent-Le", "HTTP/1.1 200 OK\r\nno header\r\n\r\n"]
+        {
+            let (unserved, error) = send(&marking, format!("http://127.0.0.1:{}/", answer_once(reply)));
+            assert!(!unserved, "{reply:?} may come from whoever took the request: {error}");
+        }
         let plain = direct_agent(false, Duration::from_secs(5));
-        let (unsent, error) = send(&plain, format!("http://127.0.0.1:{refused}/"));
-        assert!(!unsent, "this agent doesn't tell");
+        let (unserved, error) = send(&plain, format!("http://127.0.0.1:{refused}/"));
+        assert!(!unserved, "this agent doesn't tell");
         assert_eq!(crate::safe_error_reason(&error), "connection refused");
     }
 
