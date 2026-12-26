@@ -264,11 +264,12 @@ fn exact_positive_owner_row_is_required_and_tampered_receipts_descriptors_or_emp
         );
         if mutation == "hash" {
             let changed = changed.unwrap();
-            assert_ne!(
-                changed.key().unwrap(),
-                original.key().unwrap(),
-                "storage must independently authenticate the new receipt"
-            );
+            assert_eq!(changed.key().unwrap(), original.key().unwrap(), "the name covers only what every reader sees");
+            assert_ne!(changed.proof().unwrap(), original.proof().unwrap());
+            let lineage = |intent| DiagnosticInvestigationLineage::from_intent(intent).unwrap();
+            assert!(lineage(&original).is_of(&original) && lineage(&changed).is_of(&changed));
+            assert!(!lineage(&changed).is_of(&original), "an answer to one is none to the other");
+            assert!(!lineage(&original).is_of(&changed));
         } else {
             assert!(changed.is_err(), "{mutation}");
         }
