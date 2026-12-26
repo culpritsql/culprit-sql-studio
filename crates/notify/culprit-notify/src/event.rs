@@ -1,6 +1,8 @@
 use crate::{AlertCategory, AlertSeverity, AlertTransition, deterministic_dedup_key, valid_queue_timestamp};
 use culprit_model::{
-    Environment, REDACTED_PLACEHOLDER, Roster, format, i18n,
+    Environment, GrammarProfile, REDACTED_PLACEHOLDER, Roster,
+    derived_diagnosis::{AnsweredStatementKind, DerivedAttributionStatus},
+    format, i18n,
     sql::{redact_sql_for_grammar, scanner::one_line_template},
     t, without_secrets,
 };
@@ -30,6 +32,71 @@ const AVAILABILITY_STATES: [&str; 14] = [
     "no-published-analysis",
 ];
 
+/// The statement to look at first, as its case names it. The read of all answers in a store has the same three in the
+/// columns `Sql`, `SqlKind` and `AttributionStatus`.
+#[derive(Clone, Debug, PartialEq, Eq, PartialOrd, Ord, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct CaseStatement {
+    pub sql: String,
+    /// What it is in the case. It may only have waited.
+    pub kind: AnsweredStatementKind,
+    /// How far the cause of the case is known.
+    pub status: DerivedAttributionStatus,
+}
+
+/// The statement in an alert, and why it is there.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(tag = "from", rename_all = "kebab-case", deny_unknown_fields)]
+pub enum AlertedStatement {
+    Case(CaseStatement),
+    /// It became slower than before. That was measured, and nobody asked why.
+    Comparison {
+        sql: String,
+    },
+}
+
+impl AlertedStatement {
+    pub fn sql(&self) -> &str {
+        match self {
+            Self::Case(CaseStatement { sql, .. }) | Self::Comparison { sql } => sql,
+        }
+    }
+
+    /// Stands before its text. Only a proven statement is called responsible.
+    pub fn label(&self) -> String {
+        match self {
+            Self::Case(CaseStatement { kind, .. }) => match kind {
+                AnsweredStatementKind::Responsible => t!("notify.event.statement.responsible"),
+                AnsweredStatementKind::Supported => t!("notify.event.statement.supported"),
+                AnsweredStatementKind::Possible => t!("notify.event.statement.possible"),
+                AnsweredStatementKind::Suffered => t!("notify.event.statement.suffered"),
+                AnsweredStatementKind::Current => t!("notify.event.statement.current"),
+                AnsweredStatementKind::Previous => t!("notify.event.statement.previous"),
+            },
+            Self::Comparison { .. } => t!("notify.event.statement.slower"),
+        }
+    }
+
+    /// A batch comes from outside, so its text may have values, and it may say more than its status does.
+    fn admitted(self, grammar: &GrammarProfile) -> Self {
+        match self {
+            Self::Case(CaseStatement { sql, kind, status }) => {
+                Self::Case(CaseStatement { sql: on_one_line(sql, grammar), kind: kind.in_case(status), status })
+            }
+            Self::Comparison { sql } => Self::Comparison { sql: on_one_line(sql, grammar) },
+        }
+    }
+}
+
+fn on_one_line(sql: String, grammar: &GrammarProfile) -> String {
+    if sql == REDACTED_PLACEHOLDER {
+        return sql;
+    }
+    let shown = one_line_template(&redact_sql_for_grammar(&sql, grammar), grammar, MAX_QUERY_CHARS);
+    // A quoted name can hold a line break, and a message has one line for the statement.
+    if shown.chars().any(char::is_control) { REDACTED_PLACEHOLDER.to_owned() } else { shown }
+}
+
 /// Untrusted alert fields. Only a sanitized event may enter a delivery route.
 #[derive(Debug, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
@@ -45,7 +112,7 @@ pub struct RedactedAlertEvent {
     pub environment: Option<String>,
     pub headline: String,
     pub summary: String,
-    pub culprit_query: Option<String>,
+    pub statement: Option<AlertedStatement>,
     pub victim_summary: Option<String>,
     pub developer_action: Option<String>,
     pub verification: Option<String>,
@@ -81,7 +148,7 @@ impl RedactedAlertEvent {
             database: self.database_name.as_deref(),
             environment: self.environment.as_deref(),
             observed_at: &self.observed_at,
-            culprit_query: self.culprit_query.as_deref(),
+            statement: self.statement.clone(),
             availability: None,
         }
     }
@@ -158,7 +225,7 @@ pub(crate) struct AlertFacts<'a> {
     pub database: Option<&'a str>,
     pub environment: Option<&'a str>,
     pub observed_at: &'a str,
-    pub culprit_query: Option<&'a str>,
+    pub statement: Option<AlertedStatement>,
     /// What the batch calls the state of the evidence.
     pub availability: Option<&'a str>,
 }
@@ -173,15 +240,7 @@ impl AlertFacts<'_> {
 
     fn project(self, roster: &Roster, archive_origin: Option<&str>) -> RedactedAlertEvent {
         let admitted = self.engine.and_then(|id| roster.resolve(id).ok());
-        let culprit_query = self.culprit_query.and_then(|query| {
-            let grammar = admitted.as_ref()?.grammar();
-            if query == REDACTED_PLACEHOLDER {
-                return Some(query.to_owned());
-            }
-            let shown = one_line_template(&redact_sql_for_grammar(query, grammar), grammar, MAX_QUERY_CHARS);
-            // A quoted name can hold a line break, and a message has one line for the statement.
-            Some(if shown.chars().any(char::is_control) { REDACTED_PLACEHOLDER.to_owned() } else { shown })
-        });
+        let statement = self.statement.and_then(|statement| Some(statement.admitted(admitted.as_ref()?.grammar())));
         RedactedAlertEvent {
             category: self.category,
             transition: self.transition,
@@ -208,7 +267,7 @@ impl AlertFacts<'_> {
                 .map(str::to_owned),
             // Only a configured archive origin is public. A path or query could contain the resource alias.
             deep_link: archive_origin.map(str::to_owned),
-            culprit_query,
+            statement,
             headline: String::new(),
             summary: String::new(),
             victim_summary: None,

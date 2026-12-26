@@ -1739,9 +1739,14 @@ For a finding that needs several windows to trigger, the triggering window suppl
 environment and database presence for both the alert and its resolution. Later observations advance
 the clock without replacing those details. A resolution never carries the opening query.
 
+An alert names a statement as its case does. The batch gives its text, its kind and the status of the case, which are
+the columns `Sql`, `SqlKind` and `AttributionStatus` of the [ranked answers](warehouse-queries.md). The sinks print what
+the statement is before its text, because a statement that only waited isn't the cause. If the batch calls a statement
+responsible that the status doesn't confirm, the alert says that it may be. A query that became slower is named as that.
+
 A complete assessment records the latest time it covered for each resource. This lets a restart reject
 older findings even after a resolution removed the last active finding. The
-[notification journal](../crates/notify/culprit-notify/src/store.rs) uses `culprit.notify.v5` for every
+[notification journal](../crates/notify/culprit-notify/src/store.rs) uses `culprit.notify.v6` for every
 write, including an empty history. It requires the assessment map even when empty. An incompatible
 `notify-dedup.json` follows the discard policy for invalid state. The first accepted delivery run
 replaces that state with a warning. A dry run or a rejected update leaves the file unchanged.

@@ -1107,7 +1107,7 @@ mod leak {
             environment: Some(TENANT.into()),
             headline: format!("headline {VALUE} {LOGIN}"),
             summary: format!("summary {VALUE} {TABLE}"),
-            culprit_query: Some(sql.into()),
+            statement: Some(culprit_notify::AlertedStatement::Comparison { sql: sql.into() }),
             victim_summary: Some(format!("victim {VALUE}")),
             developer_action: Some(format!("action {VALUE}")),
             verification: Some(format!("verify {VALUE}")),

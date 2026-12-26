@@ -398,6 +398,32 @@ impl DerivedAttributionStatus {
     }
 }
 
+/// What the statement of an answer is in its case. The first ones say most.
+#[derive(Serialize, Deserialize, TS, Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord)]
+#[serde(rename_all = "kebab-case")]
+#[derive(crate::EngineOwners)]
+#[engine_owners(api = crate)]
+pub enum AnsweredStatementKind {
+    Responsible,
+    /// There is a reason why it may be responsible, and no proof.
+    Supported,
+    /// One of a few statements is responsible, and nothing says which. Or two proofs name different ones.
+    Possible,
+    /// It waited or failed.
+    Suffered,
+    /// The session of a participant ran it at that moment. It isn't blamed for anything.
+    Current,
+    Previous,
+}
+
+impl AnsweredStatementKind {
+    /// A proof is about one wait. Whether it settles the case is what the status of the case says, and nobody may say
+    /// more than that.
+    pub fn in_case(self, status: DerivedAttributionStatus) -> Self {
+        if self == Self::Responsible && !status.is_about_a_proven_statement() { Self::Supported } else { self }
+    }
+}
+
 /// What a sentence about a case may be used for.
 #[derive(Serialize, Deserialize, TS, Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord)]
 #[serde(rename_all = "kebab-case")]

@@ -1,7 +1,7 @@
 use super::{AlertEvaluator, IncidentAlertInput, parse_utc, timestamp};
 use crate::{
     AlertCategory, AlertSeverity, AlertTransition, SanitizedAlertEvent,
-    event::AlertFacts,
+    event::{AlertFacts, AlertedStatement},
     store::{DeduplicationState, EpisodeAlertStatus, TrackedEpisode},
 };
 use chrono::{DateTime, Utc};
@@ -87,7 +87,7 @@ impl AlertEvaluator {
                 resource: &incident.connection_alias,
                 database: incident.database_name.as_deref(),
                 environment: incident.environment.as_deref(),
-                culprit_query: incident.culprit_query.as_deref(),
+                statement: incident.statement.clone().map(AlertedStatement::Case),
                 observed_at: &timestamp(row.until),
                 availability: None,
             }));

@@ -73,8 +73,8 @@ impl SlackSink {
             json!({ "type": "section", "text": plain_text(&event.summary, TEXT_LIMIT) }),
             json!({ "type": "section", "fields": fields }),
         ];
-        if let Some(query) = &event.culprit_query {
-            blocks.push(json!({ "type": "section", "text": query_block(query) }));
+        if let Some(statement) = &event.statement {
+            blocks.push(json!({ "type": "section", "text": query_block(&statement.label(), statement.sql()) }));
         }
         if let Some(action) = &event.developer_action {
             blocks.push(json!({
@@ -117,11 +117,10 @@ const FIELD_LIMIT: usize = 2000;
 const TEXT_LIMIT: usize = 3000;
 
 // A SQL preview must fit as a whole after escaping. Even a clipped template can expose a partial identifier.
-fn query_block(query: &str) -> Value {
+fn query_block(label: &str, query: &str) -> Value {
     const QUERY_LIMIT: usize = 1_500;
     const DELIMITER: &str = "```";
-    let label = t!("notify.event.field_redacted_culprit_sql");
-    let display = |sql: &str| labelled_text(&label, sql, DELIMITER, usize::MAX);
+    let display = |sql: &str| labelled_text(label, sql, DELIMITER, usize::MAX);
     if query.chars().count() <= QUERY_LIMIT {
         let block = display(query);
         if block["text"].as_str().is_some_and(|text| text.chars().count() <= TEXT_LIMIT) {
@@ -210,7 +209,8 @@ mod tests {
     use culprit_model::{Result, t};
     use culprit_notify::{
         AlertCategory, AlertSeverity, AlertTransition, NotificationSink, ObservedHttpResponse, RecordedTransport,
-        RedactedAlertEvent, ResponseBodyError, SinkDeliveryReceipt, test_support::StaticSecretCredentials,
+        RedactedAlertEvent, ResponseBodyError, SinkDeliveryReceipt,
+        test_support::{StaticSecretCredentials, responsible},
     };
     use serde_json::{Value, json};
     use tokio_util::sync::CancellationToken;
@@ -218,12 +218,12 @@ mod tests {
     #[test]
     fn query_limits_never_split_an_identifier_or_an_escaped_entity() {
         for query in [format!("SELECT {} FROM customer_orders", "z".repeat(1_480)), "&".repeat(700)] {
-            let block = super::query_block(&query);
+            let block = super::query_block("Statement", &query);
             let text = block["text"].as_str().unwrap();
             assert!(text.contains(culprit_model::REDACTED_PLACEHOLDER));
             assert!(!text.contains("customer") && !text.contains("&amp;"));
         }
-        let block = super::query_block("SELECT id FROM customer_orders");
+        let block = super::query_block("Statement", "SELECT id FROM customer_orders");
         assert!(block["text"].as_str().unwrap().contains("SELECT id FROM customer_orders"));
     }
 
@@ -252,7 +252,7 @@ mod tests {
             environment: Some("production".into()),
             headline: "Blocking chain on dbo.Orders".into(),
             summary: r#"shop's "orders" in \staging [link](https://example.org) *bold* <!channel>"#.into(),
-            culprit_query: Some("UPDATE dbo.Orders SET Status = ? WHERE Id = ?".into()),
+            statement: Some(responsible("UPDATE dbo.Orders SET Status = ? WHERE Id = ?")),
             victim_summary: Some("8 victim sessions blocked".into()),
             developer_action: Some("Commit open transaction.".into()),
             verification: Some("Check blocked sessions.".into()),
@@ -303,7 +303,7 @@ mod tests {
         let event: RedactedAlertEvent = serde_json::from_value(json!({
             "dedup_key": "shop", "category": "incident", "transition": "resolved", "severity": "high",
             "engine": "postgres", "resource_alias": NAME, "database_name": NAME, "environment": null,
-            "headline": "", "summary": "", "culprit_query": null, "victim_summary": null, "developer_action": null,
+            "headline": "", "summary": "", "statement": null, "victim_summary": null, "developer_action": null,
             "verification": null, "observed_at": "2026-11-25T12:00:00Z", "deep_link": null,
         }))
         .unwrap();
