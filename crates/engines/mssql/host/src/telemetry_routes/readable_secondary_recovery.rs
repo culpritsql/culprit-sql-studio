@@ -298,7 +298,9 @@ async fn request() -> CollectionRequest {
         basis: Box::new(parent),
         target: activity_focus.target.clone(),
         question: SourceReadQuestion::ReadableSecondaryRecovery,
-        prerequisite: SourceReadPrerequisite::ObservedReadableSecondaryReader { request: Box::new(activity_focus) },
+        prerequisite: SourceReadPrerequisite::ObservedReadableSecondaryReader(
+            culprit_protocol::secondary_recovery::SecondaryReader { request: Box::new(activity_focus) },
+        ),
     };
     let execution = SourceReadExecutionScope::from_context(focus.question, &context).unwrap();
     CollectionRequest {
@@ -357,7 +359,9 @@ async fn unknown_role_member_or_foreign_execution_scope_is_refused_before_reader
     for defect in ["role", "member", "execution"] {
         let mut req = request().await;
         let CollectionSelection::SourceRead { focus, execution } = &mut req.selection else { panic!() };
-        let SourceReadPrerequisite::ObservedReadableSecondaryReader { request: original } = &mut focus.prerequisite
+        let SourceReadPrerequisite::ObservedReadableSecondaryReader(
+            culprit_protocol::secondary_recovery::SecondaryReader { request: original },
+        ) = &mut focus.prerequisite
         else {
             panic!()
         };

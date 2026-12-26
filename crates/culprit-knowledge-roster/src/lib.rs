@@ -432,10 +432,10 @@ macro_rules! engine_datasets {
 }
 
 /// Declare the closed union of the questions about an open incident: those that several engines ask, each with its
-/// definition, and those that only their own engine asks.
+/// shared owner, and those that only their own engine asks.
 #[macro_export]
 macro_rules! engine_questions {
-    ($(#[$meta:meta])* $vis:vis enum $union:ident on $datasets:ident { $($shared:ident = $defined:expr,)* }) => {
+    ($(#[$meta:meta])* $vis:vis enum $union:ident on $datasets:ident { $($shared:ident by $owner:ty,)* }) => {
         $(#[$meta])*
         $vis enum $union {
             $($shared,)*
@@ -456,16 +456,16 @@ macro_rules! engine_questions {
             }
 
             fn definition(self) -> ::culprit_protocol::source_read::QuestionDefinition<::culprit_protocol::DatasetFields<$datasets>> {
-                match self { $(Self::$shared => $defined,)* Self::Mssql(own) => <$crate::mssql::facts::MssqlFact<(), (), ()> as ::culprit_protocol::own_datasets::OwnQuestions>::definition(own).map_dataset(|dataset| dataset.map_native($datasets::from)), Self::Postgres(own) => <$crate::postgres::facts::PostgresFact<(), (), (), (), (), ()> as ::culprit_protocol::own_datasets::OwnQuestions>::definition(own).map_dataset(|dataset| dataset.map_native($datasets::from)), Self::Mysql(own) => <$crate::mysql::facts::MysqlFact<(), (), ()> as ::culprit_protocol::own_datasets::OwnQuestions>::definition(own).map_dataset(|dataset| dataset.map_native($datasets::from)), }
+                match self { $(Self::$shared => <$owner as ::culprit_protocol::own_datasets::OwnQuestions>::definition(()).map_dataset(|dataset| dataset.map_native($datasets::from)),)* Self::Mssql(own) => <$crate::mssql::facts::MssqlFact<(), (), ()> as ::culprit_protocol::own_datasets::OwnQuestions>::definition(own).map_dataset(|dataset| dataset.map_native($datasets::from)), Self::Postgres(own) => <$crate::postgres::facts::PostgresFact<(), (), (), (), (), ()> as ::culprit_protocol::own_datasets::OwnQuestions>::definition(own).map_dataset(|dataset| dataset.map_native($datasets::from)), Self::Mysql(own) => <$crate::mysql::facts::MysqlFact<(), (), ()> as ::culprit_protocol::own_datasets::OwnQuestions>::definition(own).map_dataset(|dataset| dataset.map_native($datasets::from)), }
             }
 
             fn asked_first(self) -> Option<Self> {
-                match self { $(Self::$shared => None,)* Self::Mssql(own) => <$crate::mssql::facts::MssqlFact<(), (), ()> as ::culprit_protocol::own_datasets::OwnQuestions>::admit_before(own).map(Self::Mssql), Self::Postgres(own) => <$crate::postgres::facts::PostgresFact<(), (), (), (), (), ()> as ::culprit_protocol::own_datasets::OwnQuestions>::admit_before(own).map(Self::Postgres), Self::Mysql(own) => <$crate::mysql::facts::MysqlFact<(), (), ()> as ::culprit_protocol::own_datasets::OwnQuestions>::admit_before(own).map(Self::Mysql), }
+                match self { $(Self::$shared => <$owner as ::culprit_protocol::own_datasets::OwnQuestions>::admit_before(()).map(|()| Self::$shared),)* Self::Mssql(own) => <$crate::mssql::facts::MssqlFact<(), (), ()> as ::culprit_protocol::own_datasets::OwnQuestions>::admit_before(own).map(Self::Mssql), Self::Postgres(own) => <$crate::postgres::facts::PostgresFact<(), (), (), (), (), ()> as ::culprit_protocol::own_datasets::OwnQuestions>::admit_before(own).map(Self::Postgres), Self::Mysql(own) => <$crate::mysql::facts::MysqlFact<(), (), ()> as ::culprit_protocol::own_datasets::OwnQuestions>::admit_before(own).map(Self::Mysql), }
             }
 
             /// What a report says when an earlier answer to this question was used again: a label and two details.
             $vis fn history_reuse(self) -> Option<(::culprit_model::i18n::Message, [::culprit_model::i18n::Message; 2])> {
-                match self { $(Self::$shared => None,)* Self::Mssql(own) => <$crate::mssql::facts::MssqlFact<(), (), ()> as ::culprit_protocol::own_datasets::OwnQuestions>::history_reuse(own), Self::Postgres(own) => <$crate::postgres::facts::PostgresFact<(), (), (), (), (), ()> as ::culprit_protocol::own_datasets::OwnQuestions>::history_reuse(own), Self::Mysql(own) => <$crate::mysql::facts::MysqlFact<(), (), ()> as ::culprit_protocol::own_datasets::OwnQuestions>::history_reuse(own), }
+                match self { $(Self::$shared => <$owner as ::culprit_protocol::own_datasets::OwnQuestions>::history_reuse(()),)* Self::Mssql(own) => <$crate::mssql::facts::MssqlFact<(), (), ()> as ::culprit_protocol::own_datasets::OwnQuestions>::history_reuse(own), Self::Postgres(own) => <$crate::postgres::facts::PostgresFact<(), (), (), (), (), ()> as ::culprit_protocol::own_datasets::OwnQuestions>::history_reuse(own), Self::Mysql(own) => <$crate::mysql::facts::MysqlFact<(), (), ()> as ::culprit_protocol::own_datasets::OwnQuestions>::history_reuse(own), }
             }
         }
 
@@ -484,6 +484,103 @@ macro_rules! engine_questions {
         impl From<$crate::mysql::source_question::MysqlQuestion> for $union {
             fn from(own: $crate::mysql::source_question::MysqlQuestion) -> Self {
                 Self::Mysql(own)
+            }
+        }
+    };
+}
+
+/// Declare the closed unions of what justified a follow-up question and of its answers. The questions ask their
+/// owner how they come about, and an owner sees only its own proofs.
+#[macro_export]
+macro_rules! engine_followups {
+    ($host:ty, $questions:ident { $($question:ident by $owner:ty,)* }
+        $(#[$proof_meta:meta])* $proof_vis:vis enum $proofs:ident { $($(#[$proof_field:meta])* $proof:ident,)* }
+        $(#[$answer_meta:meta])* $answer_vis:vis enum $answers:ident { $($answer:ident,)* }
+    ) => {
+        $(#[$proof_meta])*
+        $proof_vis enum $proofs {
+            $($proof($(#[$proof_field])* <$owner as ::culprit_protocol::own_followups::OwnFollowups<$host>>::Proof),)*
+            Mssql(<$crate::mssql::facts::MssqlFact<(), (), ()> as ::culprit_protocol::own_followups::OwnFollowups<$host>>::Proof),
+            Postgres(<$crate::postgres::facts::PostgresFact<(), (), (), (), (), ()> as ::culprit_protocol::own_followups::OwnFollowups<$host>>::Proof),
+            Mysql(<$crate::mysql::facts::MysqlFact<(), (), ()> as ::culprit_protocol::own_followups::OwnFollowups<$host>>::Proof),
+        }
+
+        impl $proofs {
+            fn owner(&self) -> Option<::culprit_model::EngineId> {
+                match self { $(Self::$proof(_) => None,)* Self::Mssql(_) => Some($crate::mssql::ID), Self::Postgres(_) => Some($crate::postgres::ID), Self::Mysql(_) => Some($crate::mysql::ID), }
+            }
+
+            fn own(&self) -> &dyn ::culprit_protocol::own_followups::OwnProof<$host> {
+                match self { $(Self::$proof(own) => own,)* Self::Mssql(own) => own, Self::Postgres(own) => own, Self::Mysql(own) => own, }
+            }
+        }
+
+        $(#[$answer_meta])*
+        $answer_vis enum $answers {
+            $($answer(<$owner as ::culprit_protocol::own_followups::OwnAnswers<$host>>::Answer),)*
+            Mssql(<$crate::mssql::facts::MssqlFact<(), (), ()> as ::culprit_protocol::own_followups::OwnAnswers<$host>>::Answer),
+            Postgres(<$crate::postgres::facts::PostgresFact<(), (), (), (), (), ()> as ::culprit_protocol::own_followups::OwnAnswers<$host>>::Answer),
+            Mysql(<$crate::mysql::facts::MysqlFact<(), (), ()> as ::culprit_protocol::own_followups::OwnAnswers<$host>>::Answer),
+        }
+
+        impl $answers {
+            fn owner(&self) -> Option<::culprit_model::EngineId> {
+                match self { $(Self::$answer(_) => None,)* Self::Mssql(_) => Some($crate::mssql::ID), Self::Postgres(_) => Some($crate::postgres::ID), Self::Mysql(_) => Some($crate::mysql::ID), }
+            }
+
+            fn own(&self) -> &dyn ::culprit_protocol::own_followups::RecordedAnswer<$host> {
+                match self { $(Self::$answer(own) => own,)* Self::Mssql(own) => own, Self::Postgres(own) => own, Self::Mysql(own) => own, }
+            }
+        }
+
+        impl $questions {
+            /// The question that the signal of an incident calls for, before anybody has enrolled it.
+            fn awaited(incident: &<$host as ::culprit_protocol::own_followups::FollowupHost>::Incident, engine: &::culprit_model::EngineId) -> Option<Self> {
+                $(if let Some(()) = <$owner as ::culprit_protocol::own_followups::OwnFollowups<$host>>::awaited(incident) { return Some(Self::$question) })*
+                if *engine == $crate::mssql::ID { return <$crate::mssql::facts::MssqlFact<(), (), ()> as ::culprit_protocol::own_followups::OwnFollowups<$host>>::awaited(incident).map(Self::Mssql) }
+                if *engine == $crate::postgres::ID { return <$crate::postgres::facts::PostgresFact<(), (), (), (), (), ()> as ::culprit_protocol::own_followups::OwnFollowups<$host>>::awaited(incident).map(Self::Postgres) }
+                if *engine == $crate::mysql::ID { return <$crate::mysql::facts::MysqlFact<(), (), ()> as ::culprit_protocol::own_followups::OwnFollowups<$host>>::awaited(incident).map(Self::Mysql) }
+                None
+            }
+
+            fn nominate(self, incident: &<$host as ::culprit_protocol::own_followups::FollowupHost>::Incident) -> Option<$proofs> {
+                match self { $(Self::$question => <$owner as ::culprit_protocol::own_followups::OwnFollowups<$host>>::nominate((), incident).map($proofs::$proof),)* Self::Mssql(own) => <$crate::mssql::facts::MssqlFact<(), (), ()> as ::culprit_protocol::own_followups::OwnFollowups<$host>>::nominate(own, incident).map($proofs::Mssql), Self::Postgres(own) => <$crate::postgres::facts::PostgresFact<(), (), (), (), (), ()> as ::culprit_protocol::own_followups::OwnFollowups<$host>>::nominate(own, incident).map($proofs::Postgres), Self::Mysql(own) => <$crate::mysql::facts::MysqlFact<(), (), ()> as ::culprit_protocol::own_followups::OwnFollowups<$host>>::nominate(own, incident).map($proofs::Mysql), }
+            }
+
+            fn origin(self, incident: &<$host as ::culprit_protocol::own_followups::FollowupHost>::Incident) -> Option<::culprit_protocol::source_read::FollowupOrigin<'_>> {
+                match self { $(Self::$question => <$owner as ::culprit_protocol::own_followups::OwnFollowups<$host>>::origin((), incident),)* Self::Mssql(own) => <$crate::mssql::facts::MssqlFact<(), (), ()> as ::culprit_protocol::own_followups::OwnFollowups<$host>>::origin(own, incident), Self::Postgres(own) => <$crate::postgres::facts::PostgresFact<(), (), (), (), (), ()> as ::culprit_protocol::own_followups::OwnFollowups<$host>>::origin(own, incident), Self::Mysql(own) => <$crate::mysql::facts::MysqlFact<(), (), ()> as ::culprit_protocol::own_followups::OwnFollowups<$host>>::origin(own, incident), }
+            }
+
+            fn from_input(
+                self,
+                origin: ::culprit_protocol::source_read::FollowupOrigin<'_>,
+                incident: &<$host as ::culprit_protocol::own_followups::FollowupHost>::Incident,
+                source: &<$host as ::culprit_protocol::own_followups::FollowupHost>::Capture,
+                row: (&::culprit_protocol::DiagnosticEvidenceRef, &::culprit_protocol::ExportedRecord<<$host as ::culprit_protocol::own_followups::FollowupHost>::Record>),
+            ) -> ::culprit_model::Result<Option<::culprit_protocol::own_followups::Nomination<$proofs>>> {
+                match self { $(Self::$question => <$owner as ::culprit_protocol::own_followups::OwnFollowups<$host>>::from_input((), origin, incident, source, row).map(|found| found.map(|own| own.map($proofs::$proof))),)* Self::Mssql(own) => <$crate::mssql::facts::MssqlFact<(), (), ()> as ::culprit_protocol::own_followups::OwnFollowups<$host>>::from_input(own, origin, incident, source, row).map(|found| found.map(|own| own.map($proofs::Mssql))), Self::Postgres(own) => <$crate::postgres::facts::PostgresFact<(), (), (), (), (), ()> as ::culprit_protocol::own_followups::OwnFollowups<$host>>::from_input(own, origin, incident, source, row).map(|found| found.map(|own| own.map($proofs::Postgres))), Self::Mysql(own) => <$crate::mysql::facts::MysqlFact<(), (), ()> as ::culprit_protocol::own_followups::OwnFollowups<$host>>::from_input(own, origin, incident, source, row).map(|found| found.map(|own| own.map($proofs::Mysql))), }
+            }
+
+            fn asked(proof: &$proofs) -> Self {
+                match proof { $($proofs::$proof(_) => Self::$question,)* $proofs::Mssql(own) => Self::Mssql(<$crate::mssql::facts::MssqlFact<(), (), ()> as ::culprit_protocol::own_followups::OwnFollowups<$host>>::asked(own)), $proofs::Postgres(own) => Self::Postgres(<$crate::postgres::facts::PostgresFact<(), (), (), (), (), ()> as ::culprit_protocol::own_followups::OwnFollowups<$host>>::asked(own)), $proofs::Mysql(own) => Self::Mysql(<$crate::mysql::facts::MysqlFact<(), (), ()> as ::culprit_protocol::own_followups::OwnFollowups<$host>>::asked(own)), }
+            }
+
+            fn answer(self, proof: &$proofs, originals: <$host as ::culprit_protocol::own_followups::FollowupHost>::Originals<'_>) -> Option<::culprit_model::Result<$answers>> {
+                match (self, proof) { $((Self::$question, $proofs::$proof(proof)) => Some(<$owner as ::culprit_protocol::own_followups::OwnAnswers<$host>>::answer((), proof, originals).map($answers::$answer)),)* (Self::Mssql(own), $proofs::Mssql(proof)) => Some(<$crate::mssql::facts::MssqlFact<(), (), ()> as ::culprit_protocol::own_followups::OwnAnswers<$host>>::answer(own, proof, originals).map($answers::Mssql)), (Self::Postgres(own), $proofs::Postgres(proof)) => Some(<$crate::postgres::facts::PostgresFact<(), (), (), (), (), ()> as ::culprit_protocol::own_followups::OwnAnswers<$host>>::answer(own, proof, originals).map($answers::Postgres)), (Self::Mysql(own), $proofs::Mysql(proof)) => Some(<$crate::mysql::facts::MysqlFact<(), (), ()> as ::culprit_protocol::own_followups::OwnAnswers<$host>>::answer(own, proof, originals).map($answers::Mysql)), _ => None }
+            }
+
+            fn answered(answer: &$answers) -> Self {
+                match answer { $($answers::$answer(_) => Self::$question,)* $answers::Mssql(own) => Self::Mssql(<$crate::mssql::facts::MssqlFact<(), (), ()> as ::culprit_protocol::own_followups::OwnAnswers<$host>>::answered(own)), $answers::Postgres(own) => Self::Postgres(<$crate::postgres::facts::PostgresFact<(), (), (), (), (), ()> as ::culprit_protocol::own_followups::OwnAnswers<$host>>::answered(own)), $answers::Mysql(own) => Self::Mysql(<$crate::mysql::facts::MysqlFact<(), (), ()> as ::culprit_protocol::own_followups::OwnAnswers<$host>>::answered(own)), }
+            }
+        }
+
+        impl $answers {
+            fn belongs_to(&self, proof: &$proofs) -> bool {
+                match (self, proof) { $((Self::$answer(own), $proofs::$proof(proof)) => Some(::culprit_protocol::own_followups::OwnAnswer::<$host>::matches_participant(own, proof)),)* (Self::Mssql(own), $proofs::Mssql(proof)) => Some(::culprit_protocol::own_followups::OwnAnswer::<$host>::matches_participant(own, proof)), (Self::Postgres(own), $proofs::Postgres(proof)) => Some(::culprit_protocol::own_followups::OwnAnswer::<$host>::matches_participant(own, proof)), (Self::Mysql(own), $proofs::Mysql(proof)) => Some(::culprit_protocol::own_followups::OwnAnswer::<$host>::matches_participant(own, proof)), _ => None }.unwrap_or(false)
+            }
+
+            fn compared_with(&self, proof: &$proofs, response: <$host as ::culprit_protocol::own_followups::FollowupHost>::Response<'_>, complete: bool) -> Option<::culprit_model::Result<()>> {
+                match (self, proof) { $((Self::$answer(own), $proofs::$proof(proof)) => Some(::culprit_protocol::own_followups::OwnAnswer::<$host>::verify_reopened(own, proof, response, complete)),)* (Self::Mssql(own), $proofs::Mssql(proof)) => Some(::culprit_protocol::own_followups::OwnAnswer::<$host>::verify_reopened(own, proof, response, complete)), (Self::Postgres(own), $proofs::Postgres(proof)) => Some(::culprit_protocol::own_followups::OwnAnswer::<$host>::verify_reopened(own, proof, response, complete)), (Self::Mysql(own), $proofs::Mysql(proof)) => Some(::culprit_protocol::own_followups::OwnAnswer::<$host>::verify_reopened(own, proof, response, complete)), _ => None }
             }
         }
     };

@@ -6,6 +6,7 @@ use culprit_mssql::operations::transactions::MssqlCleanupTransaction;
 mod current_work;
 mod database_followup;
 mod execution_profile;
+mod followups;
 mod output_grant;
 mod query_compilation;
 mod relational_input;
@@ -36,7 +37,6 @@ impl TelemetryRecord {
 }
 
 mod answers;
-pub use answers::MssqlAnswer;
 
 mod prerequisite;
 

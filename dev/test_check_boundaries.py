@@ -5802,7 +5802,7 @@ class SemanticBoundaryTests(unittest.TestCase):
     def test_native_questions_proofs_and_answers_cannot_join_the_shared_catalog(self):
         for file, name in (("source_read/question.rs", "SourceReadQuestion"),
                            ("source_read.rs", "SourceReadPrerequisite"),
-                           ("source_read/answer.rs", "SourceReadAnswer")):
+                           ("source_read.rs", "SourceReadAnswer")):
             with self.subTest(name=name), tempfile.TemporaryDirectory() as temporary:
                 root = Path(temporary)
                 model = root / "crates/culprit-core/src/telemetry" / file

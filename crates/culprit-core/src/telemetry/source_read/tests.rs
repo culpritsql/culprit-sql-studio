@@ -753,8 +753,7 @@ fn source_completion_retains_one_actual_result_capture_and_never_completes_the_w
     else {
         panic!("a compile history without rows is still an answer")
     };
-    let mut history = Vec::new();
-    answer.append_history(&mut history);
+    let history = answer.history();
     assert!(history[0].render().starts_with("Nothing was compiled in the hour before the read"), "{history:?}");
     assert!(complete(&original.source, &original.focus.basis.capture_ref()).is_err());
     let mut wrong = result.clone();

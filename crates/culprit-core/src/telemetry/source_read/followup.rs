@@ -3,8 +3,8 @@
 use super::{
     CollectionDescription, DiagnosticEvidenceRef, ExportedRecord, Result, SourceReadFocus, SourceReadQuestion, invalid,
 };
-use crate::telemetry::{DiagnosticEpisode, DiagnosticSignal};
-use culprit_protocol::{ActivityCondition, source_read::FollowupOrigin};
+use crate::telemetry::DiagnosticEpisode;
+use culprit_protocol::source_read::FollowupOrigin;
 
 impl DiagnosticEpisode {
     /// A sparse input can omit the selected row. A different ordinal or an unrelated
@@ -14,22 +14,7 @@ impl DiagnosticEpisode {
     }
 
     fn followup(&self, question: SourceReadQuestion) -> Option<(FollowupOrigin<'_>, &DiagnosticEvidenceRef)> {
-        let origin = match question {
-            SourceReadQuestion::Mssql(question) => self.mssql_read_trigger()?.followup(question)?,
-            SourceReadQuestion::Postgres(_) => FollowupOrigin::Continuation,
-            SourceReadQuestion::Mysql(_) if matches!(self.signal, DiagnosticSignal::LockWait { .. }) => {
-                FollowupOrigin::First
-            }
-            SourceReadQuestion::ReadableSecondaryRecovery
-                if matches!(
-                    self.signal,
-                    DiagnosticSignal::Activity { condition: ActivityCondition::LongRunning, .. }
-                ) =>
-            {
-                FollowupOrigin::First
-            }
-            _ => return None,
-        };
+        let origin = question.origin(self)?;
         Some((origin, self.read_progress().followup_receipt(question, origin)?))
     }
 }
@@ -49,27 +34,8 @@ impl SourceReadFocus {
         if reference != expected {
             return Ok(None);
         }
-        let candidate = match (question, origin) {
-            (SourceReadQuestion::Mssql(native), FollowupOrigin::Report(_)) => {
-                Self::from_current_work(native, episode, source, reference, row)?
-            }
-            (SourceReadQuestion::Mssql(_), FollowupOrigin::First) => {
-                Self::from_output_activity(episode, source, reference, row)?
-            }
-            (SourceReadQuestion::Mysql(_), FollowupOrigin::First) => {
-                Self::from_metadata_lock_activity(episode, source, reference, row)?
-            }
-            (SourceReadQuestion::Postgres(_), FollowupOrigin::Continuation) => {
-                Self::from_transaction_metadata_continuation(episode, source, reference, row)?
-            }
-            (SourceReadQuestion::ReadableSecondaryRecovery, FollowupOrigin::First) => {
-                Self::from_readable_secondary(episode, source, reference, row)?
-            }
-            _ => return Err(culprit_model::locate_error!(invalid())),
-        };
-        if candidate.as_ref().is_some_and(|focus| focus.question != question || !focus.is_valid()) {
-            return Err(culprit_model::locate_error!(invalid()));
-        }
-        Ok(candidate)
+        let Some(found) = question.from_input(origin, episode, source, (reference, row))? else { return Ok(None) };
+        let focus = Self { basis: Box::new(found.basis), target: found.target, question, prerequisite: found.proof };
+        focus.is_valid().then_some(Some(focus)).ok_or_else(|| culprit_model::locate_error!(invalid()))
     }
 }

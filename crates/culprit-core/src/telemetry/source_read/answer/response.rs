@@ -1,6 +1,5 @@
 //! Bind reopened native rows to the same receipt and source checks used by live reads.
-use super::SourceReadAnswer;
-use crate::telemetry::source_read::{SourceReadExecutionScope, SourceReadFocus, invalid};
+use crate::telemetry::source_read::{SourceReadAnswer, SourceReadExecutionScope, SourceReadFocus, invalid};
 use crate::telemetry::{CollectionDescription, ExportedRecord, SourceObservation, TelemetryRecord};
 use culprit_model::Result;
 use culprit_protocol::{
@@ -8,7 +7,7 @@ use culprit_protocol::{
     source_read::SnapshotReceipts,
 };
 
-pub(in crate::telemetry::source_read) struct SourceReadResponse<'a> {
+pub struct SourceReadResponse<'a> {
     pub receipts: SnapshotReceipts,
     pub rows: ResponseRows<'a, TelemetryRecord>,
 }
@@ -62,14 +61,10 @@ impl SourceReadAnswer {
         rows: &[(&DiagnosticEvidenceRef, &ExportedRecord)],
         complete: bool,
     ) -> Result<()> {
-        let response = focus.response_rows(self.original().1.clone(), source, self.result(), rows, complete)?;
-        let matches = match self {
-            Self::Mssql(value) => return value.verify_reopened_selection(focus, response, complete),
-            Self::Mysql(value) => response.matches_metadata_lock(value.metadata_lock(), complete)?,
-            Self::Postgres(value) => value.matches_reopened_answer(focus, response)?,
-            Self::ReadableSecondaryRecovery(value) => response.matches_readable_secondary_recovery(value, focus)?,
-        };
-        matches.then_some(()).ok_or_else(|| culprit_model::locate_error!(invalid()))
+        let answer = self.own();
+        let response = focus.response_rows(answer.original().1.clone(), source, answer.result(), rows, complete)?;
+        let compared = self.compared_with(&focus.prerequisite, response, complete);
+        compared.unwrap_or_else(|| Err(culprit_model::locate_error!(invalid())))
     }
 }
 

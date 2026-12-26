@@ -427,7 +427,7 @@ def binding_owners():
             TimescaleHistoryIdentity TimescaleErrorIdentity TimescaleExecutionDiagnostics
             TransactionMetadataAnswer TransactionMetadataReport
             PostgresSlotLoss PostgresDiagnosticIncident PostgresIncidentFamily PostgresDiagnosticSignal TransactionMetadataWait PostgresSlruChange PostgresSlruChangeGap PostgresSlruCounterChange PostgresSlruCounters PostgresSlruKind
-            PostgresPrerequisite TransactionMetadataContinuation
+            PostgresPrerequisite PostgresAnswer TransactionMetadataContinuation
             FreezeAge PostgresAnalyzeProgress PostgresClusterProgress PostgresCopyCommand
             PostgresCopyIo PostgresCopyProgress PostgresIndexBuildProgress PostgresIndexBuildWait
             PostgresIndexWaitPhase PostgresLogDeadlock PostgresLogDeadlockProcess
@@ -467,7 +467,7 @@ def binding_owners():
             CachedRuntimeRead CachedRuntimeReadOrigin
             StatementGrantSnapshot
             PhaseSessionWork ReadPhaseAccounting MssqlQualificationReadWork
-            CurrentExecutionPrerequisite MssqlPrerequisite
+            CurrentExecutionPrerequisite MssqlPrerequisite MssqlAnswer
             MssqlDiagnosticFocus
             RecordedChangeCaptureHistories
             CompilationSnapshot CompilerAdmissionSnapshot CleanupSnapshot StorageRead StorageSample StoragePoint

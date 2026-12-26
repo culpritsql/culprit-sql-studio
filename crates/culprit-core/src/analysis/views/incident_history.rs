@@ -112,10 +112,10 @@ impl ReportedEpisode for DiagnosticEpisode {
                 continue;
             }
             let mut details: Vec<_> = stage.focus.question.recorded_prompt().into_iter().collect();
-            stage.focus.question.append_history_prerequisite(&stage.focus.prerequisite, &mut details);
+            details.extend(stage.focus.prerequisite.history());
             if let SourceReadStageState::Answered { answer } = &stage.state {
                 details.extend(shared_answer(stage));
-                answer.append_history(&mut details);
+                details.extend(answer.history());
             }
             if stage.state.lacks_permission() {
                 details.extend(stage.focus.question.missing_right());

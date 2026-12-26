@@ -5,10 +5,10 @@ use super::{
 };
 use crate::telemetry::{
     DiagnosticEpisode, DiagnosticFocus, DiagnosticFocusPlan, DiagnosticInvestigationIntent, DiagnosticSignal,
-    EngineSignal,
 };
 use culprit_check_kit::own_signals::{GeneralQuestion, OwnSignal};
 use culprit_protocol::DiagnosticCaptureRef;
+use culprit_protocol::own_followups::StartsFrom;
 use culprit_protocol::source_read::{EpisodeQuestion, ReadProgress};
 use culprit_protocol::{
     ActivityCondition,
@@ -29,25 +29,22 @@ impl DiagnosticEpisode {
         if let Some(stage) = self.source_reads.latest(question) {
             return Some(stage.focus.clone());
         }
-        match question {
-            SourceReadQuestion::Mssql(question) => self.nominate_mssql_question(question),
-            SourceReadQuestion::Postgres(question) => self.nominate_postgres_question(question),
-            SourceReadQuestion::Mysql(_) | SourceReadQuestion::ReadableSecondaryRecovery => None,
-        }
+        let prerequisite = question.nominate(self)?;
+        let latest = prerequisite.own().starts_from() == StartsFrom::Latest;
+        Some(SourceReadFocus {
+            basis: Box::new(if latest { self.latest.clone() } else { self.first.clone() }),
+            target: self.scope.target.clone(),
+            question,
+            prerequisite,
+        })
     }
 
     pub(super) fn read_progress(&self) -> ReadProgress<'_, SourceReadFocus, SourceReadAnswer> {
+        let awaited = || SourceReadQuestion::awaited(self, &self.scope.target.engine()).map(EpisodeQuestion::Followup);
         let question = match &self.signal {
             signal if signal.has_primary_question() => EpisodeQuestion::Primary,
-            DiagnosticSignal::ClientResultOutput { .. } => {
-                self.output_grant_question().map_or(EpisodeQuestion::Unsupported, EpisodeQuestion::Followup)
-            }
-            DiagnosticSignal::Engine(EngineSignal::Mssql(signal)) => {
-                signal.unenrolled_wait_question().map_or(EpisodeQuestion::Observation, |question| {
-                    EpisodeQuestion::Followup(SourceReadQuestion::Mssql(question))
-                })
-            }
-            _ => EpisodeQuestion::Observation,
+            DiagnosticSignal::ClientResultOutput { .. } => awaited().unwrap_or(EpisodeQuestion::Unsupported),
+            _ => awaited().unwrap_or(EpisodeQuestion::Observation),
         };
         ReadProgress { question, episode: self }
     }

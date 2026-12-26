@@ -246,6 +246,29 @@ class EngineRosterTests(unittest.TestCase):
             row["knowledge"].pop("datasets", None)
         self.assertNotIn("engine_datasets", roster.render_knowledge_union(roster.parse_manifest(nobody)))
 
+    def test_an_engine_that_asks_follow_up_questions_answers_every_step_of_them_itself(self):
+        text = roster.render_knowledge_union(self.manifest)
+        followups = text.split("macro_rules! engine_followups")[1].split("macro_rules!")[0]
+        # Its proof, its answer, and that nothing but its own proof belongs to its answer.
+        steps = ("awaited(incident)", "::nominate(own, incident)", "::origin(own, incident)",
+                 "::from_input(own, origin, incident, source, row)", "::asked(own)",
+                 "::answer(own, proof, originals)", "::answered(own)")
+        for owner in self.manifest.owners:
+            asks = owner.knowledge.datasets is not None
+            fact = f"$crate::{owner.tag.replace('-', '_')}::{owner.knowledge.fact}"
+            of_owner = followups.split(fact)
+            for step in steps:
+                self.assertEqual(any(step in part.split("$crate::")[0] for part in of_owner[1:]), asks,
+                                 (owner.tag, step))
+            for method in ("matches_participant(own, proof)", "verify_reopened(own, proof, response, complete)"):
+                pair = (f"(Self::{owner.variant}(own), $proofs::{owner.variant}(proof)) => "
+                        f"Some(::culprit_protocol::own_followups::OwnAnswer::<$host>::{method})")
+                self.assertEqual(pair in followups, asks, (owner.tag, method))
+        nobody = deepcopy(self.data)
+        for row in nobody["engines"]:
+            row["knowledge"].pop("datasets", None)
+        self.assertNotIn("engine_followups", roster.render_knowledge_union(roster.parse_manifest(nobody)))
+
     def test_manifest_rejects_bad_knowledge_declarations(self):
         cases = (
             ({"package": "culprit-core"}, "must name the engine's own package"),

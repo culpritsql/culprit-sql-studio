@@ -299,6 +299,7 @@ fn export_engine_declarations() {
     crate::focused_recipe::diagnostic::MssqlDiagnosticFocus::<()>::export(&config).unwrap();
     crate::source_read::prerequisite::CurrentExecutionPrerequisite::<()>::export(&config).unwrap();
     crate::source_read::prerequisite::MssqlPrerequisite::<()>::export(&config).unwrap();
+    crate::source_read::MssqlAnswer::export(&config).unwrap();
     CurrentExecutionProfileAnswer::export(&config).unwrap();
     CurrentExecutionProfileReport::export(&config).unwrap();
     RelationalInputAnswer::export(&config).unwrap();

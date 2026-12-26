@@ -18,6 +18,7 @@ use culprit_model::{
 use culprit_protocol::{
     ActivityWaitClass, CollectionTarget, DiagnosticEvidenceRef, QueryIdGeneration, SourcePartition, TelemetryStream,
     activity::{ActivityFocusSource, ActivityLock, ActivityRequestFocus, RequestPoint, RequestSession, RequestWork},
+    own_followups::{FollowupHost, RecordedProof, StartsFrom},
 };
 use serde::{Deserialize, Serialize};
 use ts_rs::TS;
@@ -210,9 +211,6 @@ impl<Row> MssqlPrerequisite<Row> {
             Self::ObservedStatements { .. } => MssqlQuestion::StatementDefinitions,
         }
     }
-    pub fn references(&self) -> Vec<&DiagnosticEvidenceRef> {
-        self.observation().into_iter().collect()
-    }
     pub fn observation(&self) -> Option<&DiagnosticEvidenceRef> {
         match self {
             Self::CompilationAdmission { observation }
@@ -284,14 +282,45 @@ impl<Row> MssqlPrerequisite<Row> {
         (query_ids == history && owner(answer) == Some(expected)).then_some(query)
     }
 
-    pub fn requires_latest_original(&self) -> bool {
-        matches!(self, Self::ObservedCleanupBoundary { .. })
+    pub fn execution(&self) -> Option<&CurrentExecutionPrerequisite<Row>> {
+        if let Self::ObservedCurrentExecutionRequest(proof) = self { Some(proof) } else { None }
+    }
+}
+
+impl<Host, N: RequestSession, L: ActivityLock> RecordedProof<Host> for MssqlPrerequisite<RequestPoint<N, L>>
+where
+    Host: FollowupHost<Activity = RequestPoint<N, L>>,
+{
+    fn justifies(&self, basis: &DiagnosticEvidenceRef, target: &CollectionTarget) -> bool {
+        self.is_valid_for(self.question()) && self.accepts_basis(basis, target)
     }
 
-    pub fn append_history(&self, reasons: &mut Vec<Message>) {
-        if self.result_query().is_some() {
-            reasons.push(crate::incident_history::compilation_prerequisite());
-        }
+    fn starts_from(&self) -> StartsFrom {
+        if matches!(self, Self::ObservedCleanupBoundary { .. }) { StartsFrom::Latest } else { StartsFrom::First }
+    }
+
+    fn request(&self) -> Option<&ActivityRequestFocus<RequestPoint<N, L>>> {
+        self.recorded_execution_request().or_else(|| self.output_wait_request())
+    }
+
+    fn output_wait(&self) -> Option<&ActivityRequestFocus<RequestPoint<N, L>>> {
+        self.output_wait_request()
+    }
+
+    fn references(&self) -> Vec<&DiagnosticEvidenceRef> {
+        self.observation().into_iter().collect()
+    }
+
+    fn observation(&self) -> Option<&DiagnosticEvidenceRef> {
+        self.observation()
+    }
+
+    fn selects_rows(&self) -> bool {
+        self.result_query().is_some()
+    }
+
+    fn history(&self) -> Vec<Message> {
+        self.result_query().map(|_| crate::incident_history::compilation_prerequisite()).into_iter().collect()
     }
 }
 

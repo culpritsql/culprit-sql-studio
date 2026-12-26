@@ -1,14 +1,13 @@
 //! Bind each closed source question to its original evidence and diagnostic episode.
-use super::mysql::MysqlPrerequisiteReceipts;
 use super::{
-    MAX_SOURCE_READ_STAGES, ObservationOrdinal, Result, SourceReadAnswer, SourceReadFocus, SourceReadPrerequisite,
-    SourceReadQuestion, SourceReadStage, SourceReadStages, invalid,
+    MAX_SOURCE_READ_STAGES, ObservationOrdinal, Result, SourceReadAnswer, SourceReadFocus, SourceReadQuestion,
+    SourceReadStage, SourceReadStages, invalid,
 };
-use crate::telemetry::RequestFocusPolicy;
-use crate::telemetry::{DiagnosticEpisode, DiagnosticSignal};
+use crate::telemetry::DiagnosticEpisode;
 use culprit_model::{i18n::Message, message};
 use culprit_protocol::{
-    ActivityCondition, CollectionTarget, DiagnosticCaptureRef,
+    CollectionTarget, DiagnosticCaptureRef,
+    own_followups::StartsFrom,
     source_read::{ReadAnswer, ReadFocus, ReadQuestion, SelectedRead},
 };
 
@@ -55,11 +54,16 @@ impl SelectedRead for SourceReadFocus {
     }
 
     fn matches_activity_scope(&self, scope: &Self::Scope) -> bool {
-        self.matches_mysql_activity_scope(scope)
+        self.is_valid() && self.prerequisite.own().matches_scope(scope)
     }
 }
 
 impl SourceReadFocus {
+    /// Whether enough time has passed since the answer that this question continues.
+    pub fn continuation_due(&self, episode: &DiagnosticEpisode, cooldown_seconds: u32) -> bool {
+        self.prerequisite.own().is_due(episode, cooldown_seconds)
+    }
+
     /// It has an answer only while the trouble lasts, and nobody has asked it about this incident.
     pub(crate) fn cannot_wait(&self) -> bool {
         self.question.requires_live_episode() && self.observation_ordinal() == ObservationOrdinal::Initial
@@ -90,9 +94,9 @@ impl ReadFocus<SourceReadAnswer> for SourceReadFocus {
     const STAGE_LIMIT: usize = MAX_SOURCE_READ_STAGES;
 
     fn observation_ordinal(&self) -> ObservationOrdinal {
-        match &self.prerequisite {
-            SourceReadPrerequisite::Postgres(proof) => proof.observation_ordinal(),
-            _ => ObservationOrdinal::Initial,
+        match self.prerequisite.own().starts_from() {
+            StartsFrom::Continuation => ObservationOrdinal::Continuation,
+            StartsFrom::First | StartsFrom::Latest => ObservationOrdinal::Initial,
         }
     }
 
@@ -101,10 +105,7 @@ impl ReadFocus<SourceReadAnswer> for SourceReadFocus {
     }
 
     fn follows(&self, stages: &SourceReadStages) -> bool {
-        match &self.prerequisite {
-            SourceReadPrerequisite::Postgres(proof) => Self::follows_initial_metadata(proof, stages),
-            _ => true,
-        }
+        self.prerequisite.own().follows(stages)
     }
 
     fn accepts_answer(&self, answer: &SourceReadAnswer) -> bool {
@@ -115,47 +116,15 @@ impl ReadFocus<SourceReadAnswer> for SourceReadFocus {
         let requests = self.prerequisite.stored_request().zip(asked.prerequisite.stored_request());
         self.question == asked.question
             && requests
-                .zip(answer.response().saw_work_at)
+                .zip(answer.own().response().saw_work_at)
                 .is_some_and(|((request, asked), seen_at)| request.did_the_same(asked, seen_at))
     }
 
     fn requires_latest_original(&self) -> bool {
-        matches!(&self.prerequisite, SourceReadPrerequisite::Mssql(proof) if proof.requires_latest_original())
+        self.prerequisite.own().starts_from() == StartsFrom::Latest
     }
 
     fn matches_prerequisite(&self, episode: &DiagnosticEpisode) -> bool {
-        self.basis_matches_episode(episode)
-            && match &self.prerequisite {
-                SourceReadPrerequisite::Mssql(proof) => episode.matches_mssql_prerequisite(proof),
-                SourceReadPrerequisite::Postgres(proof) => episode.matches_postgres_prerequisite(proof),
-                SourceReadPrerequisite::Mysql(proof) => proof.matches_episode(episode),
-                SourceReadPrerequisite::ObservedReadableSecondaryReader { request } => {
-                    matches!(
-                        episode.signal,
-                        DiagnosticSignal::Activity { condition: ActivityCondition::LongRunning, .. }
-                    ) && request.parent == episode.first
-                        && request.is_readable_secondary_recovery_focus()
-                        && episode.matches_recorded_request_origin(request)
-                }
-            }
-    }
-}
-
-impl SourceReadFocus {
-    fn basis_matches_episode(&self, episode: &DiagnosticEpisode) -> bool {
-        match &self.prerequisite {
-            SourceReadPrerequisite::Postgres(proof) => {
-                proof.matches_episode_basis(&self.basis, &episode.first, |request| {
-                    episode.matches_recorded_request_origin(request)
-                })
-            }
-            SourceReadPrerequisite::Mssql(proof) => {
-                proof.matches_episode_basis(&self.basis, &episode.first)
-                    && proof
-                        .recorded_execution_request()
-                        .is_none_or(|request| episode.matches_recorded_request_origin(request))
-            }
-            _ => *self.basis == episode.first,
-        }
+        self.prerequisite.own().fits_incident(&self.basis, episode)
     }
 }

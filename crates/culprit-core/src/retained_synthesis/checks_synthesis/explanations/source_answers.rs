@@ -4,7 +4,7 @@ use super::{
 };
 use crate::evidence::NativeProjection;
 use crate::retained_synthesis::remap_integrity;
-use crate::telemetry::{MssqlAnswer, PostgresAnswer, SourceReadAnswer, SourceReadFocus, shared_answer};
+use crate::telemetry::{SourceReadAnswer, SourceReadFocus, shared_answer};
 use culprit_checks::case::CaseExplanation;
 use culprit_protocol::DiagnosticEvidenceRef;
 mod metadata_locks;
@@ -13,6 +13,20 @@ mod postgres;
 mod readable_secondary_recovery;
 
 type AnswerCapture<'a> = culprit_evidence::original_projection::references::IndexedCapture<'a, TelemetryRecord>;
+
+/// What an answer says in the report of its incident. Only its own engine knows that.
+trait ExplainedAnswer {
+    fn explain(&self, verified: &VerifiedAnswer<'_, '_>) -> Result<Explanation>;
+}
+
+/// The capture of an answer that was verified, and what else an engine may need to explain it.
+struct VerifiedAnswer<'index, 'a> {
+    focus: &'index SourceReadFocus,
+    result: &'index AnswerCapture<'a>,
+    originals: &'index IncidentReferences<'a>,
+    episode: &'index DiagnosticEpisode,
+    roster: &'index Roster,
+}
 
 struct AnswerOriginals<'index, 'a> {
     result: &'index AnswerCapture<'a>,
@@ -46,14 +60,13 @@ pub fn append(
                 return Err(locate_error!(invalid()));
             }
         }
+        let verified = VerifiedAnswer { focus, result: selected.result, originals, episode, roster };
         let mut followup = match answer {
-            SourceReadAnswer::Mssql(value) => value.retained_explanation(focus, selected.result, roster),
-            SourceReadAnswer::Mysql(value) => {
-                metadata_locks::explain(selected.result.projection(), value.metadata_lock(), roster)
-            }
-            SourceReadAnswer::Postgres(value) => value.retained_explanation(selected.result, originals, episode),
+            SourceReadAnswer::Mssql(value) => value.explain(&verified),
+            SourceReadAnswer::Mysql(value) => value.explain(&verified),
+            SourceReadAnswer::Postgres(value) => value.explain(&verified),
             SourceReadAnswer::ReadableSecondaryRecovery(value) => {
-                readable_secondary_recovery::explain(selected.result, value)
+                readable_secondary_recovery::explain(verified.result, value)
             }
         }?;
         if stage.asked_as.is_some() {

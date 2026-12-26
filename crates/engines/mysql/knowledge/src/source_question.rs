@@ -17,6 +17,9 @@ use serde::{Deserialize, Serialize};
 use std::collections::BTreeSet;
 use ts_rs::TS;
 
+mod followups;
+pub use followups::MetadataLockScope;
+
 pub const MYSQL_METADATA_LOCK_CONTEXT_SOURCE: &str = "mysql-metadata-lock-context";
 
 #[derive(Serialize, Deserialize, TS, Clone, Copy, Debug, PartialEq, Eq, culprit_model::EngineOwners)]
@@ -159,12 +162,6 @@ impl<Evidence> MysqlAnswer<Evidence> {
     pub fn metadata_lock(&self) -> &MetadataLockContextAnswer<Evidence> {
         match self {
             Self::MetadataLockContext(answer) => answer,
-        }
-    }
-
-    pub fn history_reason(&self) -> Message {
-        match self {
-            Self::MetadataLockContext(_) => crate::incident_history::metadata_lock_context(),
         }
     }
 }

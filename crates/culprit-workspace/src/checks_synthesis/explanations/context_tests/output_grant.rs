@@ -296,8 +296,9 @@ async fn scalar_long_running_changed_generation_foreign_scope_or_tampered_native
     let mut changed_original_role = answer.clone();
     changed_original_role.basis_context.database_writable = Some(false);
     let matched_focus = grant_focus(&episode);
-    assert!(matched_focus.matches_output_grant_answer(&answer));
-    assert!(!matched_focus.matches_output_grant_answer(&changed_original_role));
+    let request = matched_focus.output_request().unwrap();
+    assert!(answer.matches_request(request));
+    assert!(!changed_original_role.matches_request(request));
     let mut edited_duration = answer.clone();
     edited_duration.observed_output_wait_ms = Some(Counter::new(32));
     assert!(standalone(&matched_focus, &edited_duration, &read).is_err());

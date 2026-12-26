@@ -580,9 +580,7 @@ impl CaptureStore {
             return Ok(());
         };
         let context = self.diagnostic_input(&prerequisite.capture.observation_id, DIAGNOSTIC_CONTROLLER_VERSION)?;
-        if let Some(participant) =
-            focus.prerequisite.activity_participant(&context.source).map_err(|_| rule_broken!())?
-        {
+        if let Some(participant) = focus.activity_participant(&context.source).map_err(|_| rule_broken!())? {
             self.verify_focus_parent(participant)?;
         }
         if context.parent != prerequisite.capture_ref()

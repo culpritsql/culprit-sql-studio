@@ -10,6 +10,7 @@ use culprit_protocol::{
         QuestionDefinition, ReadAuthority, ReadPolicy, ReadSource, SharedReadAuthority, SnapshotQuestion, SnapshotRows,
     },
 };
+mod answers;
 pub mod current_work;
 pub mod execution_profile;
 pub mod log_rate;
@@ -45,6 +46,7 @@ culprit_protocol::about_one_request!(
 
 pub const WORKER_QUEUE_SOURCE: &str = crate::read_sources::activity::WORKER_QUEUE.id;
 
+pub use answers::MssqlAnswer;
 pub use culprit_mssql_portable::capture::MssqlQuestion;
 
 /// The poll that found an incident doesn't always know the role of its database. After a failover the same server and

@@ -19,7 +19,7 @@ mod answer;
 pub mod continuation;
 pub mod incident;
 pub mod prerequisite;
-pub use answer::TransactionMetadataAnswer;
+pub use answer::{PostgresAnswer, TransactionMetadataAnswer};
 pub mod report;
 mod slru_comparison;
 use culprit_protocol::ActivityWaitClass;

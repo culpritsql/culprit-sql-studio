@@ -119,8 +119,7 @@ async fn a_throttled_log_write_names_the_component_that_allowed_the_least() {
             &[(&read.reference(0).unwrap(), read.records()[0].row())],
         )
         .unwrap();
-    let mut history = Vec::new();
-    answer.append_history(&mut history);
+    let history = answer.history();
     assert!(history.iter().any(|reason| reason.render().contains("allows 12.0 MB/s of new log")), "{history:?}");
 
     let answered = episode

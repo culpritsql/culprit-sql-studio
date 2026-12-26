@@ -512,7 +512,8 @@ fn answer_requires_original_receipts_and_cannot_drop_competing_evidence_or_relab
 fn only_a_row_with_failed_runs_of_the_same_query_starts_the_question() {
     let values = originals();
     let SourceReadPrerequisite::Mssql(prerequisite) = &values.focus.prerequisite else { panic!() };
-    let starts = |row| values.focus.matches_mssql_original(prerequisite, &values.original_source, &row);
+    let place = (&*values.focus.basis, &values.focus.target);
+    let starts = |row| values.original_source.has_mssql_original(prerequisite, place, &row);
     let saved = serde_json::to_vec(&values.original.record).unwrap();
     let TelemetryRecord::QueryRuntime(row) = serde_json::from_slice(&saved).unwrap() else { panic!() };
     assert!(starts(TelemetryRecord::QueryRuntime(row.clone())));

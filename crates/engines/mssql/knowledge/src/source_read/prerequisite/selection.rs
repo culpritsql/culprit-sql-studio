@@ -154,6 +154,6 @@ impl<Row> MssqlPrerequisite<Row> {
     }
 
     pub fn recorded_execution_request(&self) -> Option<&ActivityRequestFocus<Row>> {
-        if let Self::ObservedCurrentExecutionRequest(proof) = self { Some(&proof.request) } else { None }
+        self.execution().map(|proof| proof.request.as_ref())
     }
 }

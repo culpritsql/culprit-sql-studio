@@ -1,18 +1,15 @@
 //! One selected metadata-ticket question preserves candidates and the native pending-edge limitation.
-use super::{
-    CollectionDescription, DiagnosticEpisode, DiagnosticEvidenceRef, ExportedRecord, MysqlPrerequisite, Result,
-    SourceReadFocus,
-};
 use crate::blocking::MetadataQueueEvidence;
+use crate::facts::EngineFact;
 use crate::telemetry::MetadataLockContextReceipt;
 use crate::telemetry::source_read::{answer::response::SourceReadResponse, invalid};
 use crate::telemetry::{
-    ActivityCaptureHeader, ActivityFrameEvidence, ActivityFrameRow, ActivityRequestFocus,
-    MetadataLockContextDescription, SourceObservation, SourceReadPrerequisite, SourceReadQuestion, TelemetryRecord,
+    ActivityCaptureHeader, ActivityFrameEvidence, ActivityFrameRow, ActivityObservation, ActivityRequestFocus,
+    CollectionDescription, MetadataLockContextDescription, SourceObservation, SourceReadFocus, SourceReadPrerequisite,
+    TelemetryRecord,
 };
-use culprit_mysql_knowledge::source_question::MetadataLockSelection;
-use culprit_mysql_knowledge::source_question::MysqlMetadataLockFocus;
-use culprit_mysql_knowledge::source_question::MysqlQuestion;
+use culprit_model::Result;
+use culprit_mysql_knowledge::source_question::{MetadataLockScope, MetadataLockSelection};
 use culprit_protocol::{ActivitySnapshotDescription, SourceReadHeader};
 
 impl CollectionDescription {
@@ -30,67 +27,24 @@ impl CollectionDescription {
     }
 }
 
-impl culprit_mysql_knowledge::source_question::MetadataLockSelection<crate::telemetry::ActivityObservation>
-    for SourceReadFocus
-{
+impl MetadataLockSelection<ActivityObservation> for SourceReadFocus {
     fn metadata_lock_request(&self) -> Option<&ActivityRequestFocus> {
-        if self.question != SourceReadQuestion::Mysql(MysqlQuestion::MetadataLockContext) || !self.is_valid() {
-            return None;
-        }
-        let SourceReadPrerequisite::Mysql(MysqlPrerequisite::ObservedMetadataLockWait { request }) = &self.prerequisite
-        else {
-            return None;
-        };
-        (request.parent == *self.basis && request.target == self.target).then_some(request)
+        let SourceReadPrerequisite::Mysql(proof) = &self.prerequisite else { return None };
+        self.is_valid().then(|| proof.request())
     }
 }
 
-impl SourceReadFocus {
-    pub(in crate::telemetry::source_read) fn matches_mysql_activity_scope(
-        &self,
-        scope: &crate::facts::EngineFact,
-    ) -> bool {
-        scope.metadata_lock_context().is_some_and(|result| self.metadata_lock_request() == Some(&result.request.focus))
-    }
-
-    pub fn for_metadata_lock_request(request: ActivityRequestFocus) -> Result<Self> {
-        let focus = Self {
-            basis: Box::new(request.parent.clone()),
-            target: request.target.clone(),
-            question: SourceReadQuestion::Mysql(MysqlQuestion::MetadataLockContext),
-            prerequisite: SourceReadPrerequisite::Mysql(MysqlPrerequisite::ObservedMetadataLockWait {
-                request: Box::new(request),
-            }),
-        };
-        if !focus.is_valid() {
-            return Err(culprit_model::locate_error!(invalid()));
-        }
-        Ok(focus)
-    }
-    pub(in crate::telemetry::source_read) fn from_metadata_lock_activity(
-        episode: &DiagnosticEpisode,
-        source: &CollectionDescription,
-        reference: &DiagnosticEvidenceRef,
-        row: &ExportedRecord,
-    ) -> Result<Option<Self>> {
-        let Some(request) = episode.request_from_activity_export(source, reference, row)? else {
-            return Ok(None);
-        };
-        if !request.is_metadata_lock_focus() {
-            return Ok(None);
-        }
-        Ok(Some(Self::for_metadata_lock_request(request)?))
+impl MetadataLockScope<ActivityObservation> for EngineFact {
+    fn locked_request(&self) -> Option<&ActivityRequestFocus> {
+        self.metadata_lock_context().map(|result| &result.request.focus)
     }
 }
+
 pub type MetadataLockContextAnswer =
     culprit_mysql_knowledge::source_question::MetadataLockContextAnswer<MetadataQueueEvidence>;
 
 impl SourceReadResponse<'_> {
-    pub(in crate::telemetry::source_read) fn matches_metadata_lock(
-        self,
-        answer: &MetadataLockContextAnswer,
-        complete: bool,
-    ) -> Result<bool> {
+    pub(super) fn matches_metadata_lock(self, answer: &MetadataLockContextAnswer, complete: bool) -> Result<bool> {
         if self.rows.declared() as usize != answer.observations.len() {
             return Ok(false);
         }

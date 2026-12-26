@@ -2,11 +2,13 @@ mod output_grant;
 mod query_compilation;
 
 use super::{
-    AnswerCapture, Explanation, MssqlAnswer, Result, Roster, TelemetryRecord, invalid, reopened, while_readable,
+    AnswerCapture, ExplainedAnswer, Explanation, Result, Roster, TelemetryRecord, VerifiedAnswer, invalid, reopened,
+    while_readable,
 };
 use crate::facts::native_fact;
 use crate::retained_synthesis::{RetainedAccess, operational_reports::SingleSource};
 use culprit_model::locate_error;
+use culprit_mssql::source_read::MssqlAnswer;
 use culprit_mssql::source_read::relational_input::RelationalInputSelection;
 use culprit_mssql::source_read::temporary::TemporaryResourceAnswer;
 
@@ -23,27 +25,20 @@ fn temporary(result: &AnswerCapture<'_>, answer: &TemporaryResourceAnswer, roste
     answer.retained_explanation(report, &tasks)
 }
 
-impl MssqlAnswer {
-    pub(super) fn retained_explanation(
-        &self,
-        focus: &super::SourceReadFocus,
-        result: &AnswerCapture<'_>,
-        roster: &Roster,
-    ) -> Result<Explanation> {
+impl ExplainedAnswer for MssqlAnswer {
+    fn explain(&self, &VerifiedAnswer { focus, result, roster, .. }: &VerifiedAnswer<'_, '_>) -> Result<Explanation> {
         match self {
-            MssqlAnswer::TemporaryResources(answer) => temporary(result, answer, roster),
-            MssqlAnswer::QueryCompilation(answer) => query_compilation::explain(result, answer, roster),
-            MssqlAnswer::RecentCompilations(answer) => {
+            Self::TemporaryResources(answer) => temporary(result, answer, roster),
+            Self::QueryCompilation(answer) => query_compilation::explain(result, answer, roster),
+            Self::RecentCompilations(answer) => {
                 while_readable(result, answer.result_rows(), || answer.retained_explanation())
             }
-            MssqlAnswer::LogRate(answer) => {
-                while_readable(result, answer.result_rows(), || answer.retained_explanation())
-            }
-            MssqlAnswer::WorkerStarvation(answer) => {
+            Self::LogRate(answer) => while_readable(result, answer.result_rows(), || answer.retained_explanation()),
+            Self::WorkerStarvation(answer) => {
                 reopened(result, &answer.point, |body| native_fact!(body, Mssql(MssqlFact::MssqlWorkerStarvation)))?
                     .map_or_else(|| Ok(Explanation::default()), |point| answer.retained_explanation(point))
             }
-            MssqlAnswer::RelationalInputs(answer) => {
+            Self::RelationalInputs(answer) => {
                 let RelationalInputSelection::Observed { observation, .. } = &answer.selection else {
                     return Ok(Explanation::default());
                 };
@@ -60,12 +55,12 @@ impl MssqlAnswer {
                     _ => Err(locate_error!(invalid())),
                 }
             }
-            MssqlAnswer::CurrentExecutionProfile(answer) => reopened(result, &answer.observation, |body| {
+            Self::CurrentExecutionProfile(answer) => reopened(result, &answer.observation, |body| {
                 native_fact!(body, Mssql(MssqlFact::MssqlCurrentExecutionProfile))
             })?
             .map_or_else(|| Ok(Explanation::default()), |point| answer.retained_explanation(point)),
-            MssqlAnswer::OutputGrantRetention(answer) => output_grant::explain(focus, result, answer, roster),
-            MssqlAnswer::StatementDefinitions(_) => Ok(Explanation::default()),
+            Self::OutputGrantRetention(answer) => output_grant::explain(focus, result, answer, roster),
+            Self::StatementDefinitions(_) => Ok(Explanation::default()),
         }
     }
 }

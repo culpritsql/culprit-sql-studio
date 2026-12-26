@@ -743,14 +743,12 @@ def render_knowledge_union(manifest: Manifest) -> str:
                    + (f"<{', '.join('()' for _ in owner.knowledge.over)}>" if owner.knowledge.over else ""))
                   for owner in owners if owner.knowledge.datasets]
         asked = "::culprit_protocol::own_datasets"
+        asks = "::culprit_protocol::own_followups"
         words = "::culprit_model::i18n::Message"
 
-        def match(answer, shared: str = "") -> str:
-            arms = " ".join(f"Self::{variant}(own) => {answer(variant, facts)}," for variant, _, facts in having)
-            return f"                match self {{ {shared}{arms} }}"
-
         def dataset(head: str, call: str) -> list[str]:
-            return [f"            {head} {{", match(lambda _, facts: f"<{facts} as {asked}::OwnDatasets>::{call}"), "            }"]
+            arms = " ".join(f"Self::{variant}(own) => <{facts} as {asked}::OwnDatasets>::{call}," for variant, _, facts in having)
+            return [f"            {head} {{", f"                match self {{ {arms} }}", "            }"]
 
         def owner_of(shared: str = "") -> list[str]:
             arms = " ".join(f"Self::{variant}(_) => Some({module}::ID)," for variant, module, _ in having)
@@ -776,7 +774,57 @@ def render_knowledge_union(manifest: Manifest) -> str:
             return [call.format(variant=variant, questions=f"<{facts} as {asked}::OwnQuestions>::QUESTIONS")
                     for variant, _, facts in having]
 
-        none = "$(Self::$shared => None,)* "
+        def question(own: str, shared: str | None = None) -> str:
+            shared = shared or own.replace("(own)", "(())")
+            arms = " ".join(f"Self::{variant}(own) => <{facts} as {asked}::OwnQuestions>::{own.replace('{variant}', variant)}," for variant, _, facts in having)
+            return f"                match self {{ $(Self::$shared => <$owner as {asked}::OwnQuestions>::{shared},)* {arms} }}"
+
+        def followup(own: str) -> str:
+            """Ask the owner of the question. `{own}` is the question itself, `{proofs}` its variant among the proofs."""
+            shared = own.replace("{own}", "()").replace("{proofs}", "$proofs::$proof")
+            arms = " ".join(f"Self::{variant}(own) => <{facts} as {asks}::OwnFollowups<$host>>::"
+                            f"{own.replace('{own}', 'own').replace('{proofs}', f'$proofs::{variant}')}," for variant, _, facts in having)
+            return f"                match self {{ $(Self::$question => <$owner as {asks}::OwnFollowups<$host>>::{shared},)* {arms} }}"
+
+        def belongs(union: str, other: str, call: str, shared: str) -> str:
+            """What the owner says about its own proof. Nobody answers for the proof of another owner."""
+            arms = " ".join(f"({union}::{variant}(own), {other}::{variant}(proof)) => Some({call.replace('{variant}', variant).replace('{facts}', facts)}),"
+                            for variant, _, facts in having)
+            return f"                match (self, proof) {{ {shared} {arms} _ => None }}"
+
+        def owned_union(union: str) -> list[str]:
+            """The proofs or the answers of all owners, and what each of them says by itself."""
+            name = union.lower()
+            field = "$(#[$proof_field])* " if name == "proof" else ""
+            owns = f"{asks}::Own{'Followups' if name == 'proof' else 'Answers'}<$host>>::{union}"
+            says = f"{asks}::{'OwnProof' if name == 'proof' else 'RecordedAnswer'}<$host>"
+            return [
+                f"        $(#[${name}_meta])*",
+                f"        ${name}_vis enum ${name}s {{",
+                f"            $(${name}({field}<$owner as {owns}),)*",
+                *(f"            {variant}(<{facts} as {owns})," for variant, _, facts in having),
+                "        }",
+                "",
+                f"        impl ${name}s {{",
+                "            fn owner(&self) -> Option<::culprit_model::EngineId> {",
+                f"                match self {{ $(Self::${name}(_) => None,)* " + " ".join(f"Self::{variant}(_) => Some({module}::ID)," for variant, module, _ in having) + " }",
+                "            }",
+                "",
+                f"            fn own(&self) -> &dyn {says} {{",
+                f"                match self {{ $(Self::${name}(own) => own,)* " + " ".join(f"Self::{variant}(own) => own," for variant, _, _ in having) + " }",
+                "            }",
+                "        }",
+                "",
+            ]
+
+        def asked_by(name: str, trait: str, call: str) -> list[str]:
+            return [
+                f"            fn {call}({name}: &${name}s) -> Self {{",
+                f"                match {name} {{ $(${name}s::${name}(_) => Self::$question,)* " + " ".join(
+                    f"${name}s::{variant}(own) => Self::{variant}(<{facts} as {asks}::{trait}<$host>>::{call}(own))," for variant, _, facts in having) + " }",
+                "            }",
+            ]
+
         return [
             "",
             "/// Declare the closed union of the datasets that only their own engine has, and what they answer.",
@@ -819,10 +867,10 @@ def render_knowledge_union(manifest: Manifest) -> str:
             "}",
             "",
             "/// Declare the closed union of the questions about an open incident: those that several engines ask, each with its",
-            "/// definition, and those that only their own engine asks.",
+            "/// shared owner, and those that only their own engine asks.",
             "#[macro_export]",
             "macro_rules! engine_questions {",
-            "    ($(#[$meta:meta])* $vis:vis enum $union:ident on $datasets:ident { $($shared:ident = $defined:expr,)* }) => {",
+            "    ($(#[$meta:meta])* $vis:vis enum $union:ident on $datasets:ident { $($shared:ident by $owner:ty,)* }) => {",
             "        $(#[$meta])*",
             "        $vis enum $union {",
             "            $($shared,)*",
@@ -836,23 +884,81 @@ def render_knowledge_union(manifest: Manifest) -> str:
             "                [$(Self::$shared,)*].into_iter()" + "".join(each(".chain({questions}.iter().copied().map(Self::{variant}))")),
             "            }",
             "",
-            *owner_of(none),
+            *owner_of("$(Self::$shared => None,)* "),
             "",
             "            fn definition(self) -> ::culprit_protocol::source_read::QuestionDefinition<::culprit_protocol::DatasetFields<$datasets>> {",
-            match(lambda _, facts: f"<{facts} as {asked}::OwnQuestions>::definition(own).map_dataset(|dataset| dataset.map_native($datasets::from))",
-                  "$(Self::$shared => $defined,)* "),
+            question("definition(own).map_dataset(|dataset| dataset.map_native($datasets::from))"),
             "            }",
             "",
             "            fn asked_first(self) -> Option<Self> {",
-            match(lambda variant, facts: f"<{facts} as {asked}::OwnQuestions>::admit_before(own).map(Self::{variant})", none),
+            question("admit_before(own).map(Self::{variant})", "admit_before(()).map(|()| Self::$shared)"),
             "            }",
             "",
             "            /// What a report says when an earlier answer to this question was used again: a label and two details.",
             f"            $vis fn history_reuse(self) -> Option<({words}, [{words}; 2])> {{",
-            match(lambda _, facts: f"<{facts} as {asked}::OwnQuestions>::history_reuse(own)", none),
+            question("history_reuse(own)"),
             "            }",
             "        }",
             *lifted("question"),
+            "    };",
+            "}",
+            "",
+            "/// Declare the closed unions of what justified a follow-up question and of its answers. The questions ask their",
+            "/// owner how they come about, and an owner sees only its own proofs.",
+            "#[macro_export]",
+            "macro_rules! engine_followups {",
+            "    ($host:ty, $questions:ident { $($question:ident by $owner:ty,)* }",
+            "        $(#[$proof_meta:meta])* $proof_vis:vis enum $proofs:ident { $($(#[$proof_field:meta])* $proof:ident,)* }",
+            "        $(#[$answer_meta:meta])* $answer_vis:vis enum $answers:ident { $($answer:ident,)* }",
+            "    ) => {",
+            *(line for union in ("Proof", "Answer") for line in owned_union(union)),
+            "        impl $questions {",
+            "            /// The question that the signal of an incident calls for, before anybody has enrolled it.",
+            f"            fn awaited(incident: &<$host as {asks}::FollowupHost>::Incident, engine: &::culprit_model::EngineId) -> Option<Self> {{",
+            f"                $(if let Some(()) = <$owner as {asks}::OwnFollowups<$host>>::awaited(incident) {{ return Some(Self::$question) }})*",
+            *(f"                if *engine == {module}::ID {{ return <{facts} as {asks}::OwnFollowups<$host>>::awaited(incident).map(Self::{variant}) }}" for variant, module, facts in having),
+            "                None",
+            "            }",
+            "",
+            f"            fn nominate(self, incident: &<$host as {asks}::FollowupHost>::Incident) -> Option<$proofs> {{",
+            followup("nominate({own}, incident).map({proofs})"),
+            "            }",
+            "",
+            f"            fn origin(self, incident: &<$host as {asks}::FollowupHost>::Incident) -> Option<::culprit_protocol::source_read::FollowupOrigin<'_>> {{",
+            followup("origin({own}, incident)"),
+            "            }",
+            "",
+            "            fn from_input(",
+            "                self,",
+            "                origin: ::culprit_protocol::source_read::FollowupOrigin<'_>,",
+            f"                incident: &<$host as {asks}::FollowupHost>::Incident,",
+            f"                source: &<$host as {asks}::FollowupHost>::Capture,",
+            f"                row: (&::culprit_protocol::DiagnosticEvidenceRef, &::culprit_protocol::ExportedRecord<<$host as {asks}::FollowupHost>::Record>),",
+            f"            ) -> ::culprit_model::Result<Option<{asks}::Nomination<$proofs>>> {{",
+            followup("from_input({own}, origin, incident, source, row).map(|found| found.map(|own| own.map({proofs})))"),
+            "            }",
+            "",
+            *asked_by("proof", "OwnFollowups", "asked"),
+            "",
+            f"            fn answer(self, proof: &$proofs, originals: <$host as {asks}::FollowupHost>::Originals<'_>) -> Option<::culprit_model::Result<$answers>> {{",
+            belongs("Self", "$proofs", f"<{{facts}} as {asks}::OwnAnswers<$host>>::answer(own, proof, originals).map($answers::{{variant}})",
+                    f"$((Self::$question, $proofs::$proof(proof)) => Some(<$owner as {asks}::OwnAnswers<$host>>::answer((), proof, originals).map($answers::$answer)),)*"),
+            "            }",
+            "",
+            *asked_by("answer", "OwnAnswers", "answered"),
+            "        }",
+            "",
+            "        impl $answers {",
+            "            fn belongs_to(&self, proof: &$proofs) -> bool {",
+            belongs("Self", "$proofs", f"{asks}::OwnAnswer::<$host>::matches_participant(own, proof)",
+                    f"$((Self::$answer(own), $proofs::$proof(proof)) => Some({asks}::OwnAnswer::<$host>::matches_participant(own, proof)),)*") + ".unwrap_or(false)",
+            "            }",
+            "",
+            f"            fn compared_with(&self, proof: &$proofs, response: <$host as {asks}::FollowupHost>::Response<'_>, complete: bool) -> Option<::culprit_model::Result<()>> {{",
+            belongs("Self", "$proofs", f"{asks}::OwnAnswer::<$host>::verify_reopened(own, proof, response, complete)",
+                    f"$((Self::$answer(own), $proofs::$proof(proof)) => Some({asks}::OwnAnswer::<$host>::verify_reopened(own, proof, response, complete)),)*"),
+            "            }",
+            "        }",
             "    };",
             "}",
         ]

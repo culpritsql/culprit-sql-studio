@@ -2,7 +2,7 @@ use super::progress::focus_from_frame;
 use crate::captures::bind_mysql_frozen;
 use culprit_core::{blocking::metadata_queue, read_adapter::FrozenObservation, telemetry::*};
 use culprit_model::blocking::{MetadataQueueIssue, MetadataQueueStatus};
-use culprit_mysql_knowledge::frozen_capture::FrozenCapture;
+use culprit_mysql_knowledge::{frozen_capture::FrozenCapture, source_question::MysqlQuestion};
 use culprit_mysql_provider::native_test_support::acquire_blocking_fixture;
 use culprit_protocol::NativeReadContext;
 use culprit_protocol::{CollectionBudget, CollectionSubject};
@@ -17,7 +17,14 @@ async fn held_blocking(version: &str, defect: Option<&str>) -> (FrozenCapture, C
         observed_from: focus.original_observed_at.clone(),
         observed_until: focus.original_observed_at.clone(),
     };
-    let focus = SourceReadFocus::for_metadata_lock_request(focus).unwrap();
+    let focus = SourceReadFocus {
+        basis: Box::new(focus.parent.clone()),
+        target: focus.target.clone(),
+        question: SourceReadQuestion::Mysql(MysqlQuestion::MetadataLockContext),
+        prerequisite: SourceReadPrerequisite::Mysql(MysqlPrerequisite::ObservedMetadataLockWait {
+            request: Box::new(focus),
+        }),
+    };
     let execution = SourceReadExecutionScope::from_context(focus.question, &context).unwrap();
     let declared = culprit_mysql_knowledge::reads::capture::recipes::DECLARED
         .iter()

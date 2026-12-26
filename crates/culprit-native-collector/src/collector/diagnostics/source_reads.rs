@@ -35,10 +35,8 @@ pub(super) async fn parents(
         return Ok(Some(original));
     };
     let context = outbox.diagnostic_input(&prerequisite.capture.observation_id, DIAGNOSTIC_CONTROLLER_VERSION).await?;
-    if let Some(participant) = focus
-        .prerequisite
-        .activity_participant(&context.source)
-        .map_err(|_| rule_broken!(DeliveryProblem::Integrity.error()))?
+    if let Some(participant) =
+        focus.activity_participant(&context.source).map_err(|_| rule_broken!(DeliveryProblem::Integrity.error()))?
         && !verify_focus_parent(outbox, &input.connection, participant, recovery, cancellation).await?
     {
         return Ok(None);
