@@ -6918,7 +6918,29 @@
       {
         "source": "hyperscale-replica-topology",
         "state": "partial",
-        "reason": null
+        "reason": {
+          "text": "Only the first 4 rows of hyperscale-replica-topology were read. There are more.",
+          "source": {
+            "kind": "sequence",
+            "messages": [
+              {
+                "kind": "catalog",
+                "key": "collection.more_rows",
+                "arguments": {
+                  "rows": {
+                    "kind": "number",
+                    "value": 4.0
+                  },
+                  "source": {
+                    "kind": "text",
+                    "value": "hyperscale-replica-topology"
+                  }
+                }
+              }
+            ],
+            "separator": " "
+          }
+        }
       }
     ],
     "read_complete": true,
@@ -8050,7 +8072,29 @@
       {
         "source": "pg_stat_replication",
         "state": "partial",
-        "reason": null
+        "reason": {
+          "text": "Only the first 2 rows of pg_stat_replication were read. There are more.",
+          "source": {
+            "kind": "sequence",
+            "messages": [
+              {
+                "kind": "catalog",
+                "key": "collection.more_rows",
+                "arguments": {
+                  "rows": {
+                    "kind": "number",
+                    "value": 2.0
+                  },
+                  "source": {
+                    "kind": "text",
+                    "value": "pg_stat_replication"
+                  }
+                }
+              }
+            ],
+            "separator": " "
+          }
+        }
       },
       {
         "source": "pg_replication_slots",

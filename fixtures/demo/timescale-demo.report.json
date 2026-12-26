@@ -13,15 +13,8 @@
     },
     {
       "check": "unused-index",
-      "reason": {
-        "source": {
-          "arguments": {},
-          "key": "evidence.index_usage_week",
-          "kind": "catalog"
-        },
-        "text": "At least a week of comparable index-usage counters is needed to assess absence of reads."
-      },
-      "status": "insufficient-evidence",
+      "reason": null,
+      "status": "assessed",
       "title": "Unused indexes"
     },
     {
@@ -372,10 +365,10 @@
       "reason": {
         "source": {
           "arguments": {},
-          "key": "evidence.pressure_scope",
+          "key": "evidence.pressure_signal_missing",
           "kind": "catalog"
         },
-        "text": "This pressure measurement's scope or observation period does not support a health assessment."
+        "text": "The required pressure measurement was not recorded by this scan."
       },
       "status": "insufficient-evidence",
       "title": "Running out of workers or connections"
@@ -411,10 +404,10 @@
       "reason": {
         "source": {
           "arguments": {},
-          "key": "evidence.pressure_scope",
+          "key": "evidence.whole_server_uncounted",
           "kind": "catalog"
         },
-        "text": "This pressure measurement's scope or observation period does not support a health assessment."
+        "text": "Nobody knows yet what happened on this server in a whole hour. It has counted this for less than an hour, or it doesn't say since when."
       },
       "status": "insufficient-evidence",
       "title": "Requested checkpoints"
@@ -600,6 +593,158 @@
           "upkeep_on_connection_close": false
         },
         "bloat": null,
+        "case": {
+          "claims": [],
+          "confidence": {
+            "level": "high",
+            "reasons": [
+              {
+                "source": {
+                  "arguments": {},
+                  "key": "view.case.status.candidates_only",
+                  "kind": "catalog"
+                },
+                "text": "Statements that may be responsible are known. None of them is confirmed."
+              },
+              {
+                "source": {
+                  "arguments": {},
+                  "key": "view.case.statement.supported",
+                  "kind": "catalog"
+                },
+                "text": "This statement may be responsible."
+              },
+              {
+                "source": {
+                  "arguments": {},
+                  "key": "view.case.support.found_by_check",
+                  "kind": "catalog"
+                },
+                "text": "The check found the problem in this statement."
+              },
+              {
+                "source": {
+                  "arguments": {},
+                  "key": "view.case.limit.one_scan",
+                  "kind": "catalog"
+                },
+                "text": "One scan has only the totals of the whole time that it covers. It can't say when most of it happened."
+              }
+            ]
+          },
+          "headline": null,
+          "impact": {
+            "over_day": [],
+            "score": 99.33324381383245,
+            "shares": [],
+            "waiting": null
+          },
+          "participants": {
+            "counted_ends": [],
+            "edges": [],
+            "entries": [
+              {
+                "actor": null,
+                "client": null,
+                "client_library": null,
+                "client_process_id": null,
+                "evidence": [
+                  {
+                    "batch_id": "5c8d6b5143212697c674fb9fab4866f498ca008885546f8fe18c9c322cf324ba",
+                    "capture": {
+                      "observation_id": "20261023T213241Z",
+                      "revision": null
+                    },
+                    "native_key": {
+                      "data": {
+                        "id": "-6927356924371546951",
+                        "qualifiers": {}
+                      },
+                      "kind": "runtime"
+                    },
+                    "origin": "scan",
+                    "record_id": "71ad7308c79b81ef06cbfa9051838e35f8de2e6a80bba1e99937350aee67b75b",
+                    "representation_version": 8,
+                    "row_ordinal": 0,
+                    "source_scope_id": "cd82656d0e58e68cdb83705de57eec031240b3fa3b95613b175523ebafd6c800",
+                    "stream": "query-runtime"
+                  }
+                ],
+                "id": "-6927356924371546951",
+                "narrowed": [],
+                "roles": [
+                  {
+                    "roles": [
+                      "contributor"
+                    ],
+                    "when": {
+                      "from": "2026-10-23T21:32:14Z",
+                      "kind": "measured",
+                      "until": "2026-10-23T21:32:41Z"
+                    }
+                  }
+                ],
+                "sightings": [],
+                "statements": [
+                  {
+                    "kind": "supported",
+                    "statement": {
+                      "code": null,
+                      "history": null,
+                      "history_name": null,
+                      "identity": {
+                        "data": {
+                          "qualifiers": {},
+                          "query_id": "-6927356924371546951"
+                        },
+                        "kind": "statement-counters"
+                      },
+                      "object": null,
+                      "observed_at": null,
+                      "query_hash": null,
+                      "sql": {
+                        "redaction_version": 2,
+                        "sha256": "e2440b5a9a7f34e2236d7d3d9e2b9f0477cb7bb7b61bca568acbb4cfcfc8f534",
+                        "state": "available",
+                        "text": "SELECT device_id, avg(temperature) FROM public.sensor_readings WHERE observed_at >= timestamptz $1 GROUP BY device_id"
+                      }
+                    },
+                    "support": [
+                      {
+                        "relations": [
+                          {
+                            "held": null,
+                            "request": null,
+                            "transaction": null,
+                            "when": {
+                              "from": "2026-10-23T21:32:14Z",
+                              "kind": "measured",
+                              "until": "2026-10-23T21:32:41Z"
+                            }
+                          }
+                        ],
+                        "why": {
+                          "kind": "found-by-check"
+                        }
+                      }
+                    ]
+                  }
+                ],
+                "unproven": [],
+                "unseen": null
+              }
+            ],
+            "omits_looks": false,
+            "omitted_edges": 0,
+            "omitted_entries": 0,
+            "omitted_shared_waits": 0,
+            "parts": [],
+            "shared_waits": [],
+            "shortens_texts": false,
+            "small_holders": null
+          },
+          "status": "candidates-only"
+        },
         "focuses_plan_view": true,
         "histogram_columns": [],
         "index_keys": [],
@@ -1034,6 +1179,34 @@
       "confidence": "medium",
       "facts": {
         "bloat": null,
+        "case": {
+          "claims": [],
+          "confidence": {
+            "level": "medium",
+            "reasons": []
+          },
+          "headline": null,
+          "impact": {
+            "over_day": [],
+            "score": 4.0,
+            "shares": [],
+            "waiting": null
+          },
+          "participants": {
+            "counted_ends": [],
+            "edges": [],
+            "entries": [],
+            "omits_looks": false,
+            "omitted_edges": 0,
+            "omitted_entries": 0,
+            "omitted_shared_waits": 0,
+            "parts": [],
+            "shared_waits": [],
+            "shortens_texts": false,
+            "small_holders": null
+          },
+          "status": "unestablished"
+        },
         "histogram_columns": [],
         "index_keys": [],
         "large_rows": null,
@@ -1171,6 +1344,7 @@
         "repeated-request",
         "heavy-query",
         "internal-retries",
+        "terminated-queries",
         "chatty-query",
         "plan-warnings",
         "plan-insights",
@@ -1181,6 +1355,8 @@
         "parallel-worker-shortfall",
         "temp-spill",
         "clickhouse-health",
+        "disk-space",
+        "part-limit",
         "stale-stats",
         "heap-table",
         "dead-rows",
@@ -1193,8 +1369,10 @@
         "audit-disabled",
         "backup-retention-short",
         "integrity-check-overdue",
+        "damaged-pages",
         "deadlocks",
         "memory-grant",
+        "query-spills",
         "memory-queue",
         "compile-pressure",
         "compile-queue",
@@ -1206,6 +1384,7 @@
         "tier-limit",
         "checkpoint-pressure",
         "row-lock-waits",
+        "metadata-lock-waits",
         "storage-capacity",
         "log-reuse-blocked",
         "sequence-capacity",
@@ -1269,6 +1448,7 @@
         "a table that is gone has nothing to change",
         "a finding whose statements stopped has nothing to check",
         "query-driven index changes need measured work",
+        "what to end or to look at before an index changes",
         "query evidence leads with absolute cost and period",
         "names without the database",
         "identical complete caveats are shown once"
@@ -1744,7 +1924,6 @@
           "writes": 133.0
         }
       ],
-      "grants": [],
       "numa_nodes": null,
       "oldest_transaction": null,
       "replicas": [],
@@ -1753,7 +1932,7 @@
           "healthy": {
             "source": {
               "arguments": {},
-              "key": "health.explain.cache_hit",
+              "key": "core.engines.postgres.cache_hit",
               "kind": "catalog"
             },
             "text": "Reads served by PostgreSQL's shared_buffers; misses may be served by the operating system cache. The ratio alone does not establish slow storage or a memory shortage."

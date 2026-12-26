@@ -903,6 +903,9 @@
         "records": 0,
         "complete_scope": false,
         "error_code": "permission_denied",
+        "missing_right": {
+          "kind": "not-known"
+        },
         "stopped": null
       },
       {
@@ -23950,6 +23953,9 @@
         "records": 0,
         "complete_scope": false,
         "error_code": "permission_denied",
+        "missing_right": {
+          "kind": "not-known"
+        },
         "stopped": null
       }
     ],
@@ -26536,6 +26542,9 @@
         "records": 0,
         "complete_scope": false,
         "error_code": "permission_denied",
+        "missing_right": {
+          "kind": "not-known"
+        },
         "stopped": null
       }
     ],

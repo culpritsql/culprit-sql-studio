@@ -193,6 +193,16 @@
   },
   {
     "category": "queries",
+    "description": "Queries that YugabyteDB ended itself: their process crashed or was killed, or they wrote more temporary files than allowed. A crash or a kill counts from the first time, the limit for temporary files from five times.",
+    "engines": [
+      "yugabyte"
+    ],
+    "id": "terminated-queries",
+    "requires": [],
+    "title": "Queries that the server ended"
+  },
+  {
+    "category": "queries",
     "description": "Tiny queries executed so often that the round trips cost more than the work, typically a loop in application code.",
     "engines": [
       "mssql",
@@ -325,6 +335,26 @@
     "id": "clickhouse-health",
     "requires": [],
     "title": "ClickHouse operational failures"
+  },
+  {
+    "category": "maintenance",
+    "description": "Reports local disks that are at least 80% full, and earlier ones that the last days show filling up. From 95% on somebody has to act.",
+    "engines": [
+      "clickhouse"
+    ],
+    "id": "disk-space",
+    "requires": [],
+    "title": "Free disk space"
+  },
+  {
+    "category": "maintenance",
+    "description": "Reports tables with so many active parts in one partition that inserts wait or soon fail. If the last days show that a table gets there within a week, it's reported earlier.",
+    "engines": [
+      "clickhouse"
+    ],
+    "id": "part-limit",
+    "requires": [],
+    "title": "Too many parts"
   },
   {
     "category": "maintenance",
@@ -474,6 +504,16 @@
     "title": "Physical integrity check overdue"
   },
   {
+    "category": "maintenance",
+    "description": "Pages that SQL Server couldn't read, or read with the wrong content, while msdb still lists them as damaged. Restored, repaired and deallocated pages don't count.",
+    "engines": [
+      "mssql"
+    ],
+    "id": "damaged-pages",
+    "requires": [],
+    "title": "Damaged pages in the database"
+  },
+  {
     "category": "queries",
     "description": "Deadlocks in the last day, grouped by pattern (key lookup, opposite order, read-then-update, lock escalation, parallelism) with the fix that removes them. SQL Server reads system_health, Azure SQL Database an explicitly configured database-scoped event session, MySQL the latest InnoDB report, and PostgreSQL only keeps a counter.",
     "engines": [
@@ -494,6 +534,16 @@
     "id": "memory-grant",
     "requires": [],
     "title": "Recorded memory grant/use imbalance"
+  },
+  {
+    "category": "queries",
+    "description": "Statements that needed more memory than SQL Server had reserved for them, and wrote the rest to tempdb. Counts from five runs and 64 MB a run on average.",
+    "engines": [
+      "mssql"
+    ],
+    "id": "query-spills",
+    "requires": [],
+    "title": "Statements that keep running out of memory"
   },
   {
     "category": "configuration",
@@ -615,6 +665,16 @@
     "title": "Transactions waiting for row locks"
   },
   {
+    "category": "queries",
+    "description": "Waits for metadata locks add up to real time (a minute an hour or more across the server), often because an open transaction holds up a change to a table.",
+    "engines": [
+      "mysql"
+    ],
+    "id": "metadata-lock-waits",
+    "requires": [],
+    "title": "Sessions waiting for metadata locks"
+  },
+  {
     "category": "configuration",
     "description": "Current database file and transaction-log capacity, log reuse reasons, and shared tempdb allocation. Autogrowth room is distinguished from a hard limit.",
     "engines": [
@@ -660,13 +720,13 @@
   },
   {
     "category": "configuration",
-    "description": "The current readiness, connectivity and primary-component verdict reported by a Galera node; its historical flow-control fraction is context, not database-specific pressure.",
+    "description": "Whether a Galera node says that it can serve, how much flow control pauses its cluster, and whether every member of a MySQL replication group is online.",
     "engines": [
       "mysql"
     ],
     "id": "cluster-health",
     "requires": [],
-    "title": "Galera node readiness and flow control"
+    "title": "Health of a Galera node or a replication group"
   },
   {
     "category": "maintenance",
@@ -746,6 +806,48 @@
     "id": "work-share",
     "requires": [],
     "title": "Statements with most of one kind of recorded work"
+  },
+  {
+    "category": "queries",
+    "description": "A day in which statements waited for each other, for example for a lock, for at least a quarter of their run time. More load makes this worse quickly. Waits for storage don't count.",
+    "engines": [
+      "mssql",
+      "mysql"
+    ],
+    "id": "contention-share",
+    "requires": [],
+    "title": "Statements that wait for each other"
+  },
+  {
+    "category": "queries",
+    "description": "A statement, or all statements together, that ran for at least 1.5 times as long as on the same days of the weeks before, on three days in a row and for at least 10 minutes more a day. One known week is not enough, because it can have been a holiday.",
+    "engines": [
+      "mssql",
+      "mysql"
+    ],
+    "id": "growing-work",
+    "requires": [],
+    "title": "Work that grows from week to week"
+  },
+  {
+    "category": "queries",
+    "description": "Something that at least five sessions waited for at the same moment, such as a page in memory, in at least three hours of the last day. Only the collector keeps the hours for this, so a single scan doesn't judge it.",
+    "engines": [
+      "mssql"
+    ],
+    "id": "repeated-wait",
+    "requires": [],
+    "title": "Many sessions that wait for the same thing again and again"
+  },
+  {
+    "category": "queries",
+    "description": "A statement whose sessions were active for at least a quarter of an hour's sampled time, for at least six minutes, and at least twice as long as in any hour of the day before. The time is estimated from the server's own samples. Only the collector keeps the hours for this, so a single scan doesn't judge it.",
+    "engines": [
+      "yugabyte"
+    ],
+    "id": "sampled-share",
+    "requires": [],
+    "title": "Statements that were active for much longer than before"
   },
   {
     "category": "queries",

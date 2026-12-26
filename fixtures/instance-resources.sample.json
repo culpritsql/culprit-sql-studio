@@ -380,6 +380,9 @@
         "native_source": {
           "complete_scope": false,
           "error_code": "permission_denied",
+          "missing_right": {
+            "kind": "not-known"
+          },
           "records": 0,
           "source": "processor topology",
           "state": "unavailable",
@@ -3969,6 +3972,9 @@
               "native_source": {
                 "complete_scope": false,
                 "error_code": "permission_denied",
+                "missing_right": {
+                  "kind": "not-known"
+                },
                 "records": 0,
                 "source": "mssql-process-cpu-history",
                 "state": "unavailable",
@@ -4176,6 +4182,9 @@
               "native_source": {
                 "complete_scope": false,
                 "error_code": "permission_denied",
+                "missing_right": {
+                  "kind": "not-known"
+                },
                 "records": 0,
                 "source": "mssql-process-cpu-history",
                 "state": "unavailable",
@@ -14489,6 +14498,9 @@
       "source": {
         "complete_scope": false,
         "error_code": "permission_denied",
+        "missing_right": {
+          "kind": "not-known"
+        },
         "records": 0,
         "source": "instance-resources",
         "state": "unavailable",
@@ -14546,6 +14558,9 @@
       "native_source": {
         "complete_scope": false,
         "error_code": "permission_denied",
+        "missing_right": {
+          "kind": "not-known"
+        },
         "records": 0,
         "source": "instance-resources",
         "state": "unavailable",
@@ -14971,6 +14986,9 @@
             "native_source": {
               "complete_scope": false,
               "error_code": "permission_denied",
+              "missing_right": {
+                "kind": "not-known"
+              },
               "records": 0,
               "source": "cpu-node-state",
               "state": "unavailable",
@@ -14989,6 +15007,9 @@
             "native_source": {
               "complete_scope": false,
               "error_code": "permission_denied",
+              "missing_right": {
+                "kind": "not-known"
+              },
               "records": 0,
               "source": "memory-node-state",
               "state": "unavailable",
@@ -15030,6 +15051,9 @@
               {
                 "complete_scope": false,
                 "error_code": "permission_denied",
+                "missing_right": {
+                  "kind": "not-known"
+                },
                 "records": 0,
                 "source": "cpu-node-state",
                 "state": "unavailable",
@@ -15038,6 +15062,9 @@
               {
                 "complete_scope": false,
                 "error_code": "permission_denied",
+                "missing_right": {
+                  "kind": "not-known"
+                },
                 "records": 0,
                 "source": "memory-node-state",
                 "state": "unavailable",
@@ -15149,6 +15176,9 @@
             "native_source": {
               "complete_scope": false,
               "error_code": "permission_denied",
+              "missing_right": {
+                "kind": "not-known"
+              },
               "records": 0,
               "source": "cpu-node-state",
               "state": "unavailable",
@@ -15320,6 +15350,9 @@
               {
                 "complete_scope": false,
                 "error_code": "permission_denied",
+                "missing_right": {
+                  "kind": "not-known"
+                },
                 "records": 0,
                 "source": "cpu-node-state",
                 "state": "unavailable",
@@ -55429,6 +55462,9 @@
         "native_source": {
           "complete_scope": false,
           "error_code": "permission_denied",
+          "missing_right": {
+            "kind": "not-known"
+          },
           "records": 0,
           "source": "schedulers",
           "state": "unavailable",
