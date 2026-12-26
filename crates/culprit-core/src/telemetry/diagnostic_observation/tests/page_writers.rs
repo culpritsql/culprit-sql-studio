@@ -700,13 +700,16 @@ fn a_saved_answer_still_has_its_rows_when_the_same_rows_lead_to_another_verdict(
     let (page, writers) = answered();
     let of_page = super::page_record(&scenario.page);
     let of_writers = TelemetryRecord::Operational(row);
-    for (episode, source, reference, record) in
-        [(page, &scenario.page_source, &scenario.page_ref, &of_page), (writers, &source, &reference, &of_writers)]
-    {
-        assert_eq!(episode.analysis, DiagnosticAnalysisStatus::Analyzed);
+    let whole = (DiagnosticAnalysisStatus::Analyzed, None);
+    // The page alone doesn't say who may have written it, so its answer still leaves something open.
+    let open = (DiagnosticAnalysisStatus::Partial, Some(DiagnosticAnalysisIssue::EvidenceUnavailable));
+    for (episode, today, before, source, reference, record) in [
+        (page, &open, &whole, &scenario.page_source, &scenario.page_ref, &of_page),
+        (writers, &whole, &open, &source, &reference, &of_writers),
+    ] {
+        assert_eq!((episode.analysis, &episode.issue), (today.0, &today.1));
         let mut judged_before = episode.clone();
-        judged_before.analysis = DiagnosticAnalysisStatus::Partial;
-        judged_before.issue = Some(DiagnosticAnalysisIssue::EvidenceUnavailable);
+        (judged_before.analysis, judged_before.issue) = before.clone();
         assert!(judged_before.is_valid());
         for saved in [episode, judged_before] {
             saved
