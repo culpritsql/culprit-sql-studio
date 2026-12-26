@@ -44,7 +44,9 @@ test("those who waited for each other stand together in the list, and the one th
   const html = renderToStaticMarkup(<ArchiveWindow value={value} />);
   expect(html).toContain("<p>Session 82 waited with this statement. The server ended it so that the others could go on.</p><pre>UPDATE b SET n = ?</pre>"
     + "<p>Session 81 waited with this statement.</p><pre>UPDATE a SET n = ?</pre><p>And 1 more waited in the same circle.</p>");
-  expect(html).not.toContain(t("view.case.statement.supported"));
+  // Another incident on the page names a statement that may be responsible. The list has only the deadlock.
+  const list = html.slice(html.indexOf("<ol>"), html.indexOf("</ol>"));
+  expect(list).toContain("Session 82"); expect(list).not.toContain(t("view.case.statement.supported"));
   value.answers.worst[0]!.statements = { form: "ring", data: { more: 0, first: [{ ...member("83", "SET NOCOUNT ON; UPDATE c SET n = ?", false), is_only_a_batch: true }, member("84", null, false)] } };
   const batch = renderToStaticMarkup(<ArchiveWindow value={value} />);
   expect(batch).toContain("Session 83 waited in this batch. Which of its statements waited isn&#x27;t known.</p><pre>SET NOCOUNT ON; UPDATE c SET n = ?</pre>");
