@@ -487,14 +487,16 @@ async fn limits_after(target: &CollectionTarget, busy: &[f64]) -> (Vec<culprit_c
         let (source, rows) = resource_history(target, minutes, busy);
         let capture = seal_operational(source, rows).await;
         let original = capture.verified_original().unwrap();
-        let replayed = policy.replay(&[&original], RECORDED_AT, &display(), vec![], after(&kept)).unwrap();
-        for page in replayed.hours.into_iter().map(|hour| hour.page) {
+        let originals = [&original];
+        let replayed = policy.replay(&originals, RECORDED_AT, &display(), vec![], after(&kept)).unwrap();
+        last = Some(replayed.diagnosis);
+        let pages = replayed.hours.into_iter().map(|hour| hour.page).collect::<Vec<_>>();
+        for page in pages {
             match kept.hours.iter_mut().find(|known| known.hour == page.hour) {
                 Some(known) => assert_eq!(culprit_checks::ledger::take(known, page), Taken::Added),
                 None => kept.hours.push(page),
             }
         }
-        last = Some(replayed.diagnosis);
     }
     let output = last.unwrap();
     output.validate().unwrap();

@@ -379,7 +379,7 @@ mod telemetry_model {
             self.finished.idle_in_transaction = idle_in_transaction;
             let Some(blocking) = &mut self.blocking else { return };
             let read = culprit_checks::case::live::LiveRead {
-                engine: &profile.id,
+                engine: profile.id,
                 grammar: profile.grammar,
                 taken_at: &self.taken_at,
                 sessions: &self.sessions,

@@ -29,7 +29,8 @@ fn without_an_incident(input: &DiagnosticInput) -> DiagnosticUpdate {
 
 #[tokio::test]
 async fn a_replication_capture_keeps_and_finds_the_two_captures_before_it() {
-    let cases: [(&str, fn() -> Capture, bool); 4] = [
+    type Case = (&'static str, fn() -> Capture, bool);
+    let cases: [Case; 4] = [
         ("Group Replication", || group_replication_evidence(GroupReplicationCase::Queued), true),
         ("Galera", || galera_evidence(GaleraCase::Queued), true),
         ("a MySQL channel", || replication_evidence(ReplicationCase::MySqlPurgedGtids), true),

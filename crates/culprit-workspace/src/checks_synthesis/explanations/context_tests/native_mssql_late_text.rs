@@ -32,7 +32,7 @@ async fn prove(fixture: &mut LateTextFixture<'_>, cancellation: &CancellationTok
     let mut captures = OwnedCaptures::new()?;
     let waiter = fixture.start(cancellation).await?;
     let poll = capture(&mut captures, &endpoint, CollectionSelection::plain_activity(), cancellation).await?;
-    let policy = ActivityPolicy { blocked_after_ms: 1000, running_after_ms: 1000 };
+    let policy = ActivityPolicy { blocked_after_ms: 1000, running_after_ms: Some(1000) };
     let (case, _) = lock_wait(&poll, &waiter, &policy)?;
     let question = chain_question(&poll, &case)?;
 
