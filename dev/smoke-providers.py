@@ -362,6 +362,10 @@ def worker_fixture_file_limit():
         resource.setrlimit(resource.RLIMIT_NOFILE, original)
 
 
+# The groups of tests that failed. The others still run, so that one run of a job shows everything that is wrong.
+FAILED_TESTS = []
+
+
 def run_tests(commands, crate, selection, environment, *, library=True, skip=None, test_features=()):
     target = ["--lib"] if library else ["--test", "all"]
     print(f"  Testing {crate} {selection}", flush=True)
@@ -372,9 +376,12 @@ def run_tests(commands, crate, selection, environment, *, library=True, skip=Non
     features = ["--features", ",".join(required_features)] if required_features else []
     worker_fixture = crate == "culprit-workspace" and selection in MSSQL_WORKER_STARVATION_TEST
     with worker_fixture_file_limit() if worker_fixture else nullcontext():
-        _, output = commands.run(["cargo", "test", "--locked", "-p", crate, *features, *target, selection,
-                                 "--", "--ignored", "--test-threads=1", *filters],
-                                env=environment, timeout=TEST_BUDGET, echo=True)
+        code, output = commands.run(["cargo", "test", "--locked", "-p", crate, *features, *target, selection,
+                                    "--", "--ignored", "--test-threads=1", *filters],
+                                   env=environment, timeout=TEST_BUDGET, check=False, echo=True)
+    if code:
+        FAILED_TESTS.append(f"{crate} {selection}")
+        return
     counts = re.findall(r"test result: ok\. (\d+) passed", output)
     if not counts or sum(map(int, counts)) == 0:
         raise RuntimeError(f"{crate} {selection} did not execute any live tests")
@@ -1369,6 +1376,8 @@ DO $$ BEGIN FOR i IN 1..1000000 LOOP PERFORM pg_current_xact_id(); COMMIT; END L
             database.seed()
             database.verify(args.test)
         count += 1
+    if FAILED_TESTS:
+        raise RuntimeError("Failed:\n  " + "\n  ".join(FAILED_TESTS))
     print(f"Verified {count} disposable provider fixtures", flush=True)
 
 

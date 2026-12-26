@@ -1665,6 +1665,17 @@ class TestSelection(unittest.TestCase):
         with redirect_stdout(io.StringIO()), self.assertRaisesRegex(RuntimeError, "did not execute any"):
             smoke.run_tests(commands, "culprit-yugabyte-provider", "missing-case", {})
 
+    def test_a_failed_group_lets_the_others_run_and_fails_the_script_at_its_end(self):
+        commands = Mock()
+        commands.run.side_effect = [(101, "test result: FAILED. 3 passed; 1 failed"), (0, "test result: ok. 2 passed; 0 failed")]
+        with redirect_stdout(io.StringIO()), patch.object(smoke, "FAILED_TESTS", []) as failed:
+            for selection in ("first::", "second::"):
+                smoke.run_tests(commands, "culprit-mysql-provider", selection, {})
+            self.assertEqual((commands.run.call_count, failed), (2, ["culprit-mysql-provider first::"]))
+            with patch.object(smoke, "servers", return_value=[]), patch.object(smoke.signal, "signal"), \
+                    patch("sys.argv", ["smoke-providers.py", "mysql"]), self.assertRaisesRegex(RuntimeError, "first::"):
+                smoke.main()
+
 
 class GaleraSupervisor(unittest.TestCase):
     def database(self):
