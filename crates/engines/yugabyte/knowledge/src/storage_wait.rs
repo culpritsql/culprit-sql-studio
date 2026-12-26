@@ -99,6 +99,12 @@ impl YsqlStorageWaitEvidence {
             if a < b && b < c && c - a >= chrono::Duration::seconds(MIN_SAMPLE_SPAN_SECONDS))
     }
 
+    /// From the first sample that shows the request in this wait to the last one.
+    pub fn lasts(&self) -> Option<std::time::Duration> {
+        let [first, _, last] = self.samples.each_ref().map(|at| culprit_model::wire_leaves::parse_utc_instant(at).ok());
+        (last? - first?).to_std().ok()
+    }
+
     pub fn counters(&self, from: &str, until: &str) -> Option<NativeCounterSet> {
         if !self.is_valid() || !self.in_window(from, until) {
             return None;

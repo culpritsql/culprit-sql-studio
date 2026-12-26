@@ -1,4 +1,5 @@
 //! Continuity and regression thresholds for one native statement digest lifetime.
+use culprit_check_kit::{incident_limit::Extent, work_comparison::got_slower};
 use culprit_model::{Counter, NativeQueryIdentity, ObservationBounds, StateSourceCoverage, UtcInstant};
 use culprit_model::{
     i18n::{Message, MessageValue},
@@ -6,6 +7,7 @@ use culprit_model::{
 };
 use culprit_protocol::{DiagnosticEvidenceRef, NativeRecordIdentity};
 use serde::{Deserialize, Serialize};
+use std::time::Duration;
 use ts_rs::TS;
 
 pub use crate::workload::SUMMARY as MYSQL_DIGEST_SOURCE;
@@ -90,16 +92,7 @@ impl DigestWork {
         })
     }
     fn regressed_from(&self, baseline: &Self) -> bool {
-        const MIN_BASELINE_CALLS: u64 = 20;
-        const MIN_RECENT_CALLS: u64 = 10;
-        const MIN_ADDED_PS_PER_CALL: u128 = 2_000_000_000;
-        if baseline.executions < MIN_BASELINE_CALLS || self.executions < MIN_RECENT_CALLS || baseline.elapsed_ps == 0 {
-            return false;
-        }
-        let earlier = u128::from(baseline.elapsed_ps) * u128::from(self.executions);
-        let recent = u128::from(self.elapsed_ps) * u128::from(baseline.executions);
-        let call_pairs = u128::from(self.executions) * u128::from(baseline.executions);
-        recent / 2 >= earlier && (recent - earlier) / call_pairs >= MIN_ADDED_PS_PER_CALL
+        got_slower(baseline.executions as f64, baseline.mean_ms(), self.executions as f64, self.mean_ms())
     }
 
     fn more_disk_tables_per_call(&self, base: &Self) -> bool {
@@ -109,7 +102,11 @@ impl DigestWork {
     }
 
     fn mean_time(&self) -> MessageValue {
-        MessageValue::Duration(self.elapsed_ps as f64 / self.executions as f64 / 1e9)
+        MessageValue::Duration(self.mean_ms())
+    }
+
+    fn mean_ms(&self) -> f64 {
+        self.elapsed_ps as f64 / self.executions as f64 / 1e9
     }
 }
 
@@ -140,6 +137,15 @@ impl MysqlDigestRegression {
     }
     pub fn is_valid(&self) -> bool {
         self.windows().is_some()
+    }
+
+    /// How much more time the later runs took than as many of the earlier ones.
+    pub fn more_time(&self) -> Extent {
+        let Some((baseline, recent)) = self.windows() else { return Extent::default() };
+        let usual = baseline.elapsed_ps as f64 / baseline.executions as f64 * recent.executions as f64;
+        let more = Duration::from_secs_f64((recent.elapsed_ps as f64 - usual).max(0.0) / 1e12);
+        let window = (self.end.observed_at.datetime() - self.middle.observed_at.datetime()).to_std();
+        window.map_or_else(|_| Extent::default(), |window| Extent::more_in_an_hour(more, window))
     }
 
     pub fn title(&self) -> Message {

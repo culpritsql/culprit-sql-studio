@@ -1,4 +1,5 @@
 use super::*;
+use culprit_check_kit::incident_limit::Extent;
 
 fn failed_insert() -> ClickHouseFailure {
     serde_json::from_str(
@@ -393,5 +394,43 @@ fn decoded_clickhouse_tables_keep_one_component_and_refuse_invalid_names_before_
         assert_eq!(point.incident(), None);
         assert!(point.redact_for_sharing(&mut Default::default()).is_err());
         assert!(scope(name).redact_snapshot_observation(&mut Default::default()).is_err());
+    }
+}
+
+/// Whether so many rows of the same trouble in one read are worth an incident.
+fn worth_an_incident(row: &ClickHouseObservation, times: usize) -> bool {
+    let all = std::iter::repeat_n(row.incident_extent(), times).reduce(Extent::and).unwrap();
+    row.incident().expect("it is a trouble").incident_limit().is_reached_by(&all)
+}
+
+#[test]
+fn a_failed_query_counts_by_how_often_its_kind_ran() {
+    let failed = |exception_name: &str, family_runs| {
+        let exception_name = exception_name.into();
+        ClickHouseObservation::Failure(ClickHouseFailure { exception_name, family_runs, ..failed_insert() })
+    };
+    for (runs, times, expected) in
+        [(Some(4), 4, false), (Some(5), 5, true), (Some(500), 5, true), (Some(501), 5, false), (None, 500, false)]
+    {
+        assert_eq!(worth_an_incident(&failed("TOO_MANY_PARTS", runs), times), expected, "{times} of {runs:?}");
+    }
+    assert!(worth_an_incident(&failed("NOT_ENOUGH_SPACE", Some(9_000)), 1), "a full disk counts once");
+}
+
+#[test]
+fn a_mutation_that_the_server_tries_again_counts_only_if_it_still_fails_later() {
+    for (failed_after, expected) in [(299, false), (300, true)] {
+        let created_seconds = 1_799_880_000;
+        let row = ClickHouseObservation::Mutation(ClickHouseMutation {
+            node: "node".into(),
+            database: "demo".into(),
+            table: "events".into(),
+            mutation_id: "mutation_7.txt".into(),
+            created_seconds,
+            parts_to_do: 1,
+            latest_failed_part: "all_1_1_0".into(),
+            last_failure_seconds: created_seconds + failed_after,
+        });
+        assert_eq!(worth_an_incident(&row, 1), expected, "{failed_after} s");
     }
 }

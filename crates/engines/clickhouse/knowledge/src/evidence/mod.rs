@@ -130,6 +130,10 @@ pub struct ClickHouseFailure {
     pub memory_usage: u64,
     pub tables: Vec<String>,
     pub total_tables: u64,
+    /// How often this kind of query ran in the same time, with the runs that failed.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[ts(optional)]
+    pub family_runs: Option<u64>,
     #[serde(default, skip_serializing_if = "std::collections::BTreeMap::is_empty")]
     pub profile: std::collections::BTreeMap<String, u64>,
 }

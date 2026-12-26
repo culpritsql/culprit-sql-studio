@@ -1,9 +1,13 @@
 //! SQL Server observations can identify a failure or a cleanup boundary without an Activity request.
 //! Query Store identities describe historical execution populations, never individual current executions.
-use crate::{dataset::IncidentFamily, query_store::failure::QueryHistoryFailure};
+use crate::{
+    dataset::IncidentFamily, query_store::failure::QueryHistoryFailure, request_work::participant::RequestObservation,
+};
+use culprit_check_kit::incident_limit::{Extent, FailureLimit, FailureWeight, IncidentLimit, WaitLimit};
 use culprit_model::{ActivityKey, NativeActivityIdentity, NativeIdentity, i18n::Message, message};
 use culprit_protocol::NativeRecordIdentity;
 use serde::{Deserialize, Serialize};
+use std::time::Duration;
 use ts_rs::TS;
 
 #[derive(Serialize, Deserialize, TS, Clone, Debug, PartialEq, Eq, culprit_model::EngineOwners)]
@@ -15,7 +19,7 @@ pub enum MssqlOriginalCondition {
     /// Positive native worker wait/work queue only. This establishes no actor or database ownership.
     #[serde(rename = "mssql-worker-queue")]
     WorkerQueue,
-    /// Qualified failure, deadlock or client-attention event. A handled user error is insufficient.
+    /// An event that is a trouble even once. One that has to repeat is grouped by its error and its statement.
     #[serde(rename = "mssql-extended-event")]
     ExtendedEvent,
     #[serde(rename = "mssql-cleanup-boundary")]
@@ -39,6 +43,18 @@ impl From<QueryHistoryFailure<'_>> for MssqlOriginalCondition {
 }
 
 impl MssqlOriginalCondition {
+    #[deny(clippy::wildcard_enum_match_arm)]
+    pub fn incident_limit(&self) -> IncidentLimit {
+        match self {
+            Self::OutOfMemory => IncidentLimit::Once("the server ran out of memory"),
+            Self::WorkerQueue => IncidentLimit::Wait(WaitLimit::WAIT),
+            Self::ExtendedEvent => IncidentLimit::Once("only events that count once become this condition"),
+            Self::CleanupBoundary { .. } => IncidentLimit::HOLDS_CLEANUP_BACK,
+            Self::TemporarySpace { .. } => IncidentLimit::TEMPORARY_SPACE,
+            Self::QueryHistory { .. } => IncidentLimit::Failures(FailureLimit::STATEMENT),
+        }
+    }
+
     pub fn investigation_label(&self) -> Option<Message> {
         match self {
             Self::WorkerQueue => Some(message!("view.worker_starvation.question")),
@@ -98,15 +114,32 @@ impl MssqlOriginalCondition {
     }
 }
 
-impl<Request, Source, Row> crate::facts::MssqlFact<Request, Source, Row> {
+impl<Request: RequestObservation, Source, Row> crate::facts::MssqlFact<Request, Source, Row> {
     pub fn failure_point(&self) -> Option<&culprit_mssql_portable::plan::MssqlExtendedEventObservation> {
         let Self::MssqlExtendedEvent(event) = self else { return None };
         Some(event)
     }
 
-    pub fn original_failure_condition(&self) -> Option<MssqlOriginalCondition> {
-        crate::native_failures::extended_events::is_incident_event(self.failure_point()?)
-            .then_some(MssqlOriginalCondition::ExtendedEvent)
+    pub fn failure_weight(&self) -> Option<FailureWeight> {
+        crate::native_failures::extended_events::incident_weight(self.failure_point()?)
+    }
+
+    /// What this row adds to its trouble. A row that measures nothing of it gives nothing, and that reaches no limit.
+    pub fn incident_extent(&self) -> Extent {
+        match self {
+            Self::MssqlExtendedEvent(_) => Extent::times(1),
+            Self::MssqlCleanupHorizon(row) => Extent::lasting(
+                row.oldest_confirmed
+                    .as_ref()
+                    .and_then(|oldest| oldest.age_seconds)
+                    .map(|age| Duration::from_secs(age.get())),
+            ),
+            Self::TaskSpace(task) => Extent::of_bytes(task.retained_bytes()),
+            Self::Queue(queue) => {
+                Extent::lasting(queue.longest_wait_ms.map(|longest| Duration::from_millis(longest.get())))
+            }
+            _ => Extent::default(),
+        }
     }
 
     pub fn original_resource_condition(&self) -> Option<MssqlOriginalCondition> {

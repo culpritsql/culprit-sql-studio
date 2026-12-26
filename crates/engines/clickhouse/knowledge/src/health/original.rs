@@ -5,6 +5,7 @@ use crate::{
     },
     health::check::DECLARATION,
 };
+use culprit_check_kit::incident_limit::IncidentLimit;
 use culprit_model::i18n::ReportText;
 use culprit_model::{
     CheckId, DatabaseIdentity, DatabaseLocation, EngineId, FindingId, MeasurementScope, NativeQueryIdentity,
@@ -78,6 +79,10 @@ impl ClickHouseOriginalCondition {
 
     pub fn group_namespace(&self) -> Option<&'static str> {
         self.subject.as_ref().map(|_| "diagnostic-clickhouse-subject-v1")
+    }
+
+    pub fn incident_limit(&self) -> IncidentLimit {
+        self.incident.incident_limit()
     }
 
     pub fn investigation_label(&self) -> Message {

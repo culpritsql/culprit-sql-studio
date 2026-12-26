@@ -4,6 +4,7 @@ use super::{
     TelemetryRecord,
 };
 use crate::telemetry::ProviderIncidentSource;
+use culprit_check_kit::incident_limit::IncidentLimit;
 pub use culprit_mysql_knowledge::replication_trends::MysqlReplicationGauge;
 use culprit_postgres_knowledge::incident_history::PostgresIncidentFamily;
 pub use culprit_postgres_knowledge::replication::PostgresReplicationGauge;
@@ -27,41 +28,41 @@ pub enum ReplicationGauge {
     Postgres(PostgresReplicationGauge),
     Mysql(MysqlReplicationGauge),
 }
+macro_rules! ask_its_owner {
+    ($gauge:expr, $native:ident => $answer:expr) => {
+        match $gauge {
+            ReplicationGauge::Postgres($native) => $answer,
+            ReplicationGauge::Mysql($native) => $answer,
+        }
+    };
+}
+
+impl ReplicationGauge {
+    /// How far behind is worth an incident, as its owner says it.
+    pub(in crate::telemetry) fn incident_limit(self) -> IncidentLimit {
+        ask_its_owner!(self, gauge => gauge.incident_limit())
+    }
+}
 impl ReplicationMeasurement for ReplicationGauge {
     fn accepts_identity(self, identity: &NativeRecordIdentity) -> bool {
-        match self {
-            Self::Postgres(gauge) => gauge.accepts_identity(identity),
-            Self::Mysql(gauge) => gauge.accepts_identity(identity),
-        }
+        ask_its_owner!(self, gauge => gauge.accepts_identity(identity))
     }
     fn accepts_empty_subject(self) -> bool {
         matches!(self, Self::Mysql(gauge) if gauge.accepts_empty_subject())
     }
     fn minimum_growth(self) -> u64 {
-        match self {
-            Self::Postgres(gauge) => gauge.minimum_growth(),
-            Self::Mysql(gauge) => gauge.minimum_growth(),
-        }
+        ask_its_owner!(self, gauge => gauge.minimum_growth())
     }
     fn verification(self) -> culprit_model::i18n::Message {
-        match self {
-            Self::Postgres(gauge) => gauge.verification(),
-            Self::Mysql(gauge) => gauge.verification(),
-        }
+        ask_its_owner!(self, gauge => gauge.verification())
     }
     fn change(self, subject: &str, before: u64, after: u64) -> culprit_model::i18n::Message {
-        match self {
-            Self::Postgres(gauge) => gauge.change(subject, before, after),
-            Self::Mysql(gauge) => gauge.change(subject, before, after),
-        }
+        ask_its_owner!(self, gauge => gauge.change(subject, before, after))
     }
 }
 impl ReplicationGauge {
     pub fn typed_value(self, value: u64) -> culprit_model::i18n::MessageValue {
-        match self {
-            Self::Postgres(gauge) => gauge.typed_value(value),
-            Self::Mysql(gauge) => gauge.typed_value(value),
-        }
+        ask_its_owner!(self, gauge => gauge.typed_value(value))
     }
 }
 

@@ -6,6 +6,7 @@ use culprit_check_kit::{
     Applicability, CheckDecl, Contributed, Decision, Diagnosis, Evidence as CheckEvidence, MetricEvidence, MetricValue,
     Scan, SharedCheck, Verdict, Wording, Words,
     evidence::requirements::{Observation, Requirement},
+    incident_limit::NEW_ERRORS,
 };
 use culprit_model::finding::{Actionability, Category, Confidence, DashboardSignalSlot, Subject, SubjectKind};
 use culprit_model::resources::{FileScope, OperationalCounter, OperationalCounterKind as Kind};
@@ -108,7 +109,7 @@ fn select_counters<'a>(
             let delta = recent.map(|b| c.count - b.count);
             let shared = c.scope == FileScope::Server;
             let corruption = c.kind == Kind::ChecksumFailures && !shared;
-            let current = corruption || (delta.is_some_and(|d| d >= 10.0) && !shared);
+            let current = corruption || (delta.is_some_and(|new| new >= NEW_ERRORS as f64) && !shared);
             if delta == Some(0.0) && !corruption {
                 return None;
             }

@@ -9,13 +9,13 @@ use culprit_check_kit::{
 use culprit_model::finding::{
     Actionability, Category, Confidence, DashboardSignalSlot, FindingRole, Subject, SubjectKind,
 };
-use culprit_model::resources::{Replica, ReplicaCondition, ReplicaRole};
+use culprit_model::resources::{REPLICA_BEHIND_BYTES, Replica, ReplicaCondition, ReplicaRole};
 use culprit_model::{
     Engine, EngineRefusal, Fix, LocalizedText, ReplicaLagKind, Result, ServerInfo, Severity, Unit, format, key,
     message, t,
 };
 
-const GB: f64 = 1024.0 * 1024.0 * 1024.0;
+const FAR_BEHIND: f64 = REPLICA_BEHIND_BYTES as f64;
 
 #[derive(Clone, Copy, Default)]
 pub struct NativeAdvice {
@@ -109,7 +109,7 @@ fn replica_status(r: &Replica) -> ReplicaStatus {
     let seconds = r.lag_seconds;
     // A configured delay keeps WAL waiting on purpose: only the seconds beyond it say whether it is behind.
     let bytes = r.lag_bytes.filter(|_| r.delay_seconds.is_none() && seconds.is_none_or(|s| s > 0.0));
-    if !(seconds.is_some_and(|s| s >= 30.0) || bytes.is_some_and(|b| b >= GB)) {
+    if !(seconds.is_some_and(|s| s >= 30.0) || bytes.is_some_and(|b| b >= FAR_BEHIND)) {
         return ReplicaStatus::Fine;
     }
     // The lag it is behind by: the seconds the engine measures, else the bytes it hasn't applied.
@@ -230,7 +230,7 @@ fn is_unread(server: &ServerInfo, r: &Replica, kind: ReplicaLagKind, advice: Nat
 /// Inactivity does not establish abandonment, growth, disk occupancy or pressure. Only a native unreserved state
 /// establishes that the slot has lost its reservation; a lost slot is handled separately above.
 fn inactive_slot<'s>(server: &ServerInfo, r: &'s Replica) -> Option<InactiveSlot<'s>> {
-    let kept = r.lag_bytes.filter(|b| *b >= GB)?;
+    let kept = r.lag_bytes.filter(|b| *b >= FAR_BEHIND)?;
     if r.condition != ReplicaCondition::SlotInactive || r.wal_status.as_deref() == Some("lost") {
         return None;
     }

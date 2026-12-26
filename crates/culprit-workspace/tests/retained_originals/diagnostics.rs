@@ -98,8 +98,9 @@ fn original_failure_points_keep_their_owner_and_the_owners_incident_verdict_on_r
     ]
     .map(|(case, expected)| (diagnostic_original_evidence(case), expected));
     for ((source, rows), condition) in &fixtures {
-        let live = rows.iter().find(|row| DiagnosticOriginalCondition::from_record(source, row).is_some()).unwrap();
-        assert_eq!(DiagnosticOriginalCondition::from_record(source, live).as_ref(), Some(condition));
+        let shows =
+            |row: &&TelemetryRecord| DiagnosticOriginalCondition::from_record(source, row).as_ref() == Some(condition);
+        let live = rows.iter().find(shows).unwrap();
         let retained = serde_json::from_slice::<TelemetryRecord>(&serde_json::to_vec(live).unwrap()).unwrap();
         assert_eq!(DiagnosticOriginalCondition::from_record(source, &retained).as_ref(), Some(condition));
         for ((foreign_source, _), _) in &fixtures {

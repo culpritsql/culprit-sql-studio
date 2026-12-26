@@ -61,7 +61,7 @@ fn observation(input: &DiagnosticInput) -> DiagnosticUpdate {
 
 #[test]
 fn every_original_report_reuses_one_fresh_canonical_input_and_preserves_the_published_revisions() {
-    for (case, reports) in [(DiagnosticOriginalCase::Memory, 2), (DiagnosticOriginalCase::MysqlError, 4)] {
+    for (case, reports) in [(DiagnosticOriginalCase::Memory, 2), (DiagnosticOriginalCase::MysqlError, 3)] {
         let root = tempfile::tempdir().unwrap();
         let mut files = Files::create(
             crate::collector::capture::test_capture_admission(),

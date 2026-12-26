@@ -1,6 +1,7 @@
 //! Incidents, their original evidence and operator guidance belong to the same native owner.
 use crate::agent_jobs::{MssqlAgentHistory, incidents::FailedAgentRun};
 use crate::replication::samples::{AvailabilityMovement, AvailabilityReplicaSample, Sample};
+use culprit_check_kit::incident_limit::{Extent, IncidentLimit, LimitedIncident};
 use culprit_model::{i18n::Message, message};
 use culprit_protocol::diagnostic_revision::{IncidentRecovery, NativeIncident};
 use culprit_protocol::{CollectionTarget, NativeRecordIdentity, SourcePartition};
@@ -61,6 +62,20 @@ impl MssqlDiagnosticIncident {
 
     pub fn from_run(run: FailedAgentRun<'_>) -> Self {
         Self::AgentJobFailed { job: run.job.into(), run: run.run.into() }
+    }
+}
+
+impl LimitedIncident for MssqlDiagnosticIncident {
+    #[deny(clippy::wildcard_enum_match_arm)]
+    fn incident_limit(&self) -> IncidentLimit {
+        match self {
+            Self::MovementSuspended { .. } => IncidentLimit::Once("the copy no longer protects the database"),
+            Self::AgentJobFailed { .. } => IncidentLimit::Once("the job's own retries are over"),
+        }
+    }
+
+    fn incident_extent(&self) -> Extent {
+        Extent::default()
     }
 }
 

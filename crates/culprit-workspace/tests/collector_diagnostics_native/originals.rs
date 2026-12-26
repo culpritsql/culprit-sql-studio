@@ -88,10 +88,12 @@ fn qualified_positive_source_conditions_keep_exact_originals_without_creating_a_
     for (case, count) in [
         (Case::Memory, 2),
         (Case::MemoryPool, 2),
-        (Case::MysqlError, 4),
+        // One entry has no code.
+        (Case::MysqlError, 3),
         (Case::PostgresFailure, 2),
-        (Case::MssqlExtendedEvent, 3),
-        (Case::MssqlDatabaseExtendedEvent, 3),
+        // A client that gave up once is no incident.
+        (Case::MssqlExtendedEvent, 2),
+        (Case::MssqlDatabaseExtendedEvent, 2),
         (Case::Cleanup, 1),
         (Case::Temporary, 2),
         (Case::HistoryException, 1),
@@ -690,6 +692,7 @@ fn complete_original_definition_identity_accepts_unavailable_sql_but_rejects_mis
     assert!(!culprit_core::telemetry::diagnostic_custody::eligible_manifest(&unresolved, None, &incomplete).unwrap());
 }
 
+mod busy_day;
 mod history_reconciliation;
 mod replication;
 
@@ -735,12 +738,12 @@ fn ysql_termination_replays_as_one_historical_observation_without_contacting_a_n
     let ended = "2020-01-01T11:59:59Z";
     let reason = culprit_yugabyte_portable::reports::TerminationReason::TempFileLimit;
     let source = ysql_source(node, YB_TERMINATED_QUERIES_SOURCE);
-    let row_for = |emitter: &str, reason: culprit_yugabyte_portable::reports::TerminationReason| {
+    let ended_as = |emitter: &str, query: &str, reason: culprit_yugabyte_portable::reports::TerminationReason| {
         let point = YsqlTerminationObservation {
             node: node.into(),
             database_oid: 16384,
             emitter_node: Some(emitter.into()),
-            query_id: Some("537".into()),
+            query_id: Some(query.into()),
             started_at: None,
             ended_at: ended.into(),
             reason,
@@ -754,8 +757,8 @@ fn ysql_termination_replays_as_one_historical_observation_without_contacting_a_n
             )),
         ))
     };
+    let row_for = |emitter, reason| ended_as(emitter, "537", reason);
     for reason in [
-        reason,
         culprit_yugabyte_portable::reports::TerminationReason::Sigkill,
         culprit_yugabyte_portable::reports::TerminationReason::Sigsegv,
     ] {
@@ -779,6 +782,16 @@ fn ysql_termination_replays_as_one_historical_observation_without_contacting_a_n
     {
         assert!(observe(&source, &[record], None, "ysql-quiet").revisions.is_empty());
     }
+    // The limit that somebody chose ends a query now and then. Again and again it is one incident of its node.
+    let limited: Vec<_> = (0..5).map(|query| ended_as(node, &(537 + query).to_string(), reason)).collect();
+    let quiet = observe(&source, &limited[..4], None, "ysql-four");
+    assert!(quiet.revisions.is_empty() && quiet.focuses.is_empty());
+    let update = observe(&source, &limited, None, "ysql-five");
+    assert_eq!(update.revisions.len(), 1);
+    let mut later = source.clone();
+    source_at(&mut later, 2);
+    let repeat = observe(&later, &limited, Some(&update.checkpoint), "ysql-five-again");
+    assert!(repeat.revisions.iter().all(|revision| revision.episode.id == update.revisions[0].episode.id));
 }
 
 fn ysql_source(node: &str, input: &str) -> CollectionDescription {

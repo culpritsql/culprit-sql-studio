@@ -5,10 +5,11 @@ use crate::{
     incidents::{GaleraFailure, GroupMemberFailure, MysqlIncidentFamily},
     innodb_purge::InnodbPurgeBacklog,
     innodb_waits::InnodbWaitInterval,
-    member_history::{ReplicationMemberIdentity, ReplicationMemberInterval},
+    member_history::{ReplicationMemberCondition, ReplicationMemberIdentity, ReplicationMemberInterval},
     replication_trends::ReplicationMemberFailure,
     thread_pool,
 };
+use culprit_check_kit::incident_limit::{Extent, IncidentLimit, LimitedIncident};
 use culprit_model::{i18n::Message, message};
 use culprit_model::{ids::valid_evidence_key as valid_key, resources::LowSequenceHeadroom};
 use culprit_protocol::NativeRecordIdentity;
@@ -89,6 +90,44 @@ impl MysqlDiagnosticIncident {
             ReplicationMemberFailure::Group { member, failure: GroupMemberFailure::Unreachable } => {
                 Self::GroupMemberUnreachable { member: member.into() }
             }
+        }
+    }
+}
+
+impl LimitedIncident for MysqlDiagnosticIncident {
+    #[deny(clippy::wildcard_enum_match_arm)]
+    fn incident_limit(&self) -> IncidentLimit {
+        match self {
+            Self::ChannelStopped(_) => IncidentLimit::Once("the replica gets no more changes"),
+            Self::MysqlDigestRegression { .. } => IncidentLimit::SLOWER,
+            Self::ConnectionRefusals { .. } | Self::InnodbWaits { .. } => IncidentLimit::COUNTER,
+            Self::ReplicationMemberChange { interval } => match interval.condition {
+                ReplicationMemberCondition::WriteConflicts => IncidentLimit::COUNTER,
+                ReplicationMemberCondition::FlowControl => {
+                    IncidentLimit::Decided("the cluster stopped writes for a part of the time")
+                }
+            },
+            Self::InnodbPurgeBacklog { .. } => IncidentLimit::Decided("the limit that the server is configured with"),
+            Self::AutoIncrementBoundary { .. } => IncidentLimit::Decided("the last tenth of the numbers"),
+            // The server calls a group stalled only after a while, so one look is enough to see that they wait.
+            Self::ThreadPoolGroupStalled { .. } => IncidentLimit::CROWD,
+            Self::GaleraNonPrimary | Self::GaleraDisconnected => {
+                IncidentLimit::Once("the node answers no more queries")
+            }
+            Self::GroupMemberUnreachable { .. } | Self::GroupMemberError { .. } => {
+                IncidentLimit::Once("the group has one member less")
+            }
+        }
+    }
+
+    fn incident_extent(&self) -> Extent {
+        let times = |count: Option<u64>| Extent { count, ..Extent::default() };
+        match self {
+            Self::MysqlDigestRegression { regression } => regression.more_time(),
+            Self::ConnectionRefusals { interval } => times(interval.increase()),
+            Self::InnodbWaits { interval } => times(interval.increase()),
+            Self::ReplicationMemberChange { interval } => times(interval.conflicts()),
+            _ => Extent::default(),
         }
     }
 }

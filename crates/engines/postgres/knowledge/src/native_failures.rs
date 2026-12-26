@@ -1,5 +1,6 @@
 //! Retained native server conditions and their diagnostic wording.
 
+use culprit_check_kit::incident_limit::{FailureWeight, RepeatedFailure};
 use culprit_check_kit::sections::failures::{FailureView, entry};
 use culprit_model::{i18n::ReportText, message};
 pub mod log;
@@ -7,6 +8,39 @@ pub mod structured_logs;
 
 use culprit_model::plan::deadlock::DeadlockPattern;
 pub use culprit_postgres_portable::failure_kind::PostgresFailureKind;
+
+/// Whether this failure is a trouble, and whether one of its kind is enough for an incident.
+///
+/// The log has every error, also a duplicate key that the application expects. It doesn't say how often the statement
+/// ran, so nothing here can tell whether that is many. Such an error is recorded and opens nothing by itself.
+#[deny(clippy::wildcard_enum_match_arm)]
+pub fn incident_weight(row: &log::PostgresLogFailureObservation) -> Option<FailureWeight> {
+    use PostgresFailureKind::*;
+    Some(match PostgresFailureKind::from_sql_state(&row.sql_state) {
+        DataCorrupted | IndexCorrupted => FailureWeight::Once("the data may be damaged"),
+        CrashShutdown => FailureWeight::Once("the server crashed"),
+        AllocationFailure => FailureWeight::Once("the server ran out of memory"),
+        DiskFull => FailureWeight::Once("the disk has no space left"),
+        SequenceLimit => FailureWeight::Once("no further row can be inserted"),
+        Deadlock => FailureWeight::Once("the server ended the work of one of them"),
+        TooManyConnections => {
+            FailureWeight::Repeated(RepeatedFailure { error: row.sql_state.clone(), statement: None })
+        }
+        SerializationFailure
+        | QueryCanceled
+        | InsufficientResources
+        | ConfigurationLimit
+        | ProgramLimit
+        | LockNotAvailable
+        | AdminShutdown
+        | CannotConnectNow
+        | DatabaseDropped
+        | IdleSessionTimeout
+        | IdleTransactionTimeout
+        | TransactionTimeout
+        | Unclassified => return None,
+    })
+}
 
 pub fn limitations(has_rows: bool, missing_qualified_time: bool) -> Vec<ReportText> {
     let mut limitations = Vec::new();

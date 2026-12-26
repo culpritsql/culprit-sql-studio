@@ -2142,9 +2142,31 @@ episode analysis. The baseline uses the existing native projection and decoder w
 blocker closure, PostgreSQL lock-manager walk or YugabyteDB DocDB lock RPC. Native wait owners already present in
 the metadata remain attached to the original activity row. An unavailable owner or statement stays unavailable.
 
-A positive native lock wait can open a diagnostic episode on the first activity sample. The separate
-persistently blocked classification requires a measured duration meeting its threshold. A wait that starts
-and ends between samples can leave both activity captures quiet.
+### When a trouble opens an incident
+
+Every busy database has short waits, aborted runs and single errors. They stay in the captured rows, in the reports and
+in the evidence of other incidents. They open no incident and ask no question until they reach a limit. An open incident
+goes on below its limit.
+
+| Trouble | Opens an incident |
+|---|---|
+| A wait for a lock, a page, storage, query memory, compiling, a worker or the log rate | One session has waited for a second, or two complete polls in a row see at least five sessions wait for the same thing. Where the server doesn't measure the wait, two polls have to see the same request in it |
+| A client that doesn't read its result | A second |
+| A request that runs for long | The value of the activity policy. Without one 5 minutes, and never for a backup, an index build or other maintenance alone |
+| A deadlock, damaged data, a crash, no memory, no space, a replica that stopped | Each one |
+| Aborted or failed runs of a query (SQL Server's Query Store, ClickHouse) | 5 in the window that was read, and 1 % of its runs |
+| An error in a server's log that says nothing alone, such as a client that gave up | 5 of the same error of the same statement in one read |
+| A counter of errors, conflicts or refused connections | 10 new ones between two reads |
+| A statement that got slower | Twice the time of each run, and 6 minutes more in an hour for all of them |
+| Temporary space that one request holds | 1 GB |
+| What keeps old row versions from being removed | 30 minutes |
+| Background work that the server tries again, such as a mutation | It still fails after 5 minutes |
+
+An error of an application, such as a duplicate key, opens no incident, because the log doesn't say how often the
+statement ran. The numbers are in `culprit_check_kit::incident_limit`. Each engine declares for every trigger which one
+applies or why it counts even once.
+
+A wait that starts and ends between samples can leave both activity captures quiet.
 
 Run `python3 -B dev/smoke-providers.py postgres-short-blocker` to replay this case on disposable PostgreSQL.
 The fixture holds a native lock for 20 seconds, samples once at 10 seconds, and uses the focused reader to

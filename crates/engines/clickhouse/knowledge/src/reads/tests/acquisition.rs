@@ -403,6 +403,7 @@ fn declared_failure_read_binds_its_window_and_interprets_the_native_exception() 
         memory_usage: 128,
         tables: vec!["demo.events".into()],
         total_tables: 1,
+        family_runs: Some(12),
         profile: Default::default(),
     };
     let script = Script::new([ExpectedQuery::new(

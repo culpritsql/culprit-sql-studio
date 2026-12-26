@@ -16,7 +16,7 @@ use culprit_model::{
 use std::{collections::BTreeMap, ops::Range};
 
 /// A tenth of an hour. A statement that needs less than that of one session can't be what an application waits for.
-pub const HEAVY_HOUR_MS: f64 = 360_000.0;
+pub const HEAVY_HOUR_MS: f64 = culprit_check_kit::incident_limit::HEAVY_HOUR_SECONDS as f64 * 1_000.0;
 
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub struct HeavyHour {

@@ -73,25 +73,37 @@ pub struct OriginalGroups<Signal, Verdict> {
     groups: BTreeMap<String, Group<Signal, Verdict>>,
 }
 
+pub struct GroupReport<'a, Signal, Verdict, Native> {
+    pub key: &'a str,
+    pub signal: &'a Signal,
+    pub opens_a_case: bool,
+    pub report: DiagnosticReport<Verdict, Native>,
+}
+
 struct Group<Signal, Verdict> {
     signal: Signal,
     observation: DiagnosticEvidenceRef,
     peers: Vec<DiagnosticEvidenceRef>,
     verdict: Option<Verdict>,
+    /// It reaches the limit of its trigger. Below it a group only goes on with a case that is already open.
+    opens_a_case: bool,
 }
 
 impl<Signal: RevisionSignal, Verdict: Copy + PartialEq> OriginalGroups<Signal, Verdict> {
     /// Custody has already excluded duplicate stream positions. Reopening the same
     /// fragments in a different arrival order must reproduce the same revision bytes.
+    /// `reaches_limit` sees all rows of a group, because one row alone can't say how often something happened.
     pub fn classify<Row: RetainedRecord>(
         originals: &DiagnosticOriginals<'_, Row>,
         mut acquisition: OriginalAcquisition,
         mut classify: impl FnMut(&DiagnosticOriginalRow<'_, Row>) -> OriginalState<Signal>,
         verdict: impl Fn(&Signal, &Row) -> Option<Verdict>,
+        reaches_limit: impl Fn(&Signal, &[&Row]) -> bool,
     ) -> Result<Self> {
         let mut rows: Vec<_> = originals.rows().iter().collect();
         rows.sort_unstable_by_key(|row| (row.reference.batch_id.as_str(), row.reference.row_ordinal));
         let mut groups = BTreeMap::new();
+        let mut records: BTreeMap<String, Vec<&Row>> = BTreeMap::new();
         for row in rows {
             let signal = match classify(row) {
                 OriginalState::Unclassified => continue,
@@ -101,13 +113,16 @@ impl<Signal: RevisionSignal, Verdict: Copy + PartialEq> OriginalGroups<Signal, V
                 }
                 OriginalState::Signal(signal) => signal,
             };
-            match groups.entry(signal.key()?) {
+            let key = signal.key()?;
+            records.entry(key.clone()).or_default().push(row.record);
+            match groups.entry(key) {
                 Entry::Vacant(slot) => {
                     slot.insert(Group {
                         verdict: verdict(&signal, row.record),
                         signal,
                         observation: row.reference.clone(),
                         peers: Vec::new(),
+                        opens_a_case: false,
                     });
                 }
                 Entry::Occupied(mut slot) => {
@@ -121,6 +136,9 @@ impl<Signal: RevisionSignal, Verdict: Copy + PartialEq> OriginalGroups<Signal, V
                     group.peers.push(row.reference.clone());
                 }
             }
+        }
+        for (key, group) in &mut groups {
+            group.opens_a_case = reaches_limit(&group.signal, &records[key]);
         }
         Ok(Self { input: originals.input().clone(), acquisition, groups })
     }
@@ -145,19 +163,23 @@ impl<Signal: RevisionSignal, Verdict: Copy + PartialEq> OriginalGroups<Signal, V
 
     /// An interval or confirmed signal already names its exact row. It cannot
     /// replace a group that the original population or another interval supplied.
-    pub fn record(&mut self, signal: Signal, observation: DiagnosticEvidenceRef) -> Result<()> {
+    /// Whoever compared the reads knows whether the change reaches its limit.
+    pub fn record(&mut self, signal: Signal, observation: DiagnosticEvidenceRef, opens_a_case: bool) -> Result<()> {
         if !observation.belongs_to(&self.input) {
             return Err(invalid_page());
         }
         let Entry::Vacant(slot) = self.groups.entry(signal.key()?) else {
             return Err(invalid_page());
         };
-        slot.insert(Group { signal, observation, peers: Vec::new(), verdict: None });
+        slot.insert(Group { signal, observation, peers: Vec::new(), verdict: None, opens_a_case });
         Ok(())
     }
 
     pub fn opens(&self, signal: &Signal, first: &DiagnosticEvidenceRef) -> Result<bool> {
-        Ok(self.groups.get(&signal.key()?).is_some_and(|group| &group.signal == signal && &group.observation == first))
+        Ok(self
+            .groups
+            .get(&signal.key()?)
+            .is_some_and(|group| group.opens_a_case && &group.signal == signal && &group.observation == first))
     }
 
     pub fn matches(
@@ -222,17 +244,16 @@ impl<Signal: RevisionSignal, Verdict: Copy + PartialEq> OriginalGroups<Signal, V
         Ok(())
     }
 
-    pub fn reports<Native>(&self) -> impl Iterator<Item = (&str, &Signal, DiagnosticReport<Verdict, Native>)> {
-        self.groups.iter().map(|(key, group)| {
-            (
-                key.as_str(),
-                &group.signal,
-                DiagnosticReport::OriginalObservation {
-                    verdict: group.verdict,
-                    observation: group.observation.clone(),
-                    peers: group.peers.clone(),
-                },
-            )
+    pub fn reports<Native>(&self) -> impl Iterator<Item = GroupReport<'_, Signal, Verdict, Native>> {
+        self.groups.iter().map(|(key, group)| GroupReport {
+            key,
+            signal: &group.signal,
+            opens_a_case: group.opens_a_case,
+            report: DiagnosticReport::OriginalObservation {
+                verdict: group.verdict,
+                observation: group.observation.clone(),
+                peers: group.peers.clone(),
+            },
         })
     }
 }

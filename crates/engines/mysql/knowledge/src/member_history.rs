@@ -242,6 +242,15 @@ impl ReplicationMemberInterval {
         self.increase().is_some()
     }
 
+    /// Transactions of this member that lost against another one's.
+    pub fn conflicts(&self) -> Option<u64> {
+        match self.increase()? {
+            MemberImpact::Galera { certification, aborts, .. } => Some(certification.saturating_add(aborts)),
+            MemberImpact::Group { count, .. } => Some(count),
+            MemberImpact::FlowControl { .. } => None,
+        }
+    }
+
     pub fn native_source(&self) -> &'static str {
         self.after.member.native_source()
     }

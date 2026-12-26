@@ -33,6 +33,8 @@ pub mod yugabyte;
 use crate::telemetry::MssqlFocusFact;
 use clickhouse::CaptureEnvelope;
 pub(crate) use clickhouse::ClickHouseInvestigationSelection;
+use culprit_check_kit::incident_limit::{Extent, FailureWeight};
+use culprit_mssql::diagnostic_signal::original::MssqlOriginalCondition;
 use culprit_mssql::resources::history::scope::ScopedHistory;
 use culprit_protocol::redact::FactShareDisposition;
 use culprit_protocol::{CollectionStop, SampleHistoryHeader};
@@ -143,13 +145,22 @@ impl EngineFact {
         if &self.engine() != owner {
             return None;
         }
-        if let Self::Mssql(fact) = self {
-            return fact.original_failure_condition().map(Condition::Mssql);
-        }
-        if let Some(event) = self.mysql_failure_point() {
-            return event.establishes_failure().then_some(Condition::MysqlError);
-        }
-        self.postgres_failure_point().map(|_| Condition::PostgresFailure)
+        Some(match ask!(failures, self, |fact| fact.failure_weight(), None)? {
+            FailureWeight::Repeated(same) => {
+                Condition::RepeatedFailure { error: same.error, statement: same.statement }
+            }
+            FailureWeight::Once(_) => match self {
+                Self::Mssql(_) => Condition::Mssql(MssqlOriginalCondition::ExtendedEvent),
+                Self::Mysql(_) => Condition::MysqlError,
+                Self::Postgres(_) => Condition::PostgresFailure,
+                Self::Yugabyte(_) | Self::Clickhouse(_) | Self::Sqlite(_) => return None,
+            },
+        })
+    }
+
+    /// What this row adds to the trouble that it shows.
+    pub(crate) fn incident_extent(&self) -> Extent {
+        ask!(samples, self, |fact| fact.incident_extent(), Extent::default())
     }
 
     fn admission_owner(&self) -> Option<culprit_model::EngineId> {

@@ -1,5 +1,6 @@
 //! Native YugabyteDB observations and their archived measurement scopes.
 use crate::family::maintenance_command::MaintenanceCommand;
+use culprit_check_kit::incident_limit::Extent;
 use culprit_model::dialect::GrammarProfile;
 use culprit_model::i18n::ReportText;
 use culprit_model::{
@@ -206,6 +207,11 @@ pub enum YugabyteFact<Read> {
 }
 
 impl<Read> YugabyteFact<Read> {
+    /// What this row adds to the trouble that it shows.
+    pub fn incident_extent(&self) -> Extent {
+        if matches!(self, Self::Termination(_)) { Extent::times(1) } else { Extent::default() }
+    }
+
     pub fn singleton_envelope(
         &self,
         maintenance_source: impl FnOnce(&Read) -> &str,

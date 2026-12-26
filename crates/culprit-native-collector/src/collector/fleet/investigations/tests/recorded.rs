@@ -6,7 +6,7 @@ use super::{
     },
     support::{Frame, Harness, seal},
 };
-use crate::capture_fixtures::clickhouse::clickhouse_incident_capture;
+use crate::capture_fixtures::clickhouse::clickhouse_repeated_failures;
 use crate::collector::{
     delivery::object_store::{ObjectRecoveryStore, memory_fixture::MemoryBlobs},
     diagnostics::{DiagnosticPolicies, drain_pending},
@@ -30,7 +30,7 @@ async fn original_incident() -> (Runtime, DiagnosticEvidenceRef, DiagnosticPolic
 }
 
 async fn incident_beside(archive: Option<&Fence>) -> (Runtime, DiagnosticEvidenceRef, DiagnosticPolicies) {
-    let (source, records) = clickhouse_incident_capture();
+    let (source, records) = clickhouse_repeated_failures(&["941122"]);
     let original = Frame { source: source.clone(), records };
     let mut harness = Harness::with_recovery_store(1, archive).await;
     harness.inventory.targets[0].schedules[0].collection =
@@ -91,7 +91,7 @@ async fn terminal_failure_schedules_one_authenticated_archive_capture() {
         panic!()
     };
     assert_eq!(focus.table.as_deref(), Some("orders"));
-    assert_eq!(focus.request.query_id, "failed-insert");
+    assert_eq!(focus.request.query_id, "941122-1");
     let outcome = runtime.execute(&job).await.outcome;
     let Outcome::FocusedComplete { result } = &outcome else { panic!("recorded lookup did not complete") };
     let manifest = runtime.fixture.outbox.verify(&result.capture.observation_id).await.unwrap();

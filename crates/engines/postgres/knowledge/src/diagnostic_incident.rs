@@ -6,6 +6,7 @@ use crate::{
     retention::cleanup::PostgresCleanupPin,
     timescale::jobs::evidence::{SchedulerIncident, TimescaleJobRun, TimescaleRelationLabel},
 };
+use culprit_check_kit::incident_limit::{Extent, IncidentLimit, LimitedIncident};
 use culprit_model::{
     Digest, ObservationBounds, UtcInstant, i18n::MessageValue, ids::valid_evidence_key as valid_key,
     resources::LowSequenceHeadroom,
@@ -90,6 +91,29 @@ impl PostgresDiagnosticIncident {
                 native_run_id: run.native_run_id.clone(),
             },
         })
+    }
+}
+
+impl LimitedIncident for PostgresDiagnosticIncident {
+    #[deny(clippy::wildcard_enum_match_arm)]
+    fn incident_limit(&self) -> IncidentLimit {
+        match self {
+            Self::SlotLost(_) => IncidentLimit::Once("the replica has to be built again"),
+            Self::ChecksumFailure { .. } => IncidentLimit::Once("the data may be damaged"),
+            Self::PostgresCleanupHorizon { .. } => IncidentLimit::Decided("how long and how far it holds cleanup back"),
+            Self::SequenceBoundary { .. } => IncidentLimit::Decided("the last tenth of the numbers"),
+            Self::TimescaleMaterializationLate { .. } => IncidentLimit::Decided("the objective of the view itself"),
+            Self::PostgresReplicationErrors { .. } => IncidentLimit::COUNTER,
+            Self::ArchiveFailure { .. } => IncidentLimit::Once("without its archive the server fills its disk"),
+            Self::TimescaleJobFailed { .. } => IncidentLimit::Once("a job that failed did none of its work"),
+        }
+    }
+
+    fn incident_extent(&self) -> Extent {
+        match self {
+            Self::PostgresReplicationErrors { interval } => Extent { count: interval.increase(), ..Extent::default() },
+            _ => Extent::default(),
+        }
     }
 }
 

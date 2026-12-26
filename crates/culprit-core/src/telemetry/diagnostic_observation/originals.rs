@@ -10,6 +10,7 @@ use crate::telemetry::{
     CounterIncidentFrame, DiagnosticOriginalCondition, DiagnosticPopulation, DiagnosticReport, DiagnosticSourceKind,
     OriginalObservationVerdict, ProviderIncident,
 };
+use culprit_check_kit::incident_limit::LimitedIncident;
 use culprit_protocol::diagnostic_revision::{OriginalGroups, OriginalState, RevisionEpisode};
 use culprit_protocol::{DiagnosticLifecycle, DiagnosticOriginals};
 use std::collections::BTreeSet;
@@ -56,6 +57,10 @@ impl DiagnosticOriginalEvidence {
                 }
             },
             |signal, record| OriginalObservationVerdict::from_record(signal, source, record),
+            |signal, records| {
+                let DiagnosticSignal::OriginalObservation { condition, .. } = signal else { return false };
+                condition.incident_limit().is_reached_by(&classifier.extent(records))
+            },
         )?;
         Ok(Self {
             pressure: ReplicationHistoryFrame::from_verified(&originals)?,
@@ -79,20 +84,20 @@ impl DiagnosticOriginalEvidence {
             let key = episode.signal.key()?;
             owned.insert(key);
             if let Some(reference) = frame.persisting(trigger) {
-                self.groups.record(episode.signal.clone(), reference.clone())?;
+                self.groups.record(episode.signal.clone(), reference.clone(), true)?;
             }
         }
         let preceding = frame.preceding(predecessors)?;
         let member_incidents = super::replication_pressure::member_incidents(frame, preceding.first().copied());
         for trigger in frame.confirmed_from(&preceding)? {
             let reference = trigger.confirmation.reference.clone();
-            let condition = DiagnosticOriginalCondition::Provider {
-                incident: ProviderIncident::ReplicationPressure { trigger: Box::new(trigger) },
-            };
+            let incident = ProviderIncident::ReplicationPressure { trigger: Box::new(trigger) };
+            let opens_a_case = incident.opens_an_incident();
+            let condition = DiagnosticOriginalCondition::Provider { incident };
             let signal = DiagnosticSignal::OriginalObservation { condition, native_key: reference.native_key.clone() };
             let key = signal.key()?;
             if !owned.contains(&key) {
-                self.groups.record(signal, reference)?;
+                self.groups.record(signal, reference, opens_a_case)?;
             }
         }
         self.add_counter_incidents(member_incidents)?;
@@ -114,6 +119,7 @@ impl DiagnosticOriginalEvidence {
         incidents: impl IntoIterator<Item = ProviderIncident>,
     ) -> Result<()> {
         for incident in incidents {
+            let opens_a_case = incident.opens_an_incident();
             let condition = DiagnosticOriginalCondition::Provider { incident };
             let reference = condition
                 .counter_interval()
@@ -122,7 +128,7 @@ impl DiagnosticOriginalEvidence {
                 .after
                 .clone();
             let signal = DiagnosticSignal::OriginalObservation { native_key: reference.native_key.clone(), condition };
-            self.groups.record(signal, reference)?;
+            self.groups.record(signal, reference, opens_a_case)?;
         }
         Ok(())
     }

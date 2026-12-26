@@ -1450,6 +1450,8 @@ pub enum CleanupHorizon {
     SharedCatalog,
 }
 
+/// So much log that a replica hasn't applied is worth attention.
+pub const REPLICA_BEHIND_BYTES: u64 = 1_024 * 1_024 * 1_024;
 /// Transaction distance warranting investigation of an observed cleanup retainer.
 pub const CLEANUP_SLOT_ATTENTION_XIDS: u64 = 1_000_000;
 /// Age warranting investigation of an observed cleanup retainer.

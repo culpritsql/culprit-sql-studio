@@ -1,3 +1,4 @@
+use culprit_check_kit::incident_limit::Extent;
 use culprit_model::{MeasurementScope, Result, error_detail::CollectionStop};
 use serde::{Deserialize, Serialize};
 use ts_rs::TS;
@@ -39,6 +40,12 @@ enum PublishedScope<Snapshot> {
 }
 
 impl ClickhouseFact {
+    /// What this row adds to the trouble that it shows.
+    pub fn incident_extent(&self) -> Extent {
+        let Self::Observation(row) = self else { return Extent::default() };
+        row.incident_extent()
+    }
+
     pub fn investigation(&self) -> Option<&ClickHouseInvestigation> {
         match self {
             Self::ClickHouseInvestigationScope { focus } => Some(focus.as_ref()),

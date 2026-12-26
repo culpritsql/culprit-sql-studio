@@ -1,5 +1,6 @@
 //! Native replication gauges and their original measurement bindings.
 use crate::{capture_dataset::MysqlCaptureDataset, resource_discovery::InstanceRead};
+use culprit_check_kit::incident_limit::IncidentLimit;
 use culprit_model::Counter;
 use culprit_model::native_counters::{CounterNature, CounterUnit, NativeCounterSet};
 use culprit_model::{EngineId, MeasurementScope, NativeIdentity, SourceContinuity, StateSourceCoverage, i18n::Message};
@@ -49,6 +50,16 @@ pub enum MysqlReplicationGauge {
 }
 
 impl MysqlReplicationGauge {
+    pub fn incident_limit(self) -> IncidentLimit {
+        match self {
+            Self::ChannelLag
+            | Self::CertificationQueue
+            | Self::ApplierQueue
+            | Self::GaleraReceiveQueue
+            | Self::GaleraSendQueue => IncidentLimit::Decided("it grew in three reads in a row"),
+        }
+    }
+
     pub fn incident_family(self) -> incidents::MysqlIncidentFamily {
         match self {
             Self::ChannelLag => incidents::MysqlIncidentFamily::Channels,

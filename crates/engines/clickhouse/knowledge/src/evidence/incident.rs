@@ -2,8 +2,10 @@
 use super::async_failures::AsyncInsertStatus;
 use super::*;
 use crate::reads::source_id;
+use culprit_check_kit::incident_limit::{Extent, FailureLimit, IncidentLimit};
 use culprit_model::i18n::{Message, MessageValue};
 use culprit_model::message;
+use std::time::Duration;
 
 #[derive(Serialize, Deserialize, TS, Clone, Copy, Debug, PartialEq, Eq)]
 #[serde(rename_all = "kebab-case")]
@@ -323,6 +325,18 @@ impl ClickHouseObservation {
         )
     }
 
+    /// What this row adds to its trouble.
+    pub fn incident_extent(&self) -> Extent {
+        let seconds = |from: u64, until: u64| until.checked_sub(from).map(Duration::from_secs);
+        match self {
+            Self::Failure(row) => Extent::failed(1, row.family_runs),
+            Self::Mutation(row) => Extent::lasting(seconds(row.created_seconds, row.last_failure_seconds)),
+            Self::ReplicationTask(row) => Extent::lasting(seconds(row.created_seconds, row.attempted_seconds)),
+            Self::DistributedRegression(row) => row.more_time(),
+            _ => Extent::times(1),
+        }
+    }
+
     pub fn incident(&self) -> Option<ClickHouseIncident> {
         use ClickHouseIncident::*;
         if !self.is_valid() {
@@ -402,6 +416,51 @@ impl ClickHouseIncident {
         ];
         EXPLAINED.iter().copied().find(|(known, _)| *known == name)
     }
+    /// From when on this trouble opens an incident.
+    #[deny(clippy::wildcard_enum_match_arm)]
+    pub fn incident_limit(self) -> IncidentLimit {
+        match self {
+            Self::SustainedCpu | Self::LowMemoryHeadroom | Self::GrowingMergeQueue | Self::GlobalWorkerQueueDelay => {
+                IncidentLimit::Decided("the node is under pressure for minutes in a row")
+            }
+            Self::ReplicaDelay => IncidentLimit::Decided("the replica is behind by its own limit"),
+            Self::DiskSpace => IncidentLimit::Once("a disk has no space left"),
+            Self::DistributedSendBlocked => IncidentLimit::Once("rows don't reach the other nodes"),
+            Self::ReplicaReadOnly | Self::ReplicaSessionExpired => IncidentLimit::Once("the replica takes no writes"),
+            Self::MemoryLimit
+            | Self::PartsLimit
+            | Self::ConcurrencyLimit
+            | Self::TaskSchedulingFailure
+            | Self::DeadlockAvoided
+            | Self::Timeout
+            | Self::Keeper
+            | Self::RejectedQuery
+            | Self::QueryLimit
+            | Self::ReplicaUnavailable
+            | Self::NetworkFailure
+            | Self::ReadOnlyWrite => IncidentLimit::Failures(FailureLimit::STATEMENT),
+            // The server tries both again by itself.
+            Self::MutationFailure | Self::ReplicationRetry => IncidentLimit::STILL_FAILS,
+            Self::DistributedQueryRegression => IncidentLimit::SLOWER,
+            // One insert or one report that has more work than usual is nothing. The logs don't say how many runs there
+            // were, so a share can't be asked for.
+            Self::AsyncInsertFailure
+            | Self::MaterializedViewFailure
+            | Self::SlowMaterializedView
+            | Self::ExternalSort
+            | Self::ExternalAggregation
+            | Self::ExternalJoin
+            | Self::ExternalDistinct
+            | Self::ExternalSet
+            | Self::PackedPartWriterSpill
+            | Self::MemoryOvercommitWait
+            | Self::WorkerQueueWait
+            | Self::CpuSlotWait
+            | Self::ThreadPoolLockWait
+            | Self::ReadWriteLockWait => IncidentLimit::SAME_EVENT,
+        }
+    }
+
     pub fn is_shared_node(self) -> bool {
         matches!(
             self,

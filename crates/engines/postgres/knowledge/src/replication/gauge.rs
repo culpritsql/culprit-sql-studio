@@ -1,4 +1,5 @@
 //! An observed change in retained or unreplayed WAL is a byte gauge, not a rate.
+use culprit_check_kit::incident_limit::IncidentLimit;
 use culprit_model::i18n::{Message, MessageValue};
 use culprit_protocol::NativeRecordIdentity;
 
@@ -23,6 +24,13 @@ pub enum PostgresReplicationGauge {
 }
 
 impl PostgresReplicationGauge {
+    /// It also has to grow, but every bulk load lets a replica fall behind for a moment.
+    pub fn incident_limit(self) -> IncidentLimit {
+        match self {
+            Self::RetainedWal | Self::SenderReplayBytes => IncidentLimit::REPLICA_BEHIND,
+        }
+    }
+
     pub fn minimum_growth(self) -> u64 {
         const SIGNIFICANT_BYTES: u64 = 64 * 1024 * 1024;
         SIGNIFICANT_BYTES

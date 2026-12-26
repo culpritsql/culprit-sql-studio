@@ -402,6 +402,33 @@ mod tests {
         }
     }
 
+    /// `None`: it opens nothing. `Some(true)`: one is enough. `Some(false)`: only again and again.
+    #[test]
+    fn an_error_of_the_application_opens_nothing_and_damage_a_crash_or_a_deadlock_counts_once() {
+        use culprit_check_kit::incident_limit::FailureWeight;
+        for (sql_state, expected) in [
+            ("23505", None),
+            ("42601", None),
+            ("57014", None),
+            ("55P03", None),
+            ("40001", None),
+            ("57P01", None),
+            ("53300", Some(false)),
+            ("53200", Some(true)),
+            ("53100", Some(true)),
+            ("40P01", Some(true)),
+            ("2200H", Some(true)),
+            ("57P02", Some(true)),
+            ("XX001", Some(true)),
+            ("XX002", Some(true)),
+        ] {
+            let row = PostgresLogFailureObservation { sql_state: sql_state.into(), ..observation() };
+            let weight = crate::native_failures::incident_weight(&row);
+            let once = weight.map(|weight| matches!(weight, FailureWeight::Once(_)));
+            assert_eq!(once, expected, "{sql_state}");
+        }
+    }
+
     fn deadlock() -> PostgresLogFailureObservation {
         let mut observation = observation();
         observation.sql_state = "40P01".into();

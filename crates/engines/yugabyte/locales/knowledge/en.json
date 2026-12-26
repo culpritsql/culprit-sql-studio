@@ -20,7 +20,7 @@
   "incident.native.ysql.kill": "A backend on {node} was killed by SIGKILL at {at}.",
   "incident.native.ysql.kill.next": "Check the node’s operating-system and TServer events at the recorded time for the sender of SIGKILL. The termination record alone does not identify who sent the signal.",
   "incident.native.ysql.other": "A backend on {node} terminated at {at}.",
-  "incident.native.ysql.temp": "A query on {node} exceeded the temporary-file limit at {at}.",
+  "incident.native.ysql.temp": "Queries on {node} exceeded the temporary-file limit several times.",
   "incident.native.ysql.temp.next": "Inspect temporary work and the execution plan for the affected query. Verify a later execution completes within the temporary-file limit.",
   "incident.native.ysql.verify": "Check a later execution of the affected workload and inspect the node for a repeat termination.",
   "incident.ysql.storage.action": "Inspect the storage operation on this node. If the same request was sampled waiting on a conflicting transaction, inspect concurrent writes to the same keys. Otherwise compare its storage and tablet-server evidence.",

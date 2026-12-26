@@ -73,11 +73,11 @@ async fn galera_reports_overlapping_counters_once_and_authenticates_the_member()
     let base = 9_007_199_254_740_993;
     verify_intervals([
         (galera(0, base, 0, node), None),
-        (galera(1, base + 4, 4, node), Some(1)),
-        (galera(2, base + 4, 4, node), None),
-        (galera(3, base + 4, 5, node), Some(0)),
-        (galera(4, 1, 6, node), None),
-        (galera(5, 2, 7, other), None),
+        (galera(1, base + 40, 40, node), Some(1)),
+        (galera(2, base + 40, 40, node), None),
+        (galera(3, base + 40, 50, node), Some(0)),
+        (galera(4, 10, 60, node), None),
+        (galera(5, 20, 70, other), None),
     ])
     .await;
 }
@@ -86,13 +86,13 @@ async fn galera_reports_overlapping_counters_once_and_authenticates_the_member()
 async fn group_attributes_only_local_rollbacks_to_the_original_member_in_the_same_view() {
     verify_intervals([
         (group(0, 0, 0, "1:1", true), None),
-        (group(1, 3, 0, "1:1", true), None),
-        (group(2, 4, 1, "1:1", true), Some(0)),
-        (group(3, 4, 1, "1:1", true), None),
-        (group(4, 5, 3, "1:2", true), None),
-        (group(5, 6, 4, "1:2", false), None),
-        (group(6, 7, 5, "1:2", false), None),
-        (group(7, 8, 6, "1:2", true), None),
+        (group(1, 30, 0, "1:1", true), None),
+        (group(2, 40, 10, "1:1", true), Some(0)),
+        (group(3, 49, 19, "1:1", true), None),
+        (group(4, 60, 30, "1:2", true), None),
+        (group(5, 70, 40, "1:2", false), None),
+        (group(6, 80, 50, "1:2", false), None),
+        (group(7, 90, 60, "1:2", true), None),
     ])
     .await;
 }
@@ -106,12 +106,12 @@ async fn galera_keeps_material_flow_control_separate_from_conflict_and_queue_cou
     let frames: &[(u32, u64, u64, &[ReplicationMemberCondition])] = &[
         (0, 0, 0, &[]),
         (1, SECOND - 1, 0, &[]),
-        (2, 2 * SECOND, 1, &[ReplicationMemberCondition::FlowControl, ReplicationMemberCondition::WriteConflicts]),
-        (5, 3 * SECOND, 1, &[]), // one second out of seven falls below 20%
-        (6, 7 * SECOND, 1, &[]), // four paused seconds cannot fit in a three-second window
-        (7, 0, 1, &[]),
-        (8, SECOND, 1, &[ReplicationMemberCondition::FlowControl]),
-        (9, SECOND, 1, &[]),
+        (2, 2 * SECOND, 10, &[ReplicationMemberCondition::FlowControl, ReplicationMemberCondition::WriteConflicts]),
+        (5, 3 * SECOND, 10, &[]), // one second out of seven falls below 20%
+        (6, 7 * SECOND, 10, &[]), // four paused seconds cannot fit in a three-second window
+        (7, 0, 10, &[]),
+        (8, SECOND, 10, &[ReplicationMemberCondition::FlowControl]),
+        (9, SECOND, 10, &[]),
     ];
     for &(index, paused, conflicts, expected) in frames {
         let mut frame = galera(index, conflicts, 0, "aaaaaaaa-1111-4000-8000-000000000001");

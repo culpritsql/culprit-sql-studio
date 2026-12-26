@@ -54,12 +54,12 @@ async fn capacity_refusals_require_positive_growth_on_the_same_instance_without_
     let mut history = sealed_history::SealedHistory::new().await;
     let frames = [
         status(0, 9, Some(100), "server-a"),
-        status(2, 11, Some(102), "server-a"),
-        status(4, 11, Some(104), "server-a"),
-        status(6, 15, Some(0), "server-a"),
-        status(8, 18, None, "server-a"),
-        status(10, 20, Some(100), "server-b"),
-        status(12, 21, Some(102), "server-c"),
+        status(2, 19, Some(102), "server-a"),
+        status(4, 28, Some(104), "server-a"),
+        status(6, 40, Some(0), "server-a"),
+        status(8, 60, None, "server-a"),
+        status(10, 80, Some(100), "server-b"),
+        status(12, 99, Some(102), "server-c"),
     ];
     let mut previous = None;
     for (i, frame) in frames.into_iter().enumerate() {
@@ -72,7 +72,7 @@ async fn capacity_refusals_require_positive_growth_on_the_same_instance_without_
             else {
                 panic!("refusal evidence")
             };
-            assert_eq!(interval.increase(), Some(2));
+            assert_eq!(interval.increase(), Some(10));
             assert_eq!(Some(&interval.before.reference.capture), previous.as_ref());
             assert_eq!(interval.after.reference.capture, capture);
             assert!(revision.inputs.contains(&interval.seconds_since_flush.reference));

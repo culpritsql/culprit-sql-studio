@@ -1,6 +1,7 @@
 //! Capture-local task allocation/deallocation observations. Native request counters may include reservations,
 //! cached objects and earlier statements in the same batch. They are not footprint, spill time or allocator proof.
 use super::participant::{RequestCapture, RequestObservation};
+use crate::operations::task_incidents::{RetainedTaskAllocation, TaskRequest};
 use crate::row::valid_counter;
 use culprit_model::{
     ActivityScopeBasis, Counter, NativeIdentity, Result,
@@ -180,6 +181,22 @@ impl<Request: RequestObservation> TaskSpaceObservation<Request> {
         TaskRequestContext::from_checks(self.request.is_some(), &self.before_check, &self.after_check)
     }
 
+    fn allocation(&self) -> RetainedTaskAllocation<'_> {
+        RetainedTaskAllocation {
+            user_allocated: self.user_allocated_pages,
+            user_released: self.user_deallocated_pages,
+            internal_allocated: self.internal_allocated_pages,
+            internal_released: self.internal_deallocated_pages,
+            checked_at_both_bounds: self.request_context() == TaskRequestContext::CheckedAtBounds,
+            statement: self.statement_identity.as_ref(),
+        }
+    }
+
+    /// The temporary space that this task still holds.
+    pub fn retained_bytes(&self) -> Option<u64> {
+        self.allocation().remaining_pages()?.checked_mul(u64::from(self.bytes_per_page))
+    }
+
     /// Attribute positive retained pages only to an independently checked request with generation authority.
     pub fn retaining_task_request<'a, Session, Lock>(
         &'a self,
@@ -190,17 +207,8 @@ impl<Request: RequestObservation> TaskSpaceObservation<Request> {
         Request: std::borrow::Borrow<culprit_protocol::activity::RequestPoint<Session, Lock>>,
         culprit_protocol::activity::RequestPoint<Session, Lock>: 'a,
     {
-        use crate::operations::task_incidents::{RetainedTaskAllocation, TaskRequest};
         let request = self.request.as_ref()?.borrow();
-        RetainedTaskAllocation {
-            user_allocated: self.user_allocated_pages,
-            user_released: self.user_deallocated_pages,
-            internal_allocated: self.internal_allocated_pages,
-            internal_released: self.internal_deallocated_pages,
-            checked_at_both_bounds: self.request_context() == TaskRequestContext::CheckedAtBounds,
-            statement: self.statement_identity.as_ref(),
-        }
-        .retaining_request(
+        self.allocation().retaining_request(
             owner,
             TaskRequest {
                 key: &request.key,

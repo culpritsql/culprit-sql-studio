@@ -5,6 +5,7 @@ use crate::capture_fixtures::group_replication::GroupReplicationCase;
 use crate::capture_fixtures::group_replication::group_replication_evidence;
 use culprit_core::telemetry::{MysqlReplicationGauge, PostgresReplicationGauge};
 use culprit_model::Counter;
+use culprit_model::resources::REPLICA_BEHIND_BYTES;
 use culprit_model::{
     MeasurementScope, NativeActivityIdentity,
     identity::NativeIdentity,
@@ -157,16 +158,32 @@ async fn verify_lifecycle(frame: impl Fn(u32, u64) -> Frame, threshold: u64, exp
 async fn postgres_consumer_generation_qualifies_advancing_slot_and_sender_positions() {
     verify_lifecycle(
         |i, n| postgres(i, n, true),
-        64 << 20,
+        REPLICA_BEHIND_BYTES,
         &[ReplicationGauge::Postgres(PostgresReplicationGauge::RetainedWal)],
     )
     .await;
     verify_lifecycle(
         |i, n| postgres(i, n, false),
-        64 << 20,
+        REPLICA_BEHIND_BYTES,
         &[ReplicationGauge::Postgres(PostgresReplicationGauge::SenderReplayBytes)],
     )
     .await;
+}
+
+/// Every bulk load lets a replica fall behind for a moment.
+#[tokio::test]
+async fn a_replica_that_is_only_a_little_behind_opens_nothing_although_it_falls_behind_further() {
+    for slot in [true, false] {
+        let mut harness = Harness::new().await;
+        for (index, value) in [1, 100 << 20, 200 << 20, 300 << 20, REPLICA_BEHIND_BYTES - 1].into_iter().enumerate() {
+            harness.capture(postgres(index as u32, value, slot)).await;
+            assert_eq!(harness.work(1).await, 1);
+            assert!(harness.checkpoint().await.episodes.is_empty(), "opened at {value} bytes");
+        }
+        harness.capture(postgres(5, REPLICA_BEHIND_BYTES + (100 << 20), slot)).await;
+        assert_eq!(harness.work(1).await, 1);
+        assert_eq!(harness.checkpoint().await.episodes.len(), 1, "it is far behind now and still falls behind");
+    }
 }
 
 #[tokio::test]

@@ -1,7 +1,7 @@
 //! Build one diagnostic checkpoint from immutable prior episodes and a batch of native observations.
 use super::{
-    DiagnosticCommit, DiagnosticReport, DiagnosticRevision, EndedStatement, EpisodeHistory, HistoryOf, NativeAnswer,
-    OriginalGroups, Recurrence, RevisionEpisode, RevisionSignal, StatementRecurrence, recurrence,
+    DiagnosticCommit, DiagnosticReport, DiagnosticRevision, EndedStatement, EpisodeHistory, GroupReport, HistoryOf,
+    NativeAnswer, OriginalGroups, Recurrence, RevisionEpisode, RevisionSignal, StatementRecurrence, recurrence,
 };
 use crate::{
     DiagnosisRefusal, DiagnosticAnalysisStatus, DiagnosticCaptureRef, DiagnosticCheckpoint, DiagnosticEvidenceRef,
@@ -232,9 +232,9 @@ where
             return Err(invalid_page());
         }
         groups.check_history(self.historical, self.scope)?;
-        for (key, signal, report) in groups.reports() {
+        for GroupReport { key, signal, opens_a_case, report } in groups.reports() {
             let before = self.active.get(key).copied();
-            if before.is_some_and(|episode| episode.history().was_seen_after(self.at)) {
+            if before.map_or(!opens_a_case, |episode| episode.history().was_seen_after(self.at)) {
                 continue;
             }
             let mut episode = self.observed(before, signal, report.evidence())?;

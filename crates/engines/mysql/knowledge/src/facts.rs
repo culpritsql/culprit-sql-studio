@@ -1,6 +1,7 @@
 //! The closed MySQL and MariaDB catalog. The host supplies authenticated carrier types.
 mod source;
 
+use culprit_check_kit::incident_limit::{Extent, FailureWeight};
 use culprit_model::MeasurementScope;
 use culprit_protocol::capture_history::RecordedRead;
 use culprit_protocol::{NativeReadContext, StateSnapshotDescription};
@@ -61,6 +62,16 @@ enum PublishedSnapshot<'a, D> {
 }
 
 impl<Row, Read, Focus> MysqlFact<Row, Read, Focus> {
+    pub fn failure_weight(&self) -> Option<FailureWeight> {
+        let Self::MysqlErrorLog(row) = self else { return None };
+        row.incident_weight()
+    }
+
+    /// What this row adds to the trouble that it shows.
+    pub fn incident_extent(&self) -> Extent {
+        if matches!(self, Self::MysqlErrorLog(_)) { Extent::times(1) } else { Extent::default() }
+    }
+
     /// Public coverage deliberately omits the native database, group identity and private replica topology.
     pub fn published_snapshot<'a, D: Serialize>(
         &'a self,

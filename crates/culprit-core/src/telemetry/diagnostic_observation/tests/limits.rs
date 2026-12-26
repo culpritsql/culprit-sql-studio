@@ -1,11 +1,12 @@
 //! What a poll sees below the limit stays in its rows. It opens no incident and asks nothing.
 use super::{
     ActivityObservation, DiagnosticCheckpoint, DiagnosticObservationUpdate, DiagnosticSignal, actor, frame, frame_for,
-    lock_wait_actor, observe, page_waiter,
+    lock_wait_actor, observe, page_waiter, waits::job,
 };
 use culprit_model::Counter;
-use culprit_portable_roster::engine_ids::POSTGRES;
-use culprit_protocol::{ActivityBlockingStatus, ActivityWaitOwner};
+use culprit_model::dialect::{MaintenanceKind, StatementMaintenance};
+use culprit_portable_roster::engine_ids::{CLICKHOUSE, MSSQL, MYSQL, POSTGRES, YUGABYTE};
+use culprit_protocol::{ActivityBlockingStatus, ActivityWaitClass, ActivityWaitOwner};
 
 fn page_waiters(first: u32, count: u32, waited_ms: u64) -> Vec<ActivityObservation> {
     (first..first + count).map(|id| page_waiter(&id.to_string(), waited_ms)).collect()
@@ -123,4 +124,72 @@ fn without_a_measured_time_the_same_request_has_to_wait_in_two_polls() {
     let same = observe(&poll(2, "2020-01-01T11:59:00.000001Z"), Some(&first.checkpoint));
     assert_eq!(opens(&same), (1, 1));
     assert!(matches!(same.checkpoint.episodes[0].signal, DiagnosticSignal::LockWait { .. }));
+}
+
+/// Requests of SQL Server that wait for something of the whole server or the database, and for no page.
+fn resource_waiters(class: ActivityWaitClass, count: u32, waited_ms: u64) -> Vec<ActivityObservation> {
+    let mut rows = page_waiters(60, count, waited_ms);
+    for wait in rows.iter_mut().filter_map(|row| row.wait.as_mut()) {
+        (wait.class, wait.native_type) = (Some(class), Some("native-wait".into()));
+        wait.identified_resources.clear();
+    }
+    rows
+}
+
+#[test]
+fn a_moment_without_query_memory_a_compile_gate_a_worker_or_log_rate_opens_nothing() {
+    use ActivityWaitClass::{CompilationAdmission, ExecutionGrant, LogRateGovernance, WorkerQueue};
+    for class in [ExecutionGrant, CompilationAdmission, WorkerQueue, LogRateGovernance] {
+        let polls = |count, waited_ms| {
+            let rows = || resource_waiters(class, count, waited_ms);
+            after(vec![(1, rows(), true), (2, rows(), true)]).iter().map(|poll| opens(poll).0).collect::<Vec<_>>()
+        };
+        assert_eq!(polls(4, 999), [0, 0], "{class:?}");
+        assert_eq!(polls(1, 1_000), [1, 1], "{class:?}");
+        assert_eq!(polls(5, 3), [0, 1], "{class:?}: five in two polls");
+    }
+}
+
+/// Short waits, statements that run for minutes, a long backup, a transaction that is open for a moment, and a job that
+/// has looked for work every few seconds for days.
+#[test]
+fn an_ordinary_busy_day_opens_nothing_on_any_engine_and_asks_nothing() {
+    const HOUR_MS: u64 = 3_600_000;
+    let working = |session: u32, ran_ms: u64, maintenance: Option<MaintenanceKind>| {
+        let mut row = actor();
+        row.key.session.id = session.to_string();
+        row.elapsed_ms = Some(Counter::new(ran_ms));
+        row.wait = None;
+        row.statement_maintenance = maintenance.map(|kind| StatementMaintenance::Maintenance { kind });
+        row
+    };
+    let idle = || {
+        let mut row = working(90, 0, None);
+        (row.idle, row.key.request, row.elapsed_ms, row.request_counters) = (true, None, None, None);
+        (row.statement_identity, row.command) = (None, None);
+        (row.open_transactions, row.transaction_age_ms) = (Some(1), Some(Counter::new(2_000)));
+        row.last_request_age_ms = Some(Counter::new(1_500));
+        row
+    };
+    for (engine, port) in [(MSSQL, 1433), (POSTGRES, 5432), (YUGABYTE, 5433), (MYSQL, 3306), (CLICKHOUSE, 8123)] {
+        let mut before: Option<DiagnosticCheckpoint> = None;
+        for minute in 1..=20 {
+            let mut rows = vec![
+                working(69, 299_999, None),
+                working(71, HOUR_MS * 2, Some(MaintenanceKind::Backup)),
+                working(72, HOUR_MS, Some(MaintenanceKind::IndexCreate)),
+                idle(),
+                job(minute.into(), minute % 10 != 0),
+            ];
+            // Every poll sees others wait.
+            rows.extend(lock_waiters(100 + minute * 10, 3, 700));
+            if engine == MSSQL {
+                rows.extend(page_waiters(500 + minute * 10, 4, 40));
+            }
+            let update = observe(&frame_for(minute.into(), rows, true, engine.clone(), port), before.as_ref());
+            assert_eq!(opens(&update), (0, 0), "{engine:?}, minute {minute}: {:?}", update.checkpoint.episodes);
+            assert!(update.revisions.is_empty(), "{engine:?}, minute {minute}");
+            before = Some(update.checkpoint);
+        }
+    }
 }

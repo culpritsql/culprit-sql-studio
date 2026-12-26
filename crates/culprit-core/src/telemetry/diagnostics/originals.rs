@@ -6,10 +6,13 @@ use super::{
     TS, TelemetryRecord, invalid,
 };
 use crate::telemetry::NativeDataset;
+use culprit_check_kit::incident_limit::{IncidentLimit, LimitedIncident};
 use culprit_checks::{ledger::hour_of, work_share::incident};
 use culprit_model::{
+    Digest,
     derived_diagnosis::CollectedQueryPopulation,
     i18n::{Message, MessageValue},
+    ids::valid_evidence_key,
     ledger::UtcHour,
     message,
     time::ObservationBounds,
@@ -119,6 +122,15 @@ pub enum DiagnosticOriginalCondition {
     PostgresFailure,
     /// Retained deadlock graph occurrence from a qualified shared or database deadlock source.
     DeadlockEvent,
+    /// The same failure of the same statement again and again in a server's log, where a single one means nothing.
+    RepeatedFailure {
+        /// The server's own code or name for it.
+        error: String,
+        /// The digest of the statement without its values.
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        #[ts(optional)]
+        statement: Option<Digest>,
+    },
     /// A statement needed a large part of an hour, far more than it usually does. That lasts until it has been quiet for
     /// several hours.
     HeavyStatement {
@@ -148,7 +160,29 @@ impl DiagnosticOriginalCondition {
             Self::Mssql(_) => Some(crate::engines::admission_ids::MSSQL),
             Self::MysqlError => Some(crate::engines::admission_ids::MYSQL),
             Self::PostgresFailure => Some(crate::engines::admission_ids::POSTGRES),
-            Self::Provider { .. } | Self::DeadlockEvent | Self::ClickHouse(_) | Self::HeavyStatement { .. } => None,
+            Self::Provider { .. }
+            | Self::DeadlockEvent
+            | Self::RepeatedFailure { .. }
+            | Self::ClickHouse(_)
+            | Self::HeavyStatement { .. } => None,
+        }
+    }
+
+    /// From when on this trouble opens an incident. Each engine declares the limit of its own.
+    #[deny(clippy::wildcard_enum_match_arm)]
+    pub(crate) fn incident_limit(&self) -> IncidentLimit {
+        match self {
+            Self::Provider { incident } => incident.incident_limit(),
+            Self::ClickHouse(condition) => condition.incident_limit(),
+            Self::Mssql(condition) => condition.incident_limit(),
+            Self::DeadlockEvent => IncidentLimit::Once("the server ended the work of one of them"),
+            Self::MysqlError | Self::PostgresFailure => {
+                IncidentLimit::Once("only failures that count once become this condition")
+            }
+            Self::RepeatedFailure { .. } => IncidentLimit::SAME_EVENT,
+            Self::HeavyStatement { .. } => {
+                IncidentLimit::Decided("it needed far more of an hour than in the hours before")
+            }
         }
     }
 
@@ -182,6 +216,7 @@ impl DiagnosticOriginalCondition {
             Self::Provider { incident } => incident.native().is_valid(),
             Self::ClickHouse(condition) => condition.is_valid(),
             Self::HeavyStatement { opened } => opened.is_valid(),
+            Self::RepeatedFailure { error, .. } => valid_evidence_key(error),
             Self::MysqlError | Self::PostgresFailure | Self::DeadlockEvent => true,
         }
     }
@@ -198,7 +233,7 @@ impl DiagnosticOriginalCondition {
             (Self::DeadlockEvent, NativeRecordIdentity::Deadlock { .. })
             | (Self::HeavyStatement { .. }, NativeRecordIdentity::Runtime(_)) => true,
             (
-                Self::ClickHouse(_) | Self::MysqlError | Self::PostgresFailure,
+                Self::ClickHouse(_) | Self::MysqlError | Self::PostgresFailure | Self::RepeatedFailure { .. },
                 NativeRecordIdentity::Operational { .. },
             ) => true,
             _ => false,
@@ -212,6 +247,7 @@ impl DiagnosticOriginalCondition {
             Self::ClickHouse(condition) => condition.group_namespace(),
             Self::Mssql(condition) => condition.group_namespace(),
             Self::Provider { incident } => incident.native().group_namespace(),
+            Self::RepeatedFailure { .. } => Some("diagnostic-repeated-failure-v1"),
             _ => None,
         }
     }

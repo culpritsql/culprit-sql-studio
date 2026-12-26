@@ -2,7 +2,7 @@
 use super::MssqlDiagnosticSignal as Signal;
 use crate::{activity::MssqlActivityPoint, source_read::MssqlQuestion, test_support::page_waits};
 use culprit_check_kit::{
-    incident_limit::Trouble,
+    incident_limit::{IncidentLimit, Trouble, WaitLimit},
     own_signals::{GeneralQuestion, OwnSignal, SignalName},
 };
 use culprit_model::{
@@ -88,6 +88,25 @@ fn only_a_worker_wait_is_asked_about_without_an_enrolled_request() {
         assert_eq!(signal.general_question(), general, "{class:?}");
         assert_eq!(signal.contended_resource(), None, "{class:?}");
     }
+}
+
+/// Each of them only counts if it lasts, or together with others in the same trouble.
+#[test]
+fn a_short_wait_for_memory_compiling_a_worker_or_the_log_is_no_incident_by_itself() {
+    let classes = [Class::ExecutionGrant, Class::CompilationAdmission, Class::WorkerQueue, Class::LogRateGovernance];
+    let mut troubles = std::collections::BTreeSet::new();
+    for class in classes {
+        let signal = |id: &str| {
+            let mut request = waiting(Some(class), RequestDatabase);
+            request.key = page_waits::request(id).key;
+            Signal::request(&request).unwrap()
+        };
+        let (one, other) = (signal("42"), signal("43"));
+        assert_eq!(one.incident_limit(), Some(IncidentLimit::Wait(WaitLimit::WAIT)), "{class:?}");
+        assert_eq!(one.shared_trouble(), other.shared_trouble(), "{class:?}");
+        troubles.insert(one.shared_trouble().expect("they wait for the same thing").into_owned());
+    }
+    assert_eq!(troubles.len(), classes.len(), "{troubles:?}");
 }
 
 #[test]

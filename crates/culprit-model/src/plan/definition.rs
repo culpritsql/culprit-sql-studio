@@ -136,6 +136,14 @@ impl DefinitionPayload {
         }
     }
 
+    /// The digest of the text without its values, so it is the same for every run of a statement.
+    pub fn digest(&self) -> Option<&Digest> {
+        match self {
+            Self::Available { sha256, .. } => Some(sha256),
+            Self::Unavailable { .. } => None,
+        }
+    }
+
     pub fn recompile_on_execution(&self) -> Option<bool> {
         match self {
             Self::Available { recompile_on_execution, .. } => *recompile_on_execution,

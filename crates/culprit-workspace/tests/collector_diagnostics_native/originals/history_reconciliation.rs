@@ -49,14 +49,13 @@ fn frame_of(database: Option<&str>, window: u32, groups: Range<u32>) -> Frame {
     owner.observed_from = (until + chrono::Duration::seconds(1)).to_rfc3339();
     owner.observed_until = (until + chrono::Duration::seconds(2)).to_rfc3339();
     owner.target = target;
-    let mut query = rows
+    let query = rows
         .iter()
         .find_map(|row| match row {
             TelemetryRecord::QueryDefinition(row) => Some(row.clone()),
             _ => None,
         })
         .unwrap();
-    query.id = query.identity.definition_id(&source).unwrap();
     let plan = rows
         .iter()
         .find_map(|row| match row {
@@ -71,22 +70,32 @@ fn frame_of(database: Option<&str>, window: u32, groups: Range<u32>) -> Frame {
             _ => None,
         })
         .unwrap();
-    let mut records = vec![TelemetryRecord::QueryDefinition(query.clone())];
+    let mut records = vec![];
     for number in groups {
+        let mut query = query.clone();
+        query.identity.query_id = (number + 2000).to_string();
+        query.id = query.identity.definition_id(&source).unwrap();
         let mut plan = plan.clone();
         plan.identity.plan_id = (number + 500).to_string();
+        plan.identity.query = query.identity.clone();
         plan.id = plan.identity.definition_id(&source).unwrap();
         plan.query_definition_id = Some(query.id.clone());
         let mut runtime = runtime.clone();
         runtime.key.native.id = (number + 1000).to_string();
         runtime.key.native.qualifiers.insert("plan_id".into(), plan.identity.plan_id.clone());
-        runtime.key.references.query.as_mut().unwrap().definition_id = Some(query.id.clone());
+        let reference = runtime.key.references.query.as_mut().unwrap();
+        reference.native = query.identity.native();
+        reference.definition_id = Some(query.id.clone());
         let reference = runtime.key.references.plan.as_mut().unwrap();
         reference.native = plan.identity.native();
         reference.definition_id = Some(plan.id.clone());
         runtime.first_execution_at = Some((from + chrono::Duration::minutes(1)).to_rfc3339());
         runtime.last_execution_at = Some((until - chrono::Duration::minutes(1)).to_rfc3339());
-        records.extend([TelemetryRecord::PlanDefinition(plan), TelemetryRecord::QueryRuntime(runtime)]);
+        records.extend([
+            TelemetryRecord::QueryDefinition(query),
+            TelemetryRecord::PlanDefinition(plan),
+            TelemetryRecord::QueryRuntime(runtime),
+        ]);
     }
     assert!(source.partition_is_consistent());
     assert!(records.iter().all(TelemetryRecord::is_valid));

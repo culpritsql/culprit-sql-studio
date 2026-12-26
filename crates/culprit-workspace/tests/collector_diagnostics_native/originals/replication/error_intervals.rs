@@ -182,7 +182,7 @@ async fn scheduled_subscription_errors_are_pinned_reported_once_and_read_back_fr
     let mut harness = Harness::with_recovery_store(Some(store.id())).await;
     harness.outbox.begin_remote_epoch(&owner, 0).await.unwrap();
     let mut captures = vec![];
-    for (second, count, member) in [(0, 15, "a"), (2, 16, "a"), (4, 16, "a"), (6, 95, "b")] {
+    for (second, count, member) in [(0, 15, "a"), (2, 25, "a"), (4, 34, "a"), (6, 95, "b")] {
         let capture = harness.capture(errors(PostgresReplicationError::Apply, second, count, member)).await;
         super::super::super::recovery::archive_capture(&harness.outbox, &store, &owner, &contract, &capture).await;
         captures.push(capture);
@@ -195,7 +195,7 @@ async fn scheduled_subscription_errors_are_pinned_reported_once_and_read_back_fr
             let [revision] = analyzed.revisions.as_slice() else { panic!("expected one subscription incident") };
             let interval = revision.episode.signal.postgres_error_interval().unwrap();
             assert_eq!(interval.subject, "orders_sub");
-            assert_eq!(interval.increase(), Some(1));
+            assert_eq!(interval.increase(), Some(10));
             assert_eq!(interval.before.reference.capture, captures[0]);
             assert!(revision.inputs.contains(&interval.before.reference));
             assert_eq!(revision.episode.lifecycle, DiagnosticLifecycle::Uncertain);

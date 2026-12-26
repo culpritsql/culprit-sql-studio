@@ -225,14 +225,15 @@ impl Trouble for MssqlDiagnosticSignal {
         }
     }
 
-    /// From when on it opens an incident. `None` where nobody has set a limit yet.
+    #[deny(clippy::wildcard_enum_match_arm)]
     fn incident_limit(&self) -> Option<IncidentLimit> {
         match self {
-            Self::PageWait { .. } | Self::PageTaskWait { .. } => Some(IncidentLimit::Wait(WaitLimit::WAIT)),
-            Self::RequestMemory { .. }
+            Self::PageWait { .. }
+            | Self::PageTaskWait { .. }
+            | Self::RequestMemory { .. }
             | Self::CompilationAdmission { .. }
             | Self::WorkerStarvation { .. }
-            | Self::LogRateGovernance { .. } => None,
+            | Self::LogRateGovernance { .. } => Some(IncidentLimit::Wait(WaitLimit::WAIT)),
         }
     }
 
@@ -245,10 +246,11 @@ impl Trouble for MssqlDiagnosticSignal {
         match self {
             Self::PageWait { resource, .. } => page(resource),
             Self::PageTaskWait { task, .. } => page(&task.resource),
-            Self::RequestMemory { .. }
-            | Self::CompilationAdmission { .. }
-            | Self::WorkerStarvation { .. }
-            | Self::LogRateGovernance { .. } => None,
+            // The server doesn't say in a request which pool or which gate it waits for.
+            Self::RequestMemory { .. } => Some(Cow::Borrowed("query memory")),
+            Self::CompilationAdmission { .. } => Some(Cow::Borrowed("compiling")),
+            Self::WorkerStarvation { .. } => Some(Cow::Borrowed("workers")),
+            Self::LogRateGovernance { .. } => Some(Cow::Borrowed("log rate")),
         }
     }
 }

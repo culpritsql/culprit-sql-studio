@@ -1,5 +1,6 @@
 //! SQL Server's rows from Extended Events. A shared copy keeps the client and loses the values of the statement.
 
+use culprit_check_kit::incident_limit::{FailureWeight, RepeatedFailure};
 #[cfg(test)]
 use culprit_model::SharedResourceIdentity;
 use culprit_model::{
@@ -40,21 +41,39 @@ pub fn permits_unidentified_member(target: &CollectionTarget, partition: &Source
     qualify_database_events(target, partition, source).is_ok()
 }
 
-/// Distinguish resource, deadlock and cancellation events from routine handled user errors.
-pub fn is_incident_event(row: &MssqlExtendedEventObservation) -> bool {
-    match row.kind {
-        MssqlExtendedEventKind::Attention { .. } | MssqlExtendedEventKind::DeadlockReport { .. } => true,
-        MssqlExtendedEventKind::ErrorReported { number, severity, intercepted, .. } => {
-            if intercepted == Some(true) && severity <= 16 {
-                return false;
-            }
-            severity >= 17
-                || matches!(
-                    number,
-                    701 | 802 | 1101 | 1105 | 1204 | 1205 | 1222 | 3960 | 3961 | 8628 | 8645 | 8651 | 9002
-                )
-        }
-    }
+/// An application chooses the number and the severity of its own errors, so neither says how bad they are.
+const FIRST_NUMBER_OF_AN_APPLICATION: u32 = 50_000;
+
+/// Whether this event is a trouble, and whether one of its kind is enough for an incident. `None` for an error that the
+/// application handled, and for one that says something about a statement and nothing about the server.
+pub fn incident_weight(row: &MssqlExtendedEventObservation) -> Option<FailureWeight> {
+    let (number, severity) = match row.kind {
+        MssqlExtendedEventKind::DeadlockReport { .. } => return Some(A_DEADLOCK),
+        // The client gave up: it was cancelled, or its own limit was over.
+        MssqlExtendedEventKind::Attention { .. } => return Some(repeated("attention".into(), row)),
+        MssqlExtendedEventKind::ErrorReported { intercepted: Some(true), severity: ..=16, .. } => return None,
+        MssqlExtendedEventKind::ErrorReported { number, severity, .. } => (number, severity),
+    };
+    // https://learn.microsoft.com/en-us/sql/relational-databases/errors-events/database-engine-error-severities
+    Some(match (number, severity) {
+        (1205, _) => A_DEADLOCK,
+        (701 | 802 | 1204 | 8628 | 8645 | 8651, _) => FailureWeight::Once("the server ran out of memory"),
+        (1101 | 1105 | 9002, _) => FailureWeight::Once("a file or the log has no space left"),
+        // A lock timeout that the client chose, and write conflicts under snapshot isolation, which it tries again.
+        (1222 | 3960 | 3961, _) => repeated(number.to_string(), row),
+        (FIRST_NUMBER_OF_AN_APPLICATION.., 17..) => repeated(number.to_string(), row),
+        // It ends one connection, such as one that broke or sent something wrong.
+        (_, 20) => repeated(number.to_string(), row),
+        (_, 17..=19) => FailureWeight::Once("the server lacks something that a user can't fix"),
+        (_, 21..) => FailureWeight::Once("the database or its data may be damaged"),
+        _ => return None,
+    })
+}
+
+const A_DEADLOCK: FailureWeight = FailureWeight::Once("the server ended the work of one of them");
+
+fn repeated(error: String, row: &MssqlExtendedEventObservation) -> FailureWeight {
+    FailureWeight::Repeated(RepeatedFailure { error, statement: row.statement.digest().cloned() })
 }
 
 /// Original Extended Events source, read clocks and coverage for a selected archive.
@@ -272,6 +291,50 @@ mod tests {
                 culprit_mssql_portable::PROFILE.grammar(),
             ),
         }
+    }
+
+    /// `None`: it opens nothing. `Some(true)`: one is enough. `Some(false)`: only again and again.
+    #[test]
+    fn a_handled_error_is_no_trouble_and_a_deadlock_is_one_even_once() {
+        let weight = |kind| match incident_weight(&MssqlExtendedEventObservation { kind, ..event_row() }) {
+            None => None,
+            Some(FailureWeight::Once(_)) => Some(true),
+            Some(FailureWeight::Repeated(same)) => {
+                assert!(same.statement.is_some(), "the same error of another statement is another trouble");
+                Some(false)
+            }
+        };
+        let error = |number, severity, intercepted| MssqlExtendedEventKind::ErrorReported {
+            number,
+            severity,
+            state: 1,
+            intercepted,
+            user_defined: None,
+        };
+        for (number, severity, intercepted, expected) in [
+            (2627, 14, Some(true), None),
+            (2627, 14, Some(false), None),
+            (2627, 14, None, None),
+            (50_001, 16, None, None),
+            (50_001, 17, None, Some(false)),
+            (1222, 16, None, Some(false)),
+            (3960, 16, None, Some(false)),
+            (1205, 13, None, Some(true)),
+            (1205, 13, Some(true), None),
+            (701, 17, None, Some(true)),
+            (701, 17, Some(true), Some(true)),
+            (8645, 17, None, Some(true)),
+            (1105, 17, None, Some(true)),
+            (9002, 17, None, Some(true)),
+            (17_300, 16, None, None),
+            (17_300, 17, None, Some(true)),
+            (4014, 20, None, Some(false)),
+            (824, 24, None, Some(true)),
+        ] {
+            assert_eq!(weight(error(number, severity, intercepted)), expected, "{number}, {severity}, {intercepted:?}");
+        }
+        assert_eq!(weight(MssqlExtendedEventKind::DeadlockReport { graphs: 1 }), Some(true));
+        assert_eq!(weight(MssqlExtendedEventKind::Attention { native_duration: None }), Some(false));
     }
 
     #[test]

@@ -28,6 +28,7 @@ pub fn clickhouse_failure() -> (CollectionDescription, TelemetryRecord) {
         memory_usage: 65536,
         tables: vec!["sales.orders".into()],
         total_tables: 1,
+        family_runs: Some(1),
         profile: [("SelectedParts".into(), 3)].into(),
     });
     let mut db = DatabaseIdentity::server(
@@ -60,6 +61,37 @@ pub fn clickhouse_failure() -> (CollectionDescription, TelemetryRecord) {
         )),
     ));
     (source, record)
+}
+
+/// Of each of these families, five inserts ran and all of them failed. That is just enough for an incident.
+pub fn clickhouse_repeated_failures(families: &[&str]) -> (CollectionDescription, Vec<TelemetryRecord>) {
+    let (mut source, original) = clickhouse_failure();
+    let Some(ClickHouseObservation::Failure(one)) = original.clickhouse_observation() else { panic!("a failure") };
+    let failed = |family: &str, nth: usize| {
+        let query_id = format!("{family}-{nth}");
+        let failure = ClickHouseObservation::Failure(ClickHouseFailure {
+            initial_query_id: query_id.clone(),
+            query_id,
+            family: family.into(),
+            family_runs: Some(5),
+            ..one.clone()
+        });
+        TelemetryRecord::Operational(culprit_core::Observation::sample(
+            failure.source_name(),
+            failure.identity().key().unwrap(),
+            culprit_core::ObservationBody::Engine(culprit_core::facts::EngineFact::Clickhouse(
+                culprit_clickhouse_knowledge::evidence::ClickhouseFact::Observation(Box::new(failure)),
+            )),
+        ))
+    };
+    let mut records = Vec::new();
+    for family in families {
+        records.extend((1..=5).map(|nth| failed(family, nth)));
+    }
+    let SourceObservation::Snapshot { snapshot: header, .. } = &mut source.observation else { unreachable!() };
+    header.records = records.len() as u32;
+    header.sources[0].records = header.records;
+    (source, records)
 }
 
 pub fn clickhouse_failure_with_family() -> (CollectionDescription, Vec<TelemetryRecord>) {

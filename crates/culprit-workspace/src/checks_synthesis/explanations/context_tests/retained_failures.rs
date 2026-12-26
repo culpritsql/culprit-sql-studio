@@ -121,10 +121,10 @@ async fn retained_oom_originals_project_memory_failure_mechanisms_to_gold_withou
 #[tokio::test]
 async fn retained_native_failures_across_mssql_postgres_and_mysql_project_to_gold_without_false_timeout_or_ownership() {
     for (sequence, case, expected_count, names_the_failed) in [
-        (941_010u64, Case::MysqlError, 4usize, false),
+        (941_010u64, Case::MysqlError, 3usize, false),
         (941_020u64, Case::PostgresFailure, 2usize, true),
-        (941_030u64, Case::MssqlExtendedEvent, 3usize, true),
-        (941_040u64, Case::MssqlDatabaseExtendedEvent, 3usize, true),
+        (941_030u64, Case::MssqlExtendedEvent, 2usize, true),
+        (941_040u64, Case::MssqlDatabaseExtendedEvent, 2usize, true),
     ] {
         let (source, records) = diagnostic_original_evidence(case);
         let basis = retained(source, records, sequence).await;
@@ -172,13 +172,10 @@ async fn retained_native_failures_across_mssql_postgres_and_mysql_project_to_gol
             }
         }
         if matches!(case, Case::MssqlExtendedEvent | Case::MssqlDatabaseExtendedEvent) {
-            assert!(
-                output
-                    .incidents
-                    .iter()
-                    .any(|incident| incident.victim_summary == t!("native_logs.mssql.attention.title")
-                        && incident.claimed() == t!("native_logs.mssql.attention.explanation"))
-            );
+            // A client that gave up once stays in the report and is no incident.
+            let attention = t!("native_logs.mssql.attention.title");
+            assert!(expected.entries.iter().any(|entry| entry.title.as_str() == attention));
+            assert!(output.incidents.iter().all(|incident| incident.victim_summary != attention));
         }
     }
 
@@ -219,7 +216,7 @@ async fn blank_native_event_text_cannot_name_who_failed_but_an_observed_client_k
     let revisions = history_many(observe_all(&basis, "2020-01-01T12:00:02Z"), 941_061).await;
     let output = project(&[&revisions, &basis], vec![]).unwrap();
     output.validate().unwrap();
-    assert_eq!(output.incidents.len(), 3);
+    assert_eq!(output.incidents.len(), 2, "the client that gave up once has none");
     let mut named = output.incidents.iter().flat_map(|incident| &incident.case.participants.entries);
     let failed = named.next().expect("the labelled client is still observed");
     assert!(named.next().is_none(), "blank event labels and statements cannot identify who failed");

@@ -207,7 +207,8 @@ pub fn diagnostic_original_evidence(case: DiagnosticOriginalCase) -> (Collection
                 else {
                     unreachable!()
                 };
-                task.user_allocated_pages = Some(Counter::new(if case == TemporaryZero { 0 } else { 64 }));
+                // A gigabyte in pages of 8 KiB, from which on it is an incident.
+                task.user_allocated_pages = Some(Counter::new(if case == TemporaryZero { 0 } else { 1 << 17 }));
                 task.user_deallocated_pages = Some(Counter::new(0));
                 task.internal_allocated_pages = if case == TemporaryUnknown { None } else { Some(Counter::new(0)) };
                 task.internal_deallocated_pages = Some(Counter::new(0));
@@ -352,7 +353,7 @@ pub fn ysql_storage_wait_evidence() -> (CollectionDescription, Vec<TelemetryReco
             request_id: "12345678-1111-2222-3333-444444444444".into(),
             operation: YsqlStorageOperation::Write,
         },
-        samples: ["2020-01-01T11:59:21Z", "2020-01-01T11:59:24Z", "2020-01-01T11:59:28Z"].map(str::to_owned),
+        samples: ["2020-01-01T11:58:58Z", "2020-01-01T11:59:24Z", "2020-01-01T11:59:28Z"].map(str::to_owned),
         transaction_conflict: true,
     };
     let row = reading.observation("2020-01-01T11:55:00Z", "2020-01-01T12:00:00Z").unwrap();

@@ -4,6 +4,7 @@ use super::{
     TelemetryRecord,
 };
 use crate::telemetry::StorageWaitObservation;
+use culprit_check_kit::incident_limit::{Extent, IncidentLimit, LimitedIncident};
 use culprit_model::MeasurementScope;
 use culprit_mssql::diagnostic_incident::{MssqlDiagnosticIncident, MssqlIncidentFamily};
 use culprit_mysql_knowledge::diagnostic_incident::MysqlDiagnosticIncident;
@@ -51,6 +52,31 @@ pub enum ProviderIncident {
     Mssql(MssqlDiagnosticIncident),
 }
 
+/// An incident of one engine, with everything that only the engine knows about it.
+trait EngineIncident: NativeIncident + LimitedIncident {}
+impl<T: NativeIncident + LimitedIncident> EngineIncident for T {}
+
+enum IncidentOwner<'a> {
+    Replication(&'a ReplicationPressureTrigger),
+    Engine(&'a dyn EngineIncident),
+}
+
+impl LimitedIncident for ProviderIncident {
+    fn incident_limit(&self) -> IncidentLimit {
+        match self.owner() {
+            IncidentOwner::Replication(trigger) => trigger.gauge.incident_limit(),
+            IncidentOwner::Engine(incident) => incident.incident_limit(),
+        }
+    }
+
+    fn incident_extent(&self) -> Extent {
+        match self.owner() {
+            IncidentOwner::Replication(trigger) => Extent::of_bytes(Some(trigger.confirmation.value.get())),
+            IncidentOwner::Engine(incident) => incident.incident_extent(),
+        }
+    }
+}
+
 impl ProviderIncident {
     fn admission_owner(&self) -> Option<culprit_model::EngineId> {
         self.source().admission_owner()
@@ -73,13 +99,20 @@ impl ProviderIncident {
     }
 
     /// Bind one concrete verdict once. Neither report consumers nor lifecycle rules dispatch by engine.
-    pub fn native(&self) -> &dyn NativeIncident {
-        match self {
-            Self::ReplicationPressure { trigger } => trigger.as_ref(),
+    fn owner(&self) -> IncidentOwner<'_> {
+        IncidentOwner::Engine(match self {
+            Self::ReplicationPressure { trigger } => return IncidentOwner::Replication(trigger),
             Self::Postgres(incident) => incident,
             Self::Mysql(incident) => incident,
             Self::Yugabyte(incident) => incident,
             Self::Mssql(incident) => incident,
+        })
+    }
+
+    pub fn native(&self) -> &dyn NativeIncident {
+        match self.owner() {
+            IncidentOwner::Replication(trigger) => trigger,
+            IncidentOwner::Engine(incident) => incident,
         }
     }
 

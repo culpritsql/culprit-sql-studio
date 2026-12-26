@@ -71,12 +71,12 @@ async fn only_new_instance_waits_in_a_continuous_window_survive_sealed_archive_r
     let base = 9_007_199_254_740_993;
     let frames = [
         metrics(0, base, "a", ENABLED, None),
-        metrics(2, base + 2, "a", ENABLED, None),
-        metrics(4, base + 2, "a", ENABLED, None),
-        metrics(6, base + 9, "a", ENABLED, Some(RESET)),
-        metrics(8, base + 11, "b", ENABLED, Some(RESET)),
-        metrics(10, base + 12, "b", "2020-01-01T12:00:10Z", None),
-        metrics(12, base + 15, "b", "2020-01-01T12:00:10Z", None),
+        metrics(2, base + 10, "a", ENABLED, None),
+        metrics(4, base + 19, "a", ENABLED, None),
+        metrics(6, base + 40, "a", ENABLED, Some(RESET)),
+        metrics(8, base + 60, "b", ENABLED, Some(RESET)),
+        metrics(10, base + 80, "b", "2020-01-01T12:00:10Z", None),
+        metrics(12, base + 89, "b", "2020-01-01T12:00:10Z", None),
     ];
     for (index, frame) in frames.into_iter().enumerate() {
         let capture = history.capture(frame).await;
@@ -90,7 +90,7 @@ async fn only_new_instance_waits_in_a_continuous_window_survive_sealed_archive_r
                 else {
                     panic!("missing InnoDB interval")
                 };
-                assert_eq!(interval.increase(), Some(2));
+                assert_eq!(interval.increase(), Some(10));
                 assert_eq!(Some(&interval.before.reference.capture), prior.as_ref());
                 assert!(revision.inputs.contains(&interval.before.reference));
                 assert_eq!(revision.episode.scope.measurement_scope, MeasurementScope::Server);

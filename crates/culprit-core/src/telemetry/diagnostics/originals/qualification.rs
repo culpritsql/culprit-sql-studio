@@ -142,9 +142,10 @@ impl DiagnosticOriginalCondition {
                 let input = incident.source();
                 return *source == DiagnosticSourceKind::Provider(input) && input.fits_scope(scope);
             }
-            Self::MysqlError | Self::PostgresFailure | Self::Mssql(MssqlOriginalCondition::ExtendedEvent) => {
-                failure_scope(target, partition, &scope.source)
-            }
+            Self::MysqlError
+            | Self::PostgresFailure
+            | Self::RepeatedFailure { .. }
+            | Self::Mssql(MssqlOriginalCondition::ExtendedEvent) => failure_scope(target, partition, &scope.source),
             Self::ClickHouse(_) | Self::Mssql(_) => {
                 <dyn NativeDiagnosticInputs>::for_target(target, |owner| owner.replay(self, scope))
             }

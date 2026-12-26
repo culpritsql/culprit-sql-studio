@@ -32,7 +32,8 @@ impl RetainedTaskAllocation<'_> {
         .then_some((request.key, statement))
     }
 
-    fn remaining_pages(&self) -> Option<u64> {
+    /// Allocated and not given back yet. `None` if the server left one of the counters out.
+    pub fn remaining_pages(&self) -> Option<u64> {
         fn remaining(allocated: Option<Counter>, released: Option<Counter>) -> Option<u64> {
             allocated?.get().checked_sub(released?.get())
         }

@@ -3,13 +3,17 @@ use super::{
     CollectionDescription, DiagnosticOriginalCondition, DiagnosticSourceKind, ProviderIncident, ProviderIncidentSource,
     Result, TelemetryRecord,
 };
-use crate::telemetry::ActivityEvidence;
+use crate::facts::EngineFact;
+use crate::telemetry::{ActivityEvidence, RuntimeMeasurement, StorageWaitObservation};
+use culprit_check_kit::incident_limit::Extent;
 use culprit_clickhouse_knowledge::evidence::ClickHouseInsertFailures;
 use culprit_model::NativeActivityIdentity;
+use culprit_mssql::query_store::failure::FailedRuns;
 use culprit_postgres_knowledge::diagnostic_incident::PostgresDiagnosticIncident;
 use culprit_postgres_knowledge::incident_history::PostgresIncidentFamily;
 use culprit_postgres_knowledge::retention::cleanup::CleanupRoster;
 use culprit_protocol::DiagnosticOriginals;
+use culprit_yugabyte_knowledge::storage_wait::YsqlStorageWaitEvidence;
 use std::collections::BTreeSet;
 
 pub(in crate::telemetry) struct OriginalCaptureClassifier<'a> {
@@ -24,6 +28,12 @@ enum CaptureContext<'a> {
     Cleanup(Option<CleanupRoster<'a>>),
     AsyncInserts(Option<ClickHouseInsertFailures>),
     TemporaryAllocations(BTreeSet<NativeActivityIdentity>),
+    FailedRuns(FailedRuns<'a>),
+}
+
+fn query_runtime(row: &TelemetryRecord) -> Option<&RuntimeMeasurement> {
+    let TelemetryRecord::QueryRuntime(row) = row else { return None };
+    Some(row)
 }
 
 impl<'a> OriginalCaptureClassifier<'a> {
@@ -64,9 +74,31 @@ impl<'a> OriginalCaptureClassifier<'a> {
                     &source.target.engine(),
                 )?)
             }
+            DiagnosticSourceKind::QueryHistory => CaptureContext::FailedRuns(FailedRuns::of(
+                &source.target.engine(),
+                &source.source,
+                rows.iter().filter_map(|row| query_runtime(row.record)),
+            )),
             _ => return Self::single(kind, source),
         };
         Ok(Self { kind, source, context })
+    }
+
+    /// How far a trouble goes in all rows of the read that show it.
+    pub(in crate::telemetry) fn extent(&self, rows: &[&TelemetryRecord]) -> Extent {
+        if let CaptureContext::FailedRuns(runs) = &self.context {
+            let row = rows.first().and_then(|row| query_runtime(row));
+            return row.map_or_else(Extent::default, |row| {
+                runs.extent(&self.source.target.engine(), &self.source.source, row)
+            });
+        }
+        rows.iter().filter_map(|row| row.operational()).fold(Extent::default(), |all, row| {
+            // The body of these two is a plain set of counters, which has no engine.
+            let storage = || Some(Extent::lasting(YsqlStorageWaitEvidence::from_original(self.source, row)?.lasts()));
+            let group = || row.recorded_thread_group(self.source.observation.snapshot()?);
+            let engine = || row.body.engine_fact().map_or_else(Extent::default, EngineFact::incident_extent);
+            all.and(storage().or_else(|| Some(Extent::times(group()?.queued))).unwrap_or_else(engine))
+        })
     }
 
     pub(in crate::telemetry) fn condition(&self, row: &TelemetryRecord) -> Option<DiagnosticOriginalCondition> {

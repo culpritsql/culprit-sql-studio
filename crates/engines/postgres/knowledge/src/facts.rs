@@ -8,6 +8,7 @@ use crate::{
     secondary_recovery::{self, PostgresRecoveryEndpoint},
     transaction_metadata::{self, POSTGRES_TRANSACTION_METADATA_SOURCE, PostgresTransactionMetadata},
 };
+use culprit_check_kit::incident_limit::{Extent, FailureWeight};
 use culprit_model::MeasurementScope;
 use culprit_model::i18n::ReportText;
 use culprit_model::{Error, locate_error};
@@ -66,6 +67,16 @@ enum PublishedSnapshot<'a, D> {
 }
 
 impl<Row, Focus, Actor, Original, Conflicts, Replay> PostgresFact<Row, Focus, Actor, Original, Conflicts, Replay> {
+    pub fn failure_weight(&self) -> Option<FailureWeight> {
+        let Self::PostgresLog(row) = self else { return None };
+        crate::native_failures::incident_weight(row)
+    }
+
+    /// What this row adds to the trouble that it shows.
+    pub fn incident_extent(&self) -> Extent {
+        if matches!(self, Self::PostgresLog(_)) { Extent::times(1) } else { Extent::default() }
+    }
+
     pub fn singleton_envelope(&self) -> Option<(&str, MeasurementScope)> {
         match self {
             Self::SettingsRead(_) => Some((culprit_model::coverage::sources::SETTINGS, MeasurementScope::Database)),
