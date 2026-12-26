@@ -24,6 +24,9 @@ pub(super) const GENERAL: &str = "mssql.current-request-work";
 pub(super) const GENERAL_ANSWER: &str = "SQL Server reported these counters for the request so far.";
 /// The page wait is asked about at the first poll, and is a long-running request by the second one.
 pub(super) const POLLS: usize = 3;
+/// Which of two equal incidents is asked about first isn't fixed, and a restart takes time. So the last question can come
+/// after the third poll. One that hasn't come by this poll is missing.
+const MOST_POLLS: usize = 6;
 /// Two for the source, one for the requests and one more for the source. Outside Azure SQL Database both ends of a read
 /// ask three times: which server it is, when it started, and which database.
 fn statements_of_a_poll(edition: i64) -> usize {
@@ -149,13 +152,13 @@ impl Case {
         // It becomes a long-running request too, so it also gets the general question.
         let page_wait =
             Wait { session: 101, kind: "PAGELATCH_EX", page: "7:1:4144", ms: SOON_SLOW_MS, ..neighbor.clone() };
-        let lasts = self.ends_after.unwrap_or(POLLS);
+        let lasts = self.ends_after.unwrap_or(MOST_POLLS);
         let session = self.trigger.session;
         let mut shop = Server::new(SHOP, vec![vec![self.trigger, neighbor.clone()]; lasts]);
-        shop.waits.resize(POLLS, vec![neighbor]);
+        shop.waits.resize(MOST_POLLS, vec![neighbor]);
         (shop.edition, shop.scripts, shop.lacks) = (self.edition, self.scripts, self.lacks);
         shop.plans.extend(self.plan.map(|plan| (session, plan)));
-        let mut store = Server::new(STORE, vec![vec![page_wait]; POLLS]);
+        let mut store = Server::new(STORE, vec![vec![page_wait]; MOST_POLLS]);
         for server in [&mut shop, &mut store] {
             let asks =
                 |before: &str, sql: &str| sql.contains("work_elapsed_ms") && !after_the_counters_of_requests(before);
@@ -166,7 +169,7 @@ impl Case {
         if let Some(recipe) = self.stops_after {
             collector.has_answer(SHOP, recipe).await;
         }
-        collector.polls(POLLS).await;
+        collector.polls_and_asks(POLLS, &[(SHOP, self.asked.len()), (STORE, 1)], MOST_POLLS).await;
         collector.delivers_the_rest().await;
 
         let named = collector.log.missing_rights.lock().unwrap().clone().unwrap_or_default();

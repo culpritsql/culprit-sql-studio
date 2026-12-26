@@ -554,6 +554,18 @@ impl Collector {
         self.process(|servers| servers.values().all(|server| server.censuses >= times), accepted).await;
     }
 
+    /// The same, and this many questions about each of these databases too. It doesn't wait for a question any longer than
+    /// for `at_most` polls, so one that nobody asks fails its test and doesn't hold it up.
+    pub(super) async fn polls_and_asks(&self, times: usize, questions: &[(&str, usize)], at_most: usize) {
+        let accepted = || self.log.taken.lock().unwrap().values().map(Vec::len).sum::<usize>();
+        let reached = |servers: &BTreeMap<String, Server>| {
+            let polled = |times| servers.values().all(|server| server.censuses >= times);
+            let asked = |(database, count): &(&str, usize)| servers[*database].investigated.len() >= *count;
+            polled(at_most) || polled(times) && questions.iter().all(asked)
+        };
+        self.process(reached, accepted).await;
+    }
+
     /// Stops as soon as the collector has the answer of this database to this question.
     pub(super) async fn has_answer(&self, database: &str, recipe: &str) {
         let asked = |servers: &BTreeMap<String, Server>| {
