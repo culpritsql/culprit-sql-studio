@@ -156,14 +156,18 @@ impl<Focus: ReadFocus<Answer>, Answer: PartialEq> ReadProgress<'_, Focus, Answer
         }
     }
 
-    /// Nobody will ask any more. That is the only change that ends the general question together with the follow-ups.
+    /// Nobody will ask any more, because nobody reads the database or because the incident is over. Only that ends the
+    /// general question together with the follow-ups.
     fn ends_every_question(&self, next: &Self) -> bool {
         let (before, after) = (self.episode.history(), next.episode.history());
         let is_open = before.analysis.needs_work() && before.analysis != DiagnosticAnalysisStatus::Collecting;
         let keeps_its_answer = before.analysis == after.analysis && before.issue == after.issue;
         before.report == after.report
             && (keeps_its_answer || is_open && after.analysis == DiagnosticAnalysisStatus::Unresolved)
-            && before.source_reads.only_stops_unasked(&after.source_reads)
+            && (before.source_reads.only_stops_unasked(&after.source_reads)
+                || !before.lifecycle.has_ended()
+                    && after.lifecycle == DiagnosticLifecycle::Resolved
+                    && before.source_reads.only_recovers_unasked(&after.source_reads, after.lifecycle))
     }
 
     fn is_admission_refresh(&self, next: &Self) -> bool {

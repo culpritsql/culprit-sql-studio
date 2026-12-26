@@ -253,11 +253,28 @@ impl<Focus: ReadFocus<Answer>, Answer: PartialEq> SourceReadStages<Focus, Answer
 
     /// Whether nothing changed but that every question nobody had asked was stopped.
     pub(super) fn only_stops_unasked(&self, next: &Self) -> bool {
+        let is_stopped = |state: &SourceReadStageState<Answer>| matches!(state, SourceReadStageState::Stopped { .. });
+        self.only_ends(next, SourceReadStage::needs_admission, is_stopped)
+    }
+
+    /// Whether nothing changed but that the end of the incident closed every question that only a live one can answer.
+    pub(super) fn only_recovers_unasked(&self, next: &Self, lifecycle: DiagnosticLifecycle) -> bool {
+        self.only_ends(
+            next,
+            |stage| stage.awaits_recovery(lifecycle),
+            |state| matches!(state, SourceReadStageState::Recovered),
+        )
+    }
+
+    fn only_ends(
+        &self,
+        next: &Self,
+        ends: impl Fn(&SourceReadStage<Focus, Answer>) -> bool,
+        is_ended: impl Fn(&SourceReadStageState<Answer>) -> bool,
+    ) -> bool {
         self.len() == next.len()
             && self.iter().zip(next.iter()).all(|(before, after)| {
-                let is_stopped = matches!(after.state, SourceReadStageState::Stopped { .. });
-                before == after && !before.needs_admission()
-                    || before.focus == after.focus && before.needs_admission() && is_stopped
+                if ends(before) { before.focus == after.focus && is_ended(&after.state) } else { before == after }
             })
     }
 

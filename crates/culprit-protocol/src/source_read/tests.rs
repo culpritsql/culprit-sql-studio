@@ -1,7 +1,7 @@
-//! An incident whose database nobody reads any more.
+//! An incident that is over, or whose database nobody reads any more, and what becomes of its questions.
 use super::*;
 use crate::{
-    ActivityPopulation, DiagnosticAnalysisStatus as Status, SourcePartition,
+    ActivityPopulation, DiagnosticAnalysisStatus as Status, DiagnosticRecoveryProof, SourcePartition,
     collector_fleet::DiagnosticAnalysisIssue as Issue,
     diagnostic_revision::{DiagnosticRevision, EpisodeHistory, HistoryOf, TransitionViolation},
     diagnostic_scope::{DiagnosticPopulation, DiagnosticScope},
@@ -150,6 +150,55 @@ fn both_kinds_of_questions_end_in_one_step_and_a_running_read_keeps_its_place() 
         assert!(accepts(&before, &ended));
         assert!(ended.source_reads.iter().all(|stage| !stage.needs_admission()));
     }
+}
+
+/// As a poll ends an incident whose wait is gone, before its general question had an answer.
+fn over(before: &HistoryOf<Episode>) -> HistoryOf<Episode> {
+    let mut after = Episode(before.clone());
+    let proof = DiagnosticRecoveryProof::CompleteScope { capture: evidence("quiet").capture_ref() };
+    after.0.mark_absent(Some(proof)).unwrap();
+    let mut after = after.settle_recovery().unwrap().0;
+    (after.analysis, after.issue) = (Status::Unresolved, Some(Issue::NativeContextGone));
+    after
+}
+
+/// If this step were refused, no later poll could end the incident either.
+#[test]
+fn the_end_of_an_incident_closes_its_general_question_and_what_only_a_live_one_can_answer() {
+    let not_planned = Issue::NotPlanned { rule: None };
+    for open in
+        [State::Pending, State::Deferred { issue: Issue::CostUnqualified }, State::Refused { issue: not_planned }]
+    {
+        for (lifecycle, analysis) in
+            [(Active, Status::Pending), (Uncertain, Status::Deferred), (Active, Status::Partial)]
+        {
+            let asked = asking([open.clone(), State::Pending]);
+            let before = HistoryOf::<Episode> { lifecycle, analysis, ..asked };
+            let ended = over(&before);
+            let states = ended.source_reads.iter().map(|stage| stage.state.clone()).collect::<Vec<_>>();
+            assert_eq!(states, [State::Recovered, State::Pending], "the server has recorded what the other one asks");
+            assert!(accepts(&before, &ended), "{open:?} {analysis:?}");
+        }
+    }
+}
+
+#[test]
+fn the_end_of_an_incident_changes_nothing_else_about_its_questions() {
+    let before = asking([State::Pending, State::Pending]);
+    let ended = over(&before);
+    let changed = |change: &dyn Fn(&mut HistoryOf<Episode>)| {
+        let mut after = ended.clone();
+        change(&mut after);
+        accepts(&before, &after)
+    };
+    assert!(changed(&|_| ()));
+    assert!(!changed(&|after| after.lifecycle = Uncertain), "nothing proves that it is over");
+    assert!(!changed(&|after| after.analysis = Status::Analyzed), "nobody answered it");
+    assert!(!changed(&|after| after.report = Some(Report(evidence("report")))));
+    let states = |states| asking(states).source_reads;
+    assert!(!changed(&|after| after.source_reads = states([State::Recovered, State::Collecting])), "one was asked");
+    let collecting = HistoryOf::<Episode> { analysis: Status::Collecting, ..before.clone() };
+    assert!(!accepts(&collecting, &ended), "its read is on the way");
 }
 
 /// Only the end of all questions may change the general one and the follow-ups at once.

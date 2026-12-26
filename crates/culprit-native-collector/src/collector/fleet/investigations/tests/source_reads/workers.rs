@@ -10,7 +10,8 @@ use culprit_model::{ErrorCode, error_detail::CollectionStop};
 use culprit_mssql_portable::capture::MssqlDataset;
 use culprit_mssql_portable::capture::MssqlQuestion;
 use culprit_protocol::{
-    CollectionStatus, DiagnosticLifecycle, OutboxCaptureState, SourceWorkState,
+    ActivityWaitClass, CollectionStatus, DiagnosticLifecycle, OutboxCaptureState, SourceWorkState,
+    blocking::{Contended, WaitRecurrence},
     collector_fleet::DiagnosticAnalysisIssue,
 };
 
@@ -209,6 +210,32 @@ async fn qualified_complete_actor_disappearance_stops_new_worker_escalation_and_
     ));
     assert!(recovered.recovery.is_some());
     assert!(runtime.native_calls().iter().zip(before).all(|(after, before)| *after >= before));
+}
+/// Nobody has asked either of its questions. If the poll that ends it were refused, so would be every later one.
+#[tokio::test]
+async fn the_next_trouble_of_the_database_opens_an_incident_after_one_whose_questions_nobody_asked() {
+    let mut runtime = Runtime::from_fixture(fixture(false, false).await).await;
+    let ended = owed(&runtime).await.into_iter().next().unwrap();
+    let mut records = runtime.fixture.backend.activity.records.clone();
+    runtime.fifteen_quiet_minutes().await;
+
+    let [TelemetryRecord::Activity(row)] = &mut records[..] else { panic!("one request") };
+    let wait = row.wait.as_mut().unwrap();
+    wait.class = Some(ActivityWaitClass::ExecutionGrant);
+    wait.native_type = Some("RESOURCE_SEMAPHORE".into());
+    runtime.next_baseline(records).await;
+    let revisions = runtime.revisions_of_last_poll().await;
+    // The request has run for more than a quarter of an hour by now, which is an incident of its own.
+    assert!(!revisions.is_empty() && revisions.iter().all(|new| new.episode.id != ended.id), "{revisions:?}");
+    let about_memory = |new: &&DiagnosticRevision| {
+        let shortage =
+            |seen: &WaitRecurrence| seen.waited_for == Contended::Shortage(ActivityWaitClass::ExecutionGrant);
+        new.episode.seen_waits().is_some_and(shortage)
+    };
+    let next = revisions.iter().find(about_memory).expect("the wait for memory has an incident");
+    assert_eq!((next.episode.lifecycle, &next.previous_revision), (DiagnosticLifecycle::Active, &None));
+    let refused = runtime.fixture.outbox.delivery().newest_refusals();
+    assert!(refused.is_empty(), "{refused:?}");
 }
 /// A login with rights on its database alone is refused this read. The pool takes its normal rest and goes on.
 #[tokio::test]
