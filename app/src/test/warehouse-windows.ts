@@ -43,7 +43,7 @@ export function warehouseWindowCase(request: WarehouseWindowQuery, marker = "win
   const incident = warehouseIncidentCase("Window victim", request.resource.database);
   incident.report.from = request.window.from; incident.report.until = request.window.until;
   const activity = incident.report.incidents[0]!.case.participants.entries[0]!.evidence[0]!;
-  const original = { capture: activity.capture, manifest_sha256: activity.manifest_sha256, source_scope_id: activity.source_scope_id };
+  const original = { capture: activity.capture, manifest_sha256: activity.manifest_sha256!, source_scope_id: activity.source_scope_id };
   const gold = { capture: { observation_id: `presentation-gold:${request.after == null ? "first" : "second"}`, revision: { outbox_id: "presentation-only", owner_epoch: "1", sequence: "3" } }, manifest_sha256: "f".repeat(64), source_scope_id: "a".repeat(64) };
   const finding = partial<Finding>({ id: "presentation:window", check: "presentation", title: marker,
     summary: "Recorded <script>finding</script> text", severity: "medium", confidence: "medium",

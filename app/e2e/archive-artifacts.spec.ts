@@ -24,7 +24,9 @@ test("full query artifact click uses returned originals and renders complete saf
   expect(action.request.full_payloads).toBe(true); expect(action.request.text).toEqual({ kind: "complete" });
   expect(action.request.references[0]!.stream).toBe("activity-observations");
   expect(action.request.references[0]!.capture.observation_id).toBe("presentation-activity");
-  await expect(artifacts).not.toContainText(action.request.references[0]!.manifest_sha256);
+  const digest = action.request.references[0]!.manifest_sha256!;
+  expect(digest).toMatch(/^[0-9a-f]{64}$/);
+  await expect(artifacts).not.toContainText(digest);
   await expect(artifacts.getByRole("button", { name: /execute|apply|interrupt/i })).toHaveCount(0);
   await assertNoNativeArchiveWork(page);
 });
