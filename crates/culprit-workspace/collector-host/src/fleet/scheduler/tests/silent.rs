@@ -244,6 +244,7 @@ fn a_refusal_is_an_answer_and_ends_the_rest() {
     for rest in [0, 60, 120, 240, 480, 900, 900] {
         now += scheduler.wait(now);
         scheduler.take(now).unwrap().unwrap();
+        now += ATTEMPT;
         scheduler.finish(now, timed_out()).unwrap();
         let expected = if rest == 0 { Duration::ZERO } else { now + seconds(rest) };
         assert_eq!(scheduler.silent.rests_until("shared", "0"), expected);

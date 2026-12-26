@@ -5,9 +5,13 @@
 //! whole pool rests. After that one database is asked first, and the pool goes on only when it answers. As long as their
 //! server doesn't accept a connection, the pool rests for one minute and then for two: a server that hangs in its sign-in
 //! may keep every login that somebody has tried. A database rests no longer than that for the same reason.
+//!
+//! A poll may take a second for each of its statements. Sometimes the server needs longer once, for example to make a plan
+//! or because its processors are busy. Nobody sees what goes on there until the next poll, so that one comes sooner.
+//! Together these tries count as one poll without an answer. A server that accepts no connection gets no such try.
 use super::{
     BTreeMap, Duration, FocusedJob, Job, MIN_RESOURCE_GAP_SECONDS, Outcome, OutcomeKind, RESOURCE_GAP, Route,
-    ScheduleClass, failure_delay, failure_delay_up_to,
+    ScheduleClass, ScheduledCollection, failure_delay, failure_delay_up_to,
 };
 use std::collections::BTreeSet;
 
@@ -16,6 +20,11 @@ const SILENT_AFTER: u32 = 2;
 /// The longest rest while no login is accepted. Nothing of Culprit runs there, and the minutes after such a server is back
 /// explain the most.
 const LONGEST_WITHOUT_LOGIN: Duration = Duration::from_secs(120);
+/// From the end of a poll that ran out of time to its next try. One that held the slot for longer than this itself gets no
+/// other try, because all reads share that slot.
+const BEFORE_A_SECOND_TRY: Duration = Duration::from_secs(10);
+/// So many follow each other. If they have no answer either, the server needs more than a moment.
+const MOST_SECOND_TRIES: u32 = 2;
 
 fn rest_without_login(logins: u32) -> Duration {
     failure_delay_up_to(LONGEST_WITHOUT_LOGIN, MIN_RESOURCE_GAP_SECONDS, logins)
@@ -27,6 +36,8 @@ struct Silence {
     unanswered: u32,
     /// How many logins in a row weren't accepted since then.
     unaccepted: u32,
+    /// How many polls came sooner since the last answer, because the one before ran out of time.
+    second_tries: u32,
     rests_until: Duration,
 }
 
@@ -109,16 +120,24 @@ pub(super) struct AskedDatabase<'a> {
     pool: &'a str,
     is_poll: bool,
     had_login: bool,
+    /// A look at the activity whose time was over, and that held the slot for a moment only.
+    may_be_tried_soon: bool,
 }
 
 impl<'a> AskedDatabase<'a> {
-    pub fn by_schedule<N>(job: &'a Job<N>, outcome: &Outcome) -> Self {
+    pub fn by_schedule<N>(job: &'a Job<N>, outcome: &Outcome, elapsed: Duration) -> Self {
         let is_poll = ScheduleClass::for_schedule(&job.schedule) == ScheduleClass::Incident;
-        Self { connection: &job.connection, pool: &job.resource, is_poll, had_login: outcome.had_login() }
+        let may_be_tried_soon = is_poll
+            && matches!(outcome, Outcome::OutOfTime)
+            && matches!(job.schedule.collection, ScheduledCollection::Activity { .. })
+            && elapsed <= BEFORE_A_SECOND_TRY;
+        let had_login = outcome.had_login();
+        Self { connection: &job.connection, pool: &job.resource, is_poll, had_login, may_be_tried_soon }
     }
 
     pub fn by_question(job: &'a FocusedJob, outcome: &Outcome) -> Self {
-        Self { connection: &job.connection, pool: &job.resource, is_poll: false, had_login: outcome.had_login() }
+        let had_login = outcome.had_login();
+        Self { connection: &job.connection, pool: &job.resource, is_poll: false, had_login, may_be_tried_soon: false }
     }
 }
 
@@ -167,8 +186,18 @@ impl SilentDatabases {
         }
     }
 
+    /// The wait before the next try, if this poll gets one. If more than one database of its pool gives no answer, it's
+    /// probably their server, so the pool rests instead.
+    pub fn second_try(&self, read: AskedDatabase<'_>) -> Option<Duration> {
+        let tries = self.databases.get(read.connection).map_or(0, |silence| silence.second_tries);
+        let is_the_server = matches!(self.for_pool(OutcomeKind::Unanswered, read), OutcomeKind::Unanswered);
+        let gets_one = read.may_be_tried_soon && tries < MOST_SECOND_TRIES && !is_the_server;
+        gets_one.then_some(BEFORE_A_SECOND_TRY)
+    }
+
+    /// A poll that gets a second try counts only once with all of its tries, but its pool knows of it at once.
     pub fn learn(&mut self, kind: OutcomeKind, read: AskedDatabase<'_>, now: Duration) {
-        let counts = self.counts(read);
+        let (counts, gets_second_try) = (self.counts(read), self.second_try(read).is_some());
         let Some(pool) = self.pools.get_mut(read.pool) else { return };
         match kind {
             // Also a refusal is an answer. It ends the rest of the pool, but not the silence of its other databases.
@@ -180,7 +209,11 @@ impl SilentDatabases {
             OutcomeKind::Unanswered if !counts => {}
             OutcomeKind::Unanswered | OutcomeKind::DatabaseUnavailable => {
                 let silence = self.databases.entry(read.connection.to_owned()).or_default();
-                silence.goes_on(read.had_login, now);
+                if gets_second_try {
+                    (silence.second_tries, silence.unaccepted) = (silence.second_tries + 1, 0);
+                } else {
+                    silence.goes_on(read.had_login, now);
+                }
                 if matches!(kind, OutcomeKind::Unanswered) || pool.rests.is_some() {
                     pool.falls_silent(read.connection, read.had_login, now);
                 }

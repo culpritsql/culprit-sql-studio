@@ -1017,6 +1017,7 @@ mod postponed_rests;
 mod pressure;
 mod rest_before;
 mod restarts;
+mod second_tries;
 
 #[test]
 fn three_bounded_followups_fit_the_five_database_shard_beside_polls_and_cold_history() {

@@ -558,7 +558,7 @@ fn retry(outcome: Outcome, attempt: Option<CaptureIdentity>, source_work: Source
         Outcome::NoRoom => FocusRetry::NoRoom,
         Outcome::ReadUnavailable | Outcome::ReadFailed => FocusRetry::LocalFailure,
         Outcome::ReadStopped => FocusRetry::Stopped,
-        Outcome::Unanswered => FocusRetry::Unanswered,
+        Outcome::Unanswered | Outcome::OutOfTime => FocusRetry::Unanswered,
         Outcome::NoConnection => FocusRetry::NoConnection,
         Outcome::DatabaseUnavailable => FocusRetry::DatabaseUnavailable,
         Outcome::Failed => FocusRetry::Failed,

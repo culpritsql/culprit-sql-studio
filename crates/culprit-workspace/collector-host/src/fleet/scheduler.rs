@@ -132,7 +132,9 @@ pub enum Outcome {
     ReadStopped,
     /// The read has ended, and its database gave no answer. The module `silent` says who rests then.
     Unanswered,
-    /// The same, but the server didn't even accept a connection, so it was sent nothing.
+    /// The same, because the time of the read was over and the server has stopped it. A poll is soon tried again.
+    OutOfTime,
+    /// The database gave no answer, because its server didn't even accept a connection, so it was sent nothing.
     NoConnection,
     /// The server said that this database can't be used now, which concerns no other one.
     DatabaseUnavailable,
@@ -170,6 +172,7 @@ pub enum FocusRetry {
     LocalFailure,
     /// [`Outcome::ReadStopped`].
     Stopped,
+    /// [`Outcome::Unanswered`] or [`Outcome::OutOfTime`].
     Unanswered,
     NoConnection,
     DatabaseUnavailable,
@@ -263,7 +266,7 @@ impl Outcome {
             }
             CollectionStop::SourceUnavailable => Self::after_error(code),
             CollectionStop::DatabaseUnavailable => Self::DatabaseUnavailable,
-            CollectionStop::TimedOut => Self::Unanswered,
+            CollectionStop::TimedOut => Self::OutOfTime,
             CollectionStop::NoConnection => Self::NoConnection,
             // The server may be another one by now, or somebody has just changed a table.
             CollectionStop::SourceChanged => Self::ReadStopped,
@@ -311,6 +314,7 @@ impl Outcome {
             Self::FocusedRetry { reason: FocusRetry::Withheld, .. } => OutcomeKind::Withheld,
             Self::ReadStopped | Self::FocusedRetry { reason: FocusRetry::Stopped, .. } => OutcomeKind::Stopped,
             Self::Unanswered
+            | Self::OutOfTime
             | Self::NoConnection
             | Self::FocusedRetry { reason: FocusRetry::Unanswered | FocusRetry::NoConnection, .. } => {
                 OutcomeKind::Unanswered
@@ -662,7 +666,8 @@ impl<N: Clone + Eq> Scheduler<N> {
                 }
                 let index = self.static_index(key)?;
                 let completion = self.completion(index, now, &outcome, cost, load)?;
-                self.silent.learn(outcome.kind(), AskedDatabase::by_schedule(&completion.job.job, &outcome), now);
+                let asked = AskedDatabase::by_schedule(&completion.job.job, &outcome, self.elapsed(now)?);
+                self.silent.learn(outcome.kind(), asked, now);
                 self.resources.insert(completion.job.job.resource.clone(), completion.resource);
                 if let Some(due) = completion.family_due {
                     self.families.insert(completion.job.job.family.clone(), due);
@@ -716,12 +721,19 @@ impl<N: Clone + Eq> Scheduler<N> {
         let kind = outcome.kind();
         pending.awaiting_first_attempt &= matches!(kind, OutcomeKind::NoRoom);
         pending.had_turn(kind, now.saturating_sub(elapsed), elapsed);
-        pending.failures = kind.failures_after(outcome.had_login(), pending.failures)?;
+        let asked = AskedDatabase::by_schedule(&pending.job, outcome, elapsed);
+        let second_try = self.silent.second_try(asked);
+        if second_try.is_none() {
+            pending.failures = kind.failures_after(outcome.had_login(), pending.failures)?;
+        }
         pending.continuation = pending.continuation_after(outcome)?;
         pending.has_load_check =
             load.is_measured() || (pending.has_load_check && !matches!(kind, OutcomeKind::Complete));
         // A refused read stays due since then.
-        if !matches!(kind, OutcomeKind::Pressure) {
+        if let Some(wait) = second_try {
+            (pending.due, pending.early_by, pending.late_by) =
+                (now.saturating_add(wait), Duration::ZERO, Duration::ZERO);
+        } else if !matches!(kind, OutcomeKind::Pressure) {
             let usual = pending.next_delay(outcome);
             let delay = pending.early_retry(outcome, usual).unwrap_or(usual);
             if !matches!(kind, OutcomeKind::NoRoom | OutcomeKind::AdmissionExpired) {
@@ -743,10 +755,12 @@ impl<N: Clone + Eq> Scheduler<N> {
             (spacing.batch, spacing.focus) = (ScheduleClass::poll_gap(), ScheduleClass::poll_gap());
         }
         let reservation = native_reservation(&schedule.budget);
-        let asked = AskedDatabase::by_schedule(&pending.job, outcome);
         let for_pool = self.silent.for_pool(kind, asked);
         let mut resource =
             self.resource_completion(&pending.job.resource, now, for_pool, spacing, reservation, is_poll)?;
+        if second_try.is_some() {
+            resource.poll_due = resource.poll_due.min(pending.due);
+        }
         if !matches!(kind, OutcomeKind::Skipped { .. } | OutcomeKind::NoRoom | OutcomeKind::AdmissionExpired) {
             resource.last_reads.record(schedule, now.saturating_sub(elapsed));
             resource.refused_question &= is_poll;

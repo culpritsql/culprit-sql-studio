@@ -59,7 +59,7 @@ fn only_a_proven_pre_dispatch_stop_can_leave_resource_clocks_unchanged() {
     }
     let ended = Some(SourceWorkState::Quiescent);
     assert!(matches!(Outcome::after_stop(CollectionStop::Cancelled, None, ended), Outcome::Failed));
-    assert!(matches!(Outcome::after_stop(CollectionStop::TimedOut, None, ended), Outcome::Unanswered));
+    assert!(matches!(Outcome::after_stop(CollectionStop::TimedOut, None, ended), Outcome::OutOfTime));
     assert!(matches!(Outcome::after_stop(CollectionStop::NoConnection, None, ended), Outcome::NoConnection));
     let before_start = Some(SourceWorkState::NotStarted);
     assert!(matches!(Outcome::after_stop(CollectionStop::PressureUnavailable, None, before_start), Outcome::Pressure));
@@ -113,8 +113,9 @@ fn a_failure_is_the_reads_own_only_when_the_read_has_ended_and_the_server_answer
         assert_eq!(scheduled(scheduler.take(Duration::ZERO).unwrap().unwrap()).target, "a");
         scheduler.finish(Duration::ZERO, Outcome::after_stop(stop, code, source_work)).unwrap();
         let is_late = stop.is_only_early() && source_work == Some(SourceWorkState::Quiescent);
+        let is_tried_again = stop == Stop::TimedOut && source_work == Some(SourceWorkState::Quiescent);
         // The refusal of a busy server is no failure of the read.
-        let has_failed = !is_late && !busy.contains(&stop);
+        let has_failed = !is_late && !is_tried_again && !busy.contains(&stop);
         assert_eq!(scheduler.jobs[0].failures, u32::from(has_failed), "{stop:?}");
         scheduler.wait(Duration::ZERO)
     };

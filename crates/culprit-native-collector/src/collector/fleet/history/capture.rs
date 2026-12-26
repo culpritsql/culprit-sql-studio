@@ -272,6 +272,7 @@ fn was_tried_in_vain(result: &WorkResult) -> bool {
                 | Outcome::ReadStopped
                 | Outcome::Unanswered
                 | Outcome::NoConnection
+                | Outcome::OutOfTime
                 | Outcome::DatabaseUnavailable
                 | Outcome::ReadFailed
                 | Outcome::NotReady
