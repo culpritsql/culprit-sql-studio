@@ -162,6 +162,12 @@ impl OriginalDigests {
         }
     }
 
+    /// Takes out an ID that every reader may have, because it only names something. Whoever calls this shows that.
+    pub fn but_not(mut self, name: &str) -> Self {
+        self.0.remove(name);
+        self
+    }
+
     pub fn is_empty(&self) -> bool {
         self.0.is_empty()
     }

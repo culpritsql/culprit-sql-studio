@@ -1,9 +1,11 @@
 //! Every declared analysis must admit the same originals for both representations.
 use super::*;
 use crate::{capture_fixtures::ReadOnlyFixture, fuzz::disclosure_probe::OriginalDigests};
+use culprit_core::telemetry::TelemetryRecord;
 use culprit_model::{ErrorDetail, Result, Roster, error_detail::DeliveryProblem};
 use culprit_mssql::labelled::{Archive, labelled};
 use culprit_mssql_portable::capture::LabelledSection;
+use culprit_protocol::query_definitions::NativeDefinitionIdentity;
 use culprit_workspace::{
     evidence::{
         Analysis, archive_analyses,
@@ -78,14 +80,25 @@ fn assert_representations(
     }
 }
 
-/// What nobody without the originals may get: the digests of the capture, of each row and of what the rows refer to.
+/// What nobody without the originals may get: the digests of the capture, of each row and of what the rows refer to. The
+/// row of a saved statement or plan has the ID of its definition, and an answer names the statement by it.
 fn originals_of(capture: &EvidenceCapture, mut originals: OriginalDigests) -> OriginalDigests {
     for row in capture.records() {
         let stored = serde_json::to_vec(row.row()).unwrap();
         assert_eq!(culprit_model::plan::digest(&stored), row.native_payload_sha256(), "its content gives its digest");
         originals = originals.of(&stored);
     }
-    originals.withheld_in(capture)
+    originals = originals.withheld_in(capture);
+    for row in capture.records() {
+        let (shown, of_its_names) = match &row.row().record {
+            TelemetryRecord::QueryDefinition(saved) => (&saved.id, saved.identity.definition_id(capture.source())),
+            TelemetryRecord::PlanDefinition(saved) => (&saved.id, saved.identity.definition_id(capture.source())),
+            _ => continue,
+        };
+        assert_eq!(*shown, of_its_names.unwrap(), "the server's own IDs give it, and no text");
+        originals = originals.but_not(shown);
+    }
+    originals
 }
 
 fn reader(fixture: &ReadOnlyFixture, roster: Roster) -> EvidenceService {
