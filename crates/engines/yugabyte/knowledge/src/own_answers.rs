@@ -1,7 +1,7 @@
 //! What Culprit asks about every fact before it's read, stored, published or shared.
 use crate::evidence::YugabyteFact;
-use crate::family::maintenance_progress::MaintenanceProgressSnapshot;
 use culprit_model::{DatabaseIdentity, GrammarProfile, MeasurementScope, NativeIdentity, Result, redact::HiddenValues};
+use culprit_protocol::maintenance_progress::MaintenanceProgressSnapshot;
 use culprit_protocol::{
     DefinitionFields, ObservedSourceId,
     redact::{FactShareDisposition, ShareRows},

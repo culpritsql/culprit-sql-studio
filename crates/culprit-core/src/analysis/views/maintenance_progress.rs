@@ -2,7 +2,7 @@
 
 use crate::{MaintenanceProgressReport, telemetry::*};
 use culprit_model::{Error, Result, StateSourceCoverage, locate_error, t};
-use culprit_postgres_knowledge::family::maintenance_progress::prepare_progress_read;
+use culprit_checks::views::maintenance_progress::prepare_progress_read;
 use culprit_protocol::NativeReadContext;
 
 pub fn explain(snapshot: &MaintenanceProgressSnapshot, read_complete: bool) -> Result<MaintenanceProgressReport> {

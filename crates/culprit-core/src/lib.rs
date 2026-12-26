@@ -50,7 +50,8 @@ pub use engines::{
 pub use engines::{ResolvedReport, ResolvedSnapshot};
 pub use finding::{Finding, Report};
 pub use model::{
-    IndexNative, IndexStat, LiveState, NativeIndexFacts, NativeQueryCosts, NativeSnapshotFacts,
+    IndexNative, IndexStat, LiveState, NativeIndexFacts, NativeMaintenanceCommand,
+    NativeMaintenanceWait, NativeQueryCosts, NativeSnapshotFacts,
     NativeStatementRetries, NativeTableFacts,
     PlanAttachment, PlanHistory, PlanVariant, QueryNative, QueryStat, ResourceSample, SNAPSHOT_FORMAT, Snapshot,
     SnapshotAcquisition, SnapshotDeclaration, SnapshotDraft, SnapshotNative, TableNative, TableStat, WaitStat,

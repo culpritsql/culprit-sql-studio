@@ -53,7 +53,7 @@ use culprit_model::resources::SpaceUsage;
 use culprit_model::resources::{OperationalCounter, SequenceCapacity};
 use culprit_model::workload::LoggedFailure;
 use culprit_model::{native_counters::NativeCounterSet, replication::NativeReplicationSample};
-use culprit_protocol::DefinitionReference;
+use culprit_protocol::{DefinitionReference, maintenance_progress::OwnProgress as _};
 
 culprit_knowledge_roster::engine_facts! {
     #[derive(Serialize, Deserialize, TS, Clone, Debug, PartialEq)]
@@ -501,7 +501,7 @@ impl EngineFact {
         ask!(
             maintenance,
             self,
-            |fact| fact.maintenance_progress_entry(limitations),
+            |fact| fact.progress_entry(limitations),
             Err(culprit_model::locate_error!(culprit_model::error::Error::invalid(culprit_model::t!(
                 "view.maintenance_progress.invalid"
             ))))

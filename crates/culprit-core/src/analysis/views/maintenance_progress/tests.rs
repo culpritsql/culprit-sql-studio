@@ -112,7 +112,10 @@ fn progress_entries_require_a_validated_work_kind_and_keep_the_original_database
         point.work.kind(),
     ))
     .unwrap();
-    let entry = point.entry().unwrap();
+    let entry_of = |point: &PostgresMaintenanceProgressObservation| -> culprit_model::Result<crate::MaintenanceProgressEntry> {
+        point.entry()
+    };
+    let entry = entry_of(&point).unwrap();
     assert_eq!(entry.observation_key, expected_key);
     assert_eq!(
         entry.relation,
@@ -122,10 +125,10 @@ fn progress_entries_require_a_validated_work_kind_and_keep_the_original_database
 
     let mut invalid_command = point.clone();
     invalid_command.command = MaintenanceCommand::Vacuum;
-    assert!(invalid_command.entry().is_err());
+    assert!(entry_of(&invalid_command).is_err());
     let mut missing_index = point;
     missing_index.index_oid = None;
-    assert!(missing_index.entry().is_err());
+    assert!(entry_of(&missing_index).is_err());
 }
 
 #[test]

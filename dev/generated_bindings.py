@@ -246,7 +246,7 @@ PROTOCOL = frozenset(name + ".ts" for name in """
     ConnectionOutcomeReference ConnectionOutcomeMetric ConnectionOutcomeEntry ConnectionOutcomeReport
     CurrentRequestWorkEntry CurrentRequestWorkReport
     SessionCensusField SessionCensusEntry SessionCensusReport SessionClientGroupKey SessionCensusClientGroup
-    MaintenanceProgressEntry MaintenanceProgressReport
+    MaintenanceProgressEntry MaintenanceProgressReport MaintenanceProgressSnapshot
     ReplicationPressurePoint ReplicationPressureTrigger
     ReplicationReport
     SessionCensusClientGroups SessionClientDatabase RecentClientPopulationCoverage SessionCensusRecentClients
@@ -418,7 +418,7 @@ def binding_owners():
     return {
         "core": frozenset(names),
         "postgres-family-knowledge": frozenset(name + ".ts" for name in """
-            BackendSample MaintenanceCommand MaintenanceProgressSnapshot
+            BackendSample MaintenanceCommand
         """.split()),
         "postgres-knowledge": frozenset(name + ".ts" for name in """
             HypertableChunk HypertableStorage PostgresCleanupPin PostgresFact

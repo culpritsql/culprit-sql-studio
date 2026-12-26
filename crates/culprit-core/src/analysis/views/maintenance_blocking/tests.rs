@@ -17,10 +17,11 @@ use culprit_model::{
 use culprit_postgres_knowledge::{
     family::maintenance_command::MaintenanceCommand,
     maintenance_progress::{
-        PostgresIndexBuildProgress, PostgresMaintenanceProgressObservation, PostgresMaintenanceWork,
+        PostgresIndexBuildProgress, PostgresIndexBuildWait, PostgresMaintenanceProgressObservation,
+        PostgresMaintenanceWork,
     },
 };
-use culprit_protocol::{ActivityWaitOwner, DiagnosticEvidenceRef};
+use culprit_protocol::{ActivityWaitOwner, DiagnosticEvidenceRef, own_rows::Lends};
 
 struct Pair {
     source: CollectionDescription,
@@ -169,7 +170,8 @@ fn canonical_explanations_keep_distinct_native_receipts_and_do_not_assign_the_la
     assert_eq!(report.maintenance_observation.as_ref(), Some(&pair.receipt));
     assert_eq!(report.original, report.blocking.original);
     assert_ne!(report.maintenance_observation.as_ref().unwrap().capture, report.original.capture);
-    assert_eq!(report.maintenance.entries[0].wait.as_ref().unwrap().unresolved_locker_pid.as_deref(), Some("43"));
+    let wait: Option<&PostgresIndexBuildWait> = report.maintenance.entries[0].wait.as_ref().unwrap().lend();
+    assert_eq!(wait.unwrap().unresolved_locker_pid.as_deref(), Some("43"));
     assert_eq!(report.blocking.blocking.as_ref().unwrap().chains[0].tree.session, "44");
     assert_eq!(
         serde_json::to_value(report.maintenance).unwrap(),

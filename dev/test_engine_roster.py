@@ -535,7 +535,7 @@ class EngineRosterTests(unittest.TestCase):
             ({"session": "sessions::Session", "session_of": "mysql"}, "session_of must stand alone"),
             ({"session": None, "session_of": "sqlite"}, "session must be the path of a Rust type"),
             ({"settings": ["Format"]}, "settings must be the path of a Rust type"),
-            ({"kept": {"column": "Column"}}, "kept must name types for scan, table, index, query, retries"),
+            ({"kept": {"column": "Column"}}, "kept must name types for scan, table, index, query, retries, command, wait"),
             ({"conditions": {"family": "conditions::Family"}}, "conditions must be the path of a Rust type"),
             ({"conditions": {"condition": "own()"}}, "conditions must be the path of a Rust type"),
             ({"limit": 5}, "knowledge must declare"),

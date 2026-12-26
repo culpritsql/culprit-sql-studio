@@ -52,6 +52,22 @@ culprit_knowledge_roster::engine_kept!(
     #[ts(export)]
     pub enum NativeStatementRetries
 );
+culprit_knowledge_roster::engine_kept!(
+    command,
+    /// The command whose progress a server reports, as its engine names it.
+    #[derive(Serialize, Deserialize, TS, Clone, Debug, PartialEq, Eq, culprit_model::EngineOwners)]
+    #[serde(untagged)]
+    #[ts(export)]
+    pub enum NativeMaintenanceCommand
+);
+culprit_knowledge_roster::engine_kept!(
+    wait,
+    /// What such a command waits for.
+    #[derive(Serialize, Deserialize, TS, Clone, Debug, PartialEq, Eq, culprit_model::EngineOwners)]
+    #[serde(untagged)]
+    #[ts(export)]
+    pub enum NativeMaintenanceWait
+);
 
 /// Lend an engine its own facts. `None` if there are none, or if they are another engine's.
 macro_rules! lends_own {

@@ -2,8 +2,6 @@
 pub mod rows;
 pub mod scan;
 
-use crate::family::maintenance_command::MaintenanceCommand;
-use crate::maintenance_progress::PostgresIndexBuildWait;
 use crate::timescale::jobs::evidence::{
     TIMESCALE_CONTINUOUS_AGGREGATES_SOURCE, TIMESCALE_JOB_RUNS_SOURCE, TIMESCALE_JOBS_SOURCE,
 };
@@ -14,11 +12,9 @@ use crate::{
 use culprit_check_kit::incident_limit::{Extent, FailureWeight};
 use culprit_check_kit::sections::failures::RecordedFailure;
 use culprit_model::MeasurementScope;
-use culprit_model::{Error, locate_error};
 use culprit_protocol::StateSnapshotDescription;
-use culprit_protocol::reports::maintenance_progress_report::MaintenanceProgressEntry;
+use culprit_protocol::maintenance_progress::MaintenanceProgressSnapshot;
 use culprit_protocol::secondary_recovery::SecondaryRecoveryPoint;
-use family_knowledge::maintenance_progress::MaintenanceProgressSnapshot;
 use serde::{Deserialize, Serialize};
 use ts_rs::TS;
 
@@ -187,19 +183,7 @@ impl<Row, Focus, Actor, Original, Conflicts, Replay> PostgresFact<Row, Focus, Ac
         self.maintenance_point().filter(|point| point.work.matches_source(source))
     }
 
-    pub fn maintenance_progress_entry(
-        &self,
-        limitations: &mut Vec<String>,
-    ) -> culprit_model::Result<MaintenanceProgressEntry<MaintenanceCommand, PostgresIndexBuildWait>> {
-        let row = self
-            .maintenance_point()
-            .ok_or_else(|| locate_error!(Error::invalid(culprit_model::t!("view.maintenance_progress.invalid"))))?;
-        let entry = row.entry()?;
-        Self::collect_maintenance_limitations([self], limitations);
-        Ok(entry)
-    }
-
-    pub fn collect_maintenance_limitations<'a>(
+    pub(crate) fn collect_maintenance_limitations<'a>(
         facts: impl IntoIterator<Item = &'a Self, IntoIter: Clone>,
         limitations: &mut Vec<String>,
     ) where

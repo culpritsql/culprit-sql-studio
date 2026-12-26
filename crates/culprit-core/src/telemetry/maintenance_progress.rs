@@ -1,17 +1,32 @@
 //! Native maintenance progress is a bounded point, not completion history, lock acquisition or resource ownership.
 use super::FocusedRequestResult;
-use culprit_model::coverage::StateSourceCoverage;
-use culprit_protocol::NativeReadContext;
+use crate::{NativeMaintenanceCommand, NativeMaintenanceWait, facts::EngineFact};
+use culprit_model::{EngineId, coverage::StateSourceCoverage};
+use culprit_protocol::{
+    NativeReadContext,
+    maintenance_progress::{MaintenanceProgressSnapshot as Snapshot, OwnProgress, ProgressCapture, ProgressSources},
+};
+use std::sync::LazyLock;
 
-use culprit_postgres_knowledge::family::maintenance_progress::ProgressSources;
-const SOURCES: &[ProgressSources] = &[
-    culprit_postgres_knowledge::maintenance_progress::SOURCES,
-    culprit_yugabyte_knowledge::maintenance_progress::SOURCES,
-];
+type Sources = (EngineId, &'static ProgressSources);
+
+/// The engines that report progress, each with the views that it reads.
+fn reporting() -> &'static [Sources] {
+    static ENGINES: LazyLock<Vec<Sources>> =
+        LazyLock::new(|| culprit_knowledge_roster::each_engine!(maintenance, [EngineFact], sources_of).into());
+    &ENGINES
+}
+
+fn sources_of<Own: OwnProgress<NativeMaintenanceCommand, NativeMaintenanceWait>>(
+    engine: EngineId,
+    _: fn(Own) -> EngineFact,
+) -> Sources {
+    (engine, Own::SOURCES)
+}
 
 fn profile(target: &culprit_protocol::CollectionTarget) -> Option<&'static ProgressSources> {
     let owner = target.engine();
-    SOURCES.iter().find(|sources| sources.owner == owner)
+    reporting().iter().find(|(engine, _)| *engine == owner).map(|(_, sources)| *sources)
 }
 
 /// A captured route carries a source claim even when it returned no row.
@@ -32,21 +47,15 @@ fn accepts_coverage(target: &culprit_protocol::CollectionTarget, coverage: &Stat
     let Some(owner) = profile(target) else {
         return false;
     };
-    if SOURCES.iter().any(|sources| sources.recognizes(&coverage.source)) {
+    if reporting().iter().any(|(_, sources)| sources.recognizes(&coverage.source)) {
         return owner.admits(coverage);
     }
     !crate::facts::RequestWorkRules::reads(&coverage.source)
 }
 
-pub type MaintenanceProgressSnapshot =
-    culprit_postgres_knowledge::family::maintenance_progress::MaintenanceProgressSnapshot<
-        FocusedRequestResult,
-        crate::Observation,
-    >;
+pub type MaintenanceProgressSnapshot = Snapshot<FocusedRequestResult, crate::Observation>;
 
-impl culprit_postgres_knowledge::family::maintenance_progress::ProgressCapture<crate::Observation>
-    for FocusedRequestResult
-{
+impl ProgressCapture<crate::Observation> for FocusedRequestResult {
     fn accepts_readback(
         &self,
         context: &NativeReadContext,

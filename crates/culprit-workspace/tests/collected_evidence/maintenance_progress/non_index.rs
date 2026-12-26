@@ -6,7 +6,7 @@ use culprit_model::{
 use culprit_postgres_knowledge::{
     family::maintenance_command::MaintenanceCommand, maintenance_progress::PostgresMaintenanceWork,
 };
-use culprit_protocol::TelemetryStream;
+use culprit_protocol::{TelemetryStream, own_rows::Lends};
 use std::collections::BTreeSet;
 
 fn non_index(source: &CollectionDescription, rows: &[TelemetryRecord]) -> bool {
@@ -51,11 +51,12 @@ async fn native_non_index_layouts_keep_version_availability_exact_counters_and_o
         assert!(analysis.report.read_complete);
         let entry = &analysis.report.entries[0];
         assert_eq!(&entry.actor, result.expected_actor().unwrap());
-        commands.insert(entry.command.as_native());
+        let command: MaintenanceCommand = *entry.command.lend().unwrap();
+        commands.insert(command.as_native());
         let has = |key: &str, text: &str| {
             entry.metrics.iter().any(|metric| metric.is(key) && metric.text.as_deref() == Some(text))
         };
-        match entry.command {
+        match command {
             MaintenanceCommand::Vacuum => {
                 assert!(entry.index.is_none());
                 assert!(has("view.maintenance_progress.metric.heap_blocks_scanned", "0"));
@@ -90,7 +91,7 @@ async fn native_non_index_layouts_keep_version_availability_exact_counters_and_o
                 assert!(has("view.maintenance_progress.metric.heap_tuples_written", "0"));
                 assert_eq!(
                     entry.index.as_ref().map(|index| index.id.as_str()),
-                    (entry.command == MaintenanceCommand::Cluster).then_some("16422")
+                    (command == MaintenanceCommand::Cluster).then_some("16422")
                 );
             }
             _ => panic!("native non-index command"),

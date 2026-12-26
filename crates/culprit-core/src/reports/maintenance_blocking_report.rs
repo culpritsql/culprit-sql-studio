@@ -5,8 +5,8 @@ use culprit_model::error::Result;
 use culprit_model::{error_detail::CollectionStop, time::ObservationBounds};
 pub type MaintenanceBlockingReport = culprit_protocol::reports::blocking::MaintenanceBlockingReport<
     crate::blocking::NativeLockEvidence,
-    culprit_postgres_knowledge::family::maintenance_command::MaintenanceCommand,
-    culprit_postgres_knowledge::maintenance_progress::PostgresIndexBuildWait,
+    crate::NativeMaintenanceCommand,
+    crate::NativeMaintenanceWait,
     crate::MetadataQueueReport,
     crate::OutputBlockingReport,
 >;

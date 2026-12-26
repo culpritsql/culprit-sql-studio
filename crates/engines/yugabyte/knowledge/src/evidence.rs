@@ -1,13 +1,10 @@
 //! Native YugabyteDB observations and their archived measurement scopes.
-use crate::family::maintenance_command::MaintenanceCommand;
 use culprit_check_kit::incident_limit::Extent;
 use culprit_model::dialect::GrammarProfile;
 use culprit_model::{
     Counter, LocalizedText, MeasurementScope, ObservationBounds, Result, hide_secrets, plan::digest,
     waits::ActivityHistory,
 };
-use culprit_model::{Error, locate_error};
-use culprit_protocol::reports::maintenance_progress_report::MaintenanceProgressEntry;
 use culprit_protocol::{CollectionStop, CollectionTarget, SourcePartition, redact::FactShareDisposition};
 use serde::{Deserialize, Serialize};
 use ts_rs::TS;
@@ -330,19 +327,7 @@ impl<Read> YugabyteFact<Read> {
         self.maintenance_point()
     }
 
-    pub fn maintenance_progress_entry<Wait>(
-        &self,
-        limitations: &mut Vec<String>,
-    ) -> culprit_model::Result<MaintenanceProgressEntry<MaintenanceCommand, Wait>> {
-        let row = self
-            .maintenance_point()
-            .ok_or_else(|| locate_error!(Error::invalid(culprit_model::t!("view.maintenance_progress.invalid"))))?;
-        let entry = row.entry()?;
-        Self::collect_maintenance_limitations([self], limitations);
-        Ok(entry)
-    }
-
-    pub fn collect_maintenance_limitations<'a>(facts: impl IntoIterator<Item = &'a Self>, limitations: &mut Vec<String>)
+    pub(crate) fn collect_maintenance_limitations<'a>(facts: impl IntoIterator<Item = &'a Self>, limitations: &mut Vec<String>)
     where
         Self: 'a,
     {

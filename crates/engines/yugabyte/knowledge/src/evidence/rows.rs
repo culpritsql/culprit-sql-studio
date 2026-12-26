@@ -1,7 +1,7 @@
 //! YugabyteDB's facts with the types of the host that keeps them.
 
 use super::{YsqlTerminationObservation, YugabyteFact};
-use crate::family::maintenance_progress::MaintenanceProgressSnapshot;
+use culprit_protocol::maintenance_progress::MaintenanceProgressSnapshot;
 use culprit_protocol::{
     own_rows::{HostRow, LendsMut, RequestIn},
     request_work::FocusedRequestResult,
