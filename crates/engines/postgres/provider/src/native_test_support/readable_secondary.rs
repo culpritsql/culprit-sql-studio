@@ -10,8 +10,7 @@ use culprit_postgres_knowledge::secondary_recovery::RecoveryEndpoint;
 use culprit_protocol::read_metrics::ClientReadMetrics;
 use culprit_protocol::text_query::MeteredQuery as _;
 use culprit_protocol::{
-    CollectionBudget, CollectionStop, SourceShutdown, collector_fleet::ActivityPolicy, connection::ConnectionSpec,
-    request_work::RequestOrigin,
+    CollectionBudget, CollectionStop, SourceShutdown, connection::ConnectionSpec, request_work::RequestOrigin,
 };
 use futures_util::{FutureExt, future::LocalBoxFuture};
 use std::{panic::AssertUnwindSafe, time::Duration};
@@ -21,10 +20,10 @@ const DATABASE: &str = "culprit_replication";
 const CASE_TIMEOUT: Duration = Duration::from_secs(300);
 const NATIVE_PHASE_TIMEOUT: Duration = Duration::from_secs(5);
 const CONFLICT_JOIN_TIMEOUT: Duration = Duration::from_secs(140);
-// The original reader first pays60s attention. Its actual120s standby conflict starts immediately
-// after Activity; focused Recovery then Settings each preserve the60s resource cooldown. The40001
-// can arrive around180s after this actor starts. The same statement works until its timeout, so it is alive beyond the
-// conflict; 57014 is no proof. A statement that only sleeps would open no incident.
+// The reader is at work before the first poll. A later poll, 60 s after the first one, opens its incident, and the actual
+// 120 s standby conflict starts right after that. So the 40001 can arrive around 180 s after this actor starts. The same
+// statement works until its timeout, so it is alive beyond the conflict; 57014 is no proof. A statement that only sleeps
+// would open no incident.
 const READER_STATEMENT_TIMEOUT: Duration = Duration::from_secs(270);
 const READER_IDLE_TIMEOUT: Duration = Duration::from_secs(275);
 const MAX_ORACLE_READS: u32 = 320;
@@ -230,17 +229,17 @@ impl ReadableSecondaryFixture {
             tokio::time::sleep(Duration::from_millis(50)).await;
         }
     }
-    pub async fn wait_for_default_adverse_reader(&mut self) {
+    /// The first poll has to see the reader at work, because one poll alone opens no incident about it.
+    pub async fn wait_for_running_reader(&mut self) {
         let pid = self.reader_identity.id.parse::<i32>().unwrap();
-        let threshold = i64::from(ActivityPolicy::default().running_after_ms);
-        let until = tokio::time::Instant::now() + Duration::from_millis(threshold as u64) + NATIVE_PHASE_TIMEOUT;
+        let until = tokio::time::Instant::now() + NATIVE_PHASE_TIMEOUT;
         loop {
-            let row=self.oracle("SELECT EXISTS(SELECT 1 FROM pg_catalog.pg_stat_activity WHERE pid=$1 AND state='active' AND backend_type='client backend' AND pg_catalog.clock_timestamp()-query_start>=($2::bigint*interval '1 millisecond'))",&[&pid,&threshold]).await;
+            let row = self.oracle("SELECT EXISTS(SELECT 1 FROM pg_catalog.pg_stat_activity WHERE pid=$1 AND state='active' AND backend_type='client backend')", &[&pid]).await;
             if row.get::<_, bool>(0) {
                 return;
             }
-            assert!(tokio::time::Instant::now() < until, "actual unchanged60s running threshold");
-            tokio::time::sleep(Duration::from_millis(500)).await;
+            assert!(tokio::time::Instant::now() < until, "the reader has to begin its statement");
+            tokio::time::sleep(Duration::from_millis(100)).await;
         }
     }
     /// A new database can have no reset timestamp. Start a known epoch on this disposable standby

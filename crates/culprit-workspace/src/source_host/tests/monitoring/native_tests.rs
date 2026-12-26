@@ -130,10 +130,20 @@ fn configured_workspace(
 }
 
 async fn step(runner: &mut FleetRunner<'_>, cancellation: &CancellationToken, events: &mut Vec<FleetCollectionEvent>) {
+    step_within(SOURCE_CAPTURE_CAP, runner, cancellation, events).await;
+}
+
+/// `most` is how many reads the whole test may take.
+async fn step_within(
+    most: usize,
+    runner: &mut FleetRunner<'_>,
+    cancellation: &CancellationToken,
+    events: &mut Vec<FleetCollectionEvent>,
+) {
     case::require_active(cancellation).unwrap();
     let result = runner
         .run(cancellation, Some(1), |event| {
-            assert!(events.len() < SOURCE_CAPTURE_CAP);
+            assert!(events.len() < most);
             events.push(event.clone());
             Ok(())
         })
