@@ -8,7 +8,7 @@ use culprit_model::{
 };
 
 pub const LOCK_TIME_METRIC: &str = "mysql.lock-time";
-const ROWS_AFFECTED_KEY: &str = "mysql.rows-affected";
+pub(super) const ROWS_AFFECTED_KEY: &str = "mysql.rows-affected";
 
 impl DigestRow {
     pub(crate) fn into_counters(

@@ -5,7 +5,12 @@ use culprit_check_kit::recorded_statement::{
     StatementIdentity, TextKey,
 };
 use culprit_model::{NativePlanIdentity, workload::family::RecordedQuery};
+use culprit_protocol::{CountedHistory, CountedSource};
 use std::collections::BTreeMap;
+
+/// The server makes a digest from the text alone, so it's still the same one after a restart.
+pub static HOURS: CountedSource =
+    CountedSource { name: crate::digest_history::MYSQL_DIGEST_CAPTURE, history: CountedHistory::of_server };
 
 pub struct DigestStatements;
 
@@ -26,8 +31,8 @@ impl RecordedStatements for DigestStatements {
         })
     }
 
-    fn counted_source(&self) -> Option<&'static culprit_protocol::CountedSource> {
-        None
+    fn counted_source(&self) -> Option<&'static CountedSource> {
+        Some(&HOURS)
     }
 
     fn find(&self, seen: &SeenRunning<'_>, recorded: &[RecordedName<'_>], complete: bool) -> FoundQueries {
@@ -75,6 +80,26 @@ mod tests {
         let identity = DigestStatements.identify(&recorded);
         assert!(identity.iter().all(|identity| identity.text == text && identity.text_key == TextKey::NotKept));
         read(identity.map(|identity| identity.hash))
+    }
+
+    #[test]
+    fn the_hours_of_a_server_go_on_after_a_restart_and_belong_to_no_other_one() {
+        use crate::{instance::resource, reads::Flavor};
+        use culprit_protocol::SourcePartition;
+        let read = |flavor, id: &str, start: &str| {
+            let member = Some(resource(flavor, id).unwrap());
+            (HOURS.history)(&SourcePartition::InstanceLocal { member, epoch: Some(start.into()) }).unwrap()
+        };
+        let (one, other) = ("3e11fa47-71ca-11e1-9e33-c80aa9429562", "3e11fa47-71ca-11e1-9e33-c80aa9429563");
+        let known = read(Flavor::Mysql, one, "first start");
+        assert_eq!(known, read(Flavor::Mysql, one, "second start"));
+        assert_ne!(known.population, read(Flavor::Mysql, other, "first start").population);
+        assert_eq!(
+            known.query_ids,
+            read(Flavor::Mysql, other, "first start").query_ids,
+            "a digest is made from the text"
+        );
+        assert!(read(Flavor::Mariadb, "abcdefghijklmnopqrstuvwxyzA=", "first start").query_ids.id().is_some());
     }
 
     #[test]

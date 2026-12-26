@@ -17,6 +17,7 @@ pub use choice::{CountedDigests, DigestEntry, DigestList, DigestOverview, LIMITS
 pub(crate) use choice::{TOOK, counting_since, took_until_the_last};
 mod reading;
 pub use reading::{DigestDefinition, LOCK_TIME_METRIC};
+mod report;
 pub const MYSQL_DIGEST_CAPTURE: &str = "mysql-performance_schema.events_statements_summary_by_digest";
 
 /// The native digest table belongs to a database target, including when its execution member is unknown.

@@ -28,6 +28,7 @@ impl NativeEngineSpec for Mysql {
         session_census: NativeCensus,
         source_scope: NativeSourceScope,
         source_vocabulary: NativeSourceVocabulary,
+        statements: NativeStatementCounters,
     }
 
     super::decline_policies! {
@@ -41,7 +42,6 @@ impl NativeEngineSpec for Mysql {
         requests: NativeRequests,
         retained_settings: NativeRetainedSettings,
         snapshot_redaction: NativeSnapshotRedaction,
-        statements: NativeStatementCounters,
     }
 
     fn editor_catalog_queries(&self) -> Option<culprit_protocol::editor::EditorCatalogQueries> {
@@ -131,6 +131,13 @@ impl super::NativeOperationalReports for Mysql {
             return Err(culprit_model::locate_error!(culprit_model::error_detail::DeliveryProblem::Integrity.error()));
         };
         kind.report_from_snapshot(read.as_read()).map(crate::LocalSnapshotReport::Mysql)
+    }
+}
+
+impl super::NativeStatementCounters for Mysql {
+    fn report(&self) -> Option<&dyn super::StatementReport> {
+        use culprit_mysql_knowledge::digest_history::CountedDigests;
+        Some(&super::native::CountedReport::<CountedDigests>::PORTABLE)
     }
 }
 

@@ -109,3 +109,20 @@ fn the_read_before_says_since_when_the_statements_are_counted() {
     assert_eq!(read().recorded_from(&[since(None)]), None);
     assert_eq!(read().recorded_from(&[]), None);
 }
+
+#[test]
+fn the_digests_of_a_server_have_the_same_kind_of_hours() {
+    use culprit_mysql_knowledge::{digest_history::MYSQL_DIGEST_CAPTURE, instance::resource, reads::Flavor};
+    let digests = |epoch: &str| {
+        let member = resource(Flavor::Mysql, "3e11fa47-71ca-11e1-9e33-c80aa9429562").unwrap();
+        let target = DatabaseIdentity::server(member.engine.clone(), "shop", "fixture.invalid", 3306, None).into();
+        let partition = SourcePartition::InstanceLocal { member: Some(member), epoch: Some(epoch.into()) };
+        CollectionDescription { target, partition, source: MYSQL_DIGEST_CAPTURE.into(), ..read() }
+    };
+    let scope =
+        |source: &CollectionDescription| source.history_scope(source.counted_history().unwrap().population).unwrap();
+    assert!(scope(&digests("first start")).same_scope(&scope(&digests("second start"))));
+    assert!(digests("first start").read_hour_until(&time("10:00:00")));
+    let other_capture = CollectionDescription { source: "mysql-operational".into(), ..digests("first start") };
+    assert_eq!(other_capture.counted_history(), None);
+}
