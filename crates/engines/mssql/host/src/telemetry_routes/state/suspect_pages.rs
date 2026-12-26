@@ -1,6 +1,5 @@
 use super::super::*;
 use super::fixtures::*;
-use culprit_core::SnapshotAcquisition;
 use culprit_core::telemetry::NativeDataset;
 use culprit_model::snapshot_options::SnapshotOptions;
 use culprit_model::{

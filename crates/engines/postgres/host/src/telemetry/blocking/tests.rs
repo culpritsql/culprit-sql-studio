@@ -453,7 +453,7 @@ async fn a_part_that_does_not_come_costs_the_chain_nothing() {
         reader.replies[at] = Err(error);
         let captured = capture(&mut reader, "fixture.invalid", 9, &request(focus.clone())).await.unwrap();
         let (snapshot, result) = captured.description.observation.focused_blocking_result().unwrap();
-        assert_eq!((&result.missing, reader.calls.len()), (&missing, calls), "{at}");
+        assert_eq!((&result.chain.missing, reader.calls.len()), (&missing, calls), "{at}");
         assert_eq!(result.closure.status, BlockingClosureStatus::Observed);
         assert_eq!(result.request_end, BlockingRequestState::SameStatement);
         assert_eq!((snapshot.observations, captured.records.len()), (2, 2));

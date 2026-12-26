@@ -343,7 +343,7 @@ async fn a_poll_names_who_holds_a_lock_and_counts_who_waits_for_it() {
         let row = of(name);
         assert_eq!((row.waiting_on_lock, row.blocking_status), (Some(true), status), "{row:?}");
         let wait = row.wait.as_ref().unwrap();
-        assert_eq!(wait.owners, [named.clone()], "{name}");
+        assert_eq!(wait.owners, std::slice::from_ref(&named), "{name}");
         assert_eq!(wait.resources.as_ref().unwrap()[0].object.as_deref(), Some("public.hot_row"));
     }
     let templates = serde_json::to_string(&source.read_metrics()).unwrap();
