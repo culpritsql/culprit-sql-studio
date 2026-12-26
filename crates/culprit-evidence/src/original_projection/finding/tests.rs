@@ -1,8 +1,15 @@
-use super::{FindingLinks, MAX_DERIVED_REFERENCES};
+use super::{FindingEvidence, FindingLinks, MAX_DERIVED_REFERENCES};
 use crate::original_projection::tests::receipt;
-use culprit_model::{identity::NativeIdentity, plan::digest, serialization::json_size};
+use culprit_model::{
+    NativeQueryIdentity,
+    identity::NativeIdentity,
+    plan::{DefinitionPayload, PayloadUnavailable, digest},
+    serialization::json_size,
+    workload::family::{FamilyBasis, FamilyMember, StatementFamily, StatementId},
+};
 use culprit_protocol::{
     DiagnosticEvidenceRef, NativeRecordIdentity, REPRESENTATION_VERSION, TelemetryStream, batch_id,
+    derived_diagnosis::DefinedQuery,
 };
 use std::{cmp::Reverse, collections::BTreeMap};
 
@@ -80,4 +87,31 @@ fn a_record_without_room_for_every_link_keeps_the_most_important_ones() {
     assert_eq!(rest(4 * bytes - 1), (vec![1, 2, 3], Some(1)));
     assert_eq!(rest(bytes), (vec![3], Some(3)));
     assert_eq!(rest(0), (vec![], Some(4)));
+}
+
+#[test]
+fn a_finding_has_the_text_of_the_costliest_query_that_was_read() {
+    let query = |id: &str| NativeQueryIdentity { query_id: id.into(), qualifiers: BTreeMap::new() };
+    let unread = || DefinitionPayload::Unavailable { reason: PayloadUnavailable::NotInTime };
+    let text = |text: &str| DefinitionPayload::from_redacted_text(text.into());
+    let read = [("9", text("other")), ("3", text("third")), ("1", unread()), ("2", text("second"))];
+    let definitions = read.map(|(id, sql)| DefinedQuery { identity: query(id), reference: link(0), sql });
+    let named = |members: &[&str]| {
+        let member = |id: &&str| FamilyMember { query: query(id), object: None, plans: vec![], periods: vec![] };
+        let statement = StatementFamily {
+            id: StatementId::HashOnly { hash: "0A".into(), schema: None },
+            basis: FamilyBasis::QueryHashOnly,
+            text_digest: None,
+            differs_in: Default::default(),
+            also_in_callers: false,
+            members: members.iter().map(member).collect(),
+            omitted: None,
+        };
+        let mut found = FindingEvidence::of_rows(FindingLinks::default());
+        found.text = Some(definitions[0].clone());
+        found.name(&statement, definitions.iter());
+        found.text.map(|text| text.identity.query_id).unwrap()
+    };
+    assert_eq!([named(&["1", "2", "3"]), named(&["3", "2", "1"])], ["2", "3"]);
+    assert_eq!(named(&["1", "4"]), "9", "it keeps the text that it had");
 }
