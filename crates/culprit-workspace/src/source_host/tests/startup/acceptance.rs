@@ -569,7 +569,7 @@ async fn late_numbers_a_correction_and_a_late_plan_improve_the_same_case_once_ea
     let collector = collected(server, 150).await;
     let left_until = |after: i64| {
         let left = closes + chrono::TimeDelta::seconds(after) - clock::now();
-        u64::try_from(left.num_seconds()).expect("the time before this step was too short")
+        u64::try_from(left.num_seconds()).expect("the step before this one took longer")
     };
 
     let first = incident(&collector, "Lock-wait").await;
@@ -580,7 +580,8 @@ async fn late_numbers_a_correction_and_a_late_plan_improve_the_same_case_once_ea
     works(&collector, left_until(600)).await;
     let with_the_hour = incident(&collector, "Lock-wait").await;
     collector.servers.lock().unwrap().get_mut(SHOP).unwrap().hours.as_mut().unwrap().hours[0] = work(4_849);
-    works(&collector, left_until(1_200)).await;
+    // Until everything of a step has arrived, a quarter of an hour goes by.
+    works(&collector, left_until(2_700)).await;
     let corrected = incident(&collector, "Lock-wait").await;
     collector.servers.lock().unwrap().get_mut(SHOP).unwrap().hours.as_mut().unwrap().shows_plans = true;
     works(&collector, 3_600).await;
