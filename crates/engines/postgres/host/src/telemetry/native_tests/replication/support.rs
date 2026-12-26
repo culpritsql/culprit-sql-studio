@@ -1,6 +1,6 @@
 use super::super::super::*;
 use culprit_admission::SourceGate;
-use culprit_model::coverage::SourceState;
+use culprit_model::coverage::{SourceState, StateSourceCoverage};
 use culprit_model::{
     error::{ErrorCode, Result},
     error_detail::CollectionStop,
@@ -308,6 +308,19 @@ impl Fixture {
         specification: &ConnectionSpec,
         limits: CollectionBudget,
     ) -> (CollectionManifest, Vec<ExportedRecord>) {
+        let (manifest, records) = self.capture_first_rows(specification, limits).await;
+        let sources = &manifest.description.as_ref().unwrap().observation.snapshot().unwrap().sources;
+        let is_whole = |scope: &StateSourceCoverage| matches!(scope.state, SourceState::Collected | SourceState::Empty);
+        assert!(sources.iter().all(is_whole), "{sources:?}");
+        (manifest, records)
+    }
+
+    /// A capture as far as its limits let it come. Its sources can have more rows than it.
+    pub(super) async fn capture_first_rows(
+        &mut self,
+        specification: &ConnectionSpec,
+        limits: CollectionBudget,
+    ) -> (CollectionManifest, Vec<ExportedRecord>) {
         let roster = culprit_postgres_provider::native_test_support::inspection::roster();
         let expected_queries = if limits.max_queries >= 6 { 6 } else { 4 };
         self.providers.push(crate::PostgresBinding::new(specification).unwrap());
@@ -344,15 +357,6 @@ impl Fixture {
             .collect::<Vec<_>>();
         let source = manifest.description.as_ref().unwrap();
         assert_eq!(source.observation.snapshot().unwrap().records as usize, records.len());
-        assert!(
-            source
-                .observation
-                .snapshot()
-                .unwrap()
-                .sources
-                .iter()
-                .all(|scope| matches!(scope.state, SourceState::Collected | SourceState::Empty))
-        );
         for record in &records {
             assert_eq!(
                 *record,
@@ -367,7 +371,7 @@ impl Fixture {
         }
         let native_points = rows(&records);
         let snapshot = ReplicationSnapshot::from_source(source, native_points.clone()).unwrap();
-        assert!(snapshot.is_valid(), "a complete native capture must cross the shared snapshot boundary");
+        assert!(snapshot.is_valid(), "a finished native capture must cross the shared snapshot boundary");
         let declared = source.observation.snapshot().unwrap();
         assert_eq!(snapshot.sources, declared.sources);
         assert_eq!(snapshot.observations, native_points);

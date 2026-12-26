@@ -94,7 +94,7 @@ fn a_report_names_every_limit_of_its_read() {
     assert_eq!(native(member), [false, false, false, false, true], "nobody knows which server answered");
 }
 
-/// A source is partial when it lost rows, and says why it gave none.
+/// A source is partial when it lost rows, and says why it gave none or not all of them.
 #[test]
 fn a_source_says_what_became_of_its_rows() {
     let told = |source: StateSourceCoverage, rows, complete| {
@@ -106,6 +106,9 @@ fn a_source_says_what_became_of_its_rows() {
     assert_eq!(told(collected(), 2, true), (SourceState::Collected, None));
     assert_eq!(told(collected(), 1, true), (SourceState::Partial, lost.clone()));
     assert_eq!(told(collected(), 2, false), (SourceState::Partial, lost));
+    let first = collected().with_part(Some(culprit_model::coverage::SourcePart::FirstRows));
+    let more = "Only the first 2 rows of replicas were read. There are more.";
+    assert_eq!(told(first, 2, true), (SourceState::Partial, Some(more.into())));
     let denied = StateSourceCoverage::unavailable("replicas".into(), ErrorCode::PermissionDenied, None);
     let refused = Some(t!("view.replication.source_error"));
     assert_eq!(told(denied, 0, false), (SourceState::Unavailable, refused));

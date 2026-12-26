@@ -1,4 +1,5 @@
 use super::support::*;
+use culprit_model::coverage::{SourceState, StateSourceCoverage};
 use culprit_model::error_detail::CollectionStop;
 use futures_util::FutureExt;
 
@@ -12,10 +13,16 @@ async fn a_query_limit_ends_the_real_replication_capture_and_a_row_limit_leaves_
             queries.budget.max_queries = 3;
             fixture.stopped_capture(&specification, queries, CollectionStop::QueryLimit, false).await;
             let limits = culprit_protocol::CollectionBudget { max_snapshot_rows: 1, ..request().budget };
-            let (manifest, records) = fixture.capture_with_budget(&specification, limits).await;
+            let (manifest, records) = fixture.capture_first_rows(&specification, limits).await;
             assert_eq!(records.len(), 1);
             let snapshot = manifest.description.as_ref().unwrap().observation.snapshot().unwrap();
-            assert!(snapshot.sources.iter().all(|source| !source.fully_observed()));
+            // One statement reads all sources, so each of them can lack rows. None of them was refused or is empty.
+            let sources = &snapshot.sources;
+            let lacks_rows =
+                |source: &StateSourceCoverage| source.state == SourceState::Partial && source.error_code.is_none();
+            assert!(!sources.is_empty() && sources.iter().all(lacks_rows), "{sources:?}");
+            let has_more = |source: &&StateSourceCoverage| source.stopped == Some(CollectionStop::RowLimit);
+            assert_eq!(sources.iter().filter(has_more).count(), 1, "one row didn't fit: {sources:?}");
         }
         .boxed_local()
     })
