@@ -1,12 +1,10 @@
+use super::super::focus_fixture::{foreign_dataset, original_focus};
 use super::*;
-use culprit_core::telemetry::NativeDataset;
 use culprit_model::{
     error::ErrorCode,
     error_detail::CollectionStop,
     identity::{NativeIdentity, SharedResourceIdentity, SharedResourceKind},
 };
-use culprit_mssql_portable::capture::MssqlDataset;
-use culprit_mysql_knowledge::capture_dataset::MysqlCaptureDataset as MysqlDataset;
 use culprit_portable_roster::engine_ids;
 use culprit_protocol::connection::ConnectionSpec;
 use culprit_protocol::recipes::recipe_catalog_is_valid;
@@ -27,7 +25,7 @@ fn request(registration: &Registration, budget: CollectionBudget) -> CollectionR
         selection: match registration.route {
             Route::MaintenanceProgress => CollectionSelection::focused_request_snapshot(
                 SnapshotDataset::MaintenanceProgress,
-                Box::new(super::super::focus_fixture::original_focus()),
+                Box::new(original_focus()),
             ),
             _ => match collection(registration.route) {
                 TelemetryCollection::Activity => CollectionSelection::plain_activity(),
@@ -66,9 +64,9 @@ fn unsupported_sources_and_shared_subjects_do_not_inherit_postgresql_routes() {
         SnapshotDataset::Cleanup,
         SnapshotDataset::Sequences,
         SnapshotDataset::Replication,
-        SnapshotDataset::Native(NativeDataset::Mssql(MssqlDataset::PageWaitTargets)),
-        SnapshotDataset::Native(NativeDataset::Mysql(MysqlDataset::RuntimeDistributions)),
-        SnapshotDataset::Native(NativeDataset::Mssql(MssqlDataset::TaskSpace)),
+        foreign_dataset("mssql", "page-wait-targets"),
+        foreign_dataset("mysql", "runtime-distributions"),
+        foreign_dataset("mssql", "task-space"),
         SnapshotDataset::NativeFailures,
     ] {
         let request = CollectionRequest {
@@ -94,10 +92,11 @@ fn unsupported_sources_and_shared_subjects_do_not_inherit_postgresql_routes() {
         assert!(!accepts(registration, &request));
         assert_eq!(open(&driver, &request).err().unwrap().code, ErrorCode::Unsupported);
     }
-    assert!(declarations().iter().all(|recipe| recipe.selector
-        != RecipeSelector::Focused(FocusedRecipeKind::Mssql(
-            culprit_mssql_portable::capture::MssqlFocusedRecipeKind::PageWait
-        ))));
+    assert!(
+        declarations()
+            .iter()
+            .all(|recipe| !matches!(recipe.selector, RecipeSelector::Focused(FocusedRecipeKind::Mssql(_))))
+    );
 }
 
 #[test]

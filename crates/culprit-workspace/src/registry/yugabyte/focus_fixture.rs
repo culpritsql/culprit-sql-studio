@@ -12,6 +12,11 @@ use culprit_protocol::{
 };
 use std::collections::VecDeque;
 
+/// A dataset that only another engine has.
+pub(crate) fn foreign_dataset(engine: &str, name: &str) -> SnapshotDataset {
+    serde_json::from_value(serde_json::json!({ engine: name })).unwrap()
+}
+
 pub(crate) const NODE: &str = "0123456789abcdef0123456789abcdef";
 pub(crate) const BACKEND: &str = "2026-11-15T08:00:00.000001Z";
 pub(crate) const REQUEST: &str = "2026-11-15T09:00:00.000002Z";

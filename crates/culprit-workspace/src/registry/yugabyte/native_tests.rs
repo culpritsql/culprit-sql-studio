@@ -1,6 +1,6 @@
+use super::focus_fixture::foreign_dataset;
 use super::{YugabyteBinding, YugabyteProvider};
 use crate::{ProviderReads, TelemetryProvider, TelemetryRequest};
-use culprit_core::telemetry::NativeDataset;
 use culprit_core::telemetry::*;
 use culprit_model::error::ErrorCode;
 use culprit_model::{
@@ -8,7 +8,6 @@ use culprit_model::{
     runtime_measurement::{RuntimeMetricKey, RuntimeMetricUnit},
 };
 use culprit_model::{Environment, MeasurementScope};
-use culprit_mssql_portable::capture::MssqlDataset;
 use culprit_portable_roster::engine_ids;
 use culprit_protocol::connection::ConnectionSpec;
 use culprit_protocol::{ActivityBlockingStatus, ActivityPopulation, CollectionBudget, SourceShutdown};
@@ -41,10 +40,7 @@ fn construction_is_offline_and_does_not_advertise_unimplemented_native_sources()
     };
     let source = provider.telemetry_source(TelemetryRequest::Ordinary(&request)).unwrap();
     assert_eq!(source.query_count(), 0);
-    for dataset in [
-        SnapshotDataset::Native(NativeDataset::Mssql(MssqlDataset::MissingIndexes)),
-        SnapshotDataset::Native(NativeDataset::Mssql(MssqlDataset::TaskSpace)),
-    ] {
+    for dataset in [foreign_dataset("mssql", "missing-indexes"), foreign_dataset("mssql", "task-space")] {
         let unsupported = CollectionRequest {
             subject: culprit_protocol::CollectionSubject::Database,
             selection: CollectionSelection::plain_snapshot(dataset),
