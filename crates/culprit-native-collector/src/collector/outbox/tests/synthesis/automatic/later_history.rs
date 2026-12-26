@@ -11,13 +11,20 @@ use crate::collector::{
 };
 use culprit_collector::{delivery::recovery::RecoveryStore as _, failing::Stage};
 use culprit_core::telemetry::{ActivitySessionContext, DIAGNOSTIC_CONTROLLER_VERSION, SessionNativeContext};
-use culprit_model::{Counter, derived_diagnosis::DerivedPlanLink, identity::SessionLifecycle};
+use culprit_model::{
+    Counter,
+    deadlock::{DeadlockPattern, DeadlockProcess},
+    derived_diagnosis::DerivedPlanLink,
+    identity::SessionLifecycle,
+};
 use culprit_mssql::{
     activity::session_context::{MssqlRequestExecution, MssqlSessionContext, MssqlSessionTimeTokens},
     query_store::definitions::STATEMENT_HANDLE,
     request_work::mssql_request_statement_identity,
 };
-use culprit_protocol::derived_diagnosis::participants::DerivedHistoryMatch;
+use culprit_protocol::{
+    DeadlockEvent, DiagnosticLifecycle, EventHistoryDescription, derived_diagnosis::participants::DerivedHistoryMatch,
+};
 use tokio_util::sync::CancellationToken;
 
 pub(super) const TEXT: &str = "0900AB";
@@ -175,6 +182,77 @@ async fn an_incident_gets_its_query_from_the_hour_that_is_read_after_it() {
         analyze_all(&outbox, &analysis).await;
         assert_eq!(answers(&seen).len(), known, "{case}");
     }
+}
+
+/// The server ended the update to resolve a deadlock. Its report has only the hash of the statement.
+async fn read_deadlock(outbox: &mut Outbox) {
+    let read = EventHistoryDescription {
+        from: "2020-01-01T06:00:00Z".into(),
+        until: "2020-01-01T06:31:00Z".into(),
+        observed_at: "2020-01-01T06:31:00Z".into(),
+        retained_from: Some("2020-01-01T06:00:00Z".into()),
+        read_until: None,
+        next: None,
+        history_complete: true,
+        unavailable_error: None,
+    };
+    let source = CollectionDescription {
+        source: culprit_model::coverage::sources::DEADLOCKS.into(),
+        observation: SourceObservation::event_history(read),
+        ..source()
+    };
+    let ended = DeadlockProcess {
+        id: "process61".into(),
+        victim: true,
+        session: Some("61".into()),
+        database: Some("fixture".into()),
+        query_hash: plan().query.qualifiers.get("query_hash").cloned(),
+        ..Default::default()
+    };
+    let deadlock = DeadlockEvent {
+        position: digest(b"position"),
+        file_id: digest(b"file"),
+        file_offset: "0".into(),
+        graph_ordinal: 0,
+        at: "2020-01-01T06:30:00Z".into(),
+        processes: vec![ended, DeadlockProcess { id: "process62".into(), ..Default::default() }],
+        resources: vec![],
+        pattern: DeadlockPattern::Cycle,
+    };
+    captured_fixture(outbox, source, vec![TelemetryRecord::Deadlock(deadlock)]).await;
+    diagnose(outbox).await;
+}
+
+/// A deadlock is over at once, and an incident that is a single moment can get better too.
+#[tokio::test]
+async fn a_deadlock_gets_the_text_that_its_report_lacks_from_the_hour_that_is_read_after_it() {
+    let temp = tempfile::tempdir().unwrap();
+    let (_, mut outbox) = box_at(&temp);
+    let seen = SeenIncidents::default();
+    let analysis = real_analysis(&seen);
+    install(&mut outbox, &analysis).await;
+    read_deadlock(&mut outbox).await;
+    analyze_all(&outbox, &analysis).await;
+    let before = answers(&seen).pop().expect("a deadlock is an incident");
+    let ended = |answer: &DerivedIncident| {
+        let entries = &answer.case.participants.entries;
+        entries.iter().find_map(|entry| entry.statements.first()).unwrap().statement().clone()
+    };
+    assert_eq!((ended(&before).sql.is_available(), history(&before)), (false, None));
+
+    read_hour(&mut outbox).await;
+    diagnose(&mut outbox).await;
+    assert!(compare(&mut outbox).await.unwrap(), "the hour knows the hash");
+    analyze_all(&outbox, &analysis).await;
+    let after = answers(&seen).pop().unwrap();
+    assert_eq!(after.entry.episode_id, before.entry.episode_id);
+    assert_eq!(after.entry.revision.get(), before.entry.revision.get() + 1);
+    assert_eq!(before.entry.lifecycle, DiagnosticLifecycle::Happened);
+    assert_eq!(after.entry.lifecycle, before.entry.lifecycle, "it stays over");
+    assert!(ended(&after).sql.is_available(), "{after:#?}");
+    let Some(DerivedHistoryMatch::Family { queries, .. }) = history(&after) else { panic!("{after:#?}") };
+    assert_eq!(queries.as_slice(), [plan().query]);
+    assert!(!compare(&mut outbox).await.unwrap(), "once is enough");
 }
 
 /// Two polls see the update wait for the same lock of session 62, long enough for an incident.

@@ -631,6 +631,10 @@ async fn captured_fixture(
             from: source.query_history().unwrap().interval.from.clone(),
             until: source.query_history().unwrap().interval.until.clone(),
         },
+        TelemetryCollection::DeadlockHistory => {
+            let read = source.events().unwrap();
+            CollectionSelection::DeadlockHistory { from: read.from.clone(), until: read.until.clone(), after: None }
+        }
         TelemetryCollection::Activity => CollectionSelection::plain_activity(),
         _ => panic!("this fixture uses existing catalog/history/activity readers only"),
     };

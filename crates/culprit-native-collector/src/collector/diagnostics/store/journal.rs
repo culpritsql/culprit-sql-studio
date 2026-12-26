@@ -7,7 +7,7 @@ use culprit_model::locate_error;
 use culprit_protocol::{
     DiagnosisRefusal, DiagnosticCaptureRef,
     collector_diagnostics::{CheckedTransition, IncidentViolation, UpdateViolation},
-    diagnostic_revision::{OriginalSpan, RevisionSignal, TransitionViolation},
+    diagnostic_revision::TransitionViolation,
 };
 #[cfg(test)]
 pub(super) use stored::input_bytes;
@@ -122,15 +122,14 @@ fn is_history_read(tx: &CaptureTx<'_>, input_id: &str) -> Result<bool> {
     Ok(decode::<CollectionDescription>(&input.source)?.query_history().is_some())
 }
 
-/// A later read of the query history can say more about the incidents of this step.
+/// A later read of the query history can say more about the incidents of this step. Also about one that was a single
+/// moment: a deadlock often names a statement only by its hash, and the hour in which it ran has the text.
 fn follow_cases(tx: &CaptureTx<'_>, scope: &str, update: &DiagnosticUpdate) -> Result<()> {
     let open = update.checkpoint.episodes.iter().map(|episode| episode.id.as_str()).collect();
     let steps: Vec<_> = update
         .revisions
         .iter()
         .map(|revision| &revision.episode)
-        // The history itself has recorded these, so it already said what it knows.
-        .filter(|episode| !matches!(episode.signal.original_span(), Some(OriginalSpan::Historical)))
         .map(|episode| {
             Ok(stored::CaseStep {
                 incident: &episode.id,
