@@ -11,10 +11,7 @@ use crate::{
         ResourceSampleRecord, SnapshotDataset, TelemetryRecord,
     },
 };
-use culprit_evidence::original_projection::{
-    references::ReferencedRows,
-    state::{CapturedRows, SnapshotRow},
-};
+use culprit_evidence::original_projection::{references::ReferencedRows, state::CapturedRows};
 use culprit_model::{
     Error, MeasurementScope, Result, engine_access::EngineAccess, error_detail::DeliveryProblem, locate_error,
 };

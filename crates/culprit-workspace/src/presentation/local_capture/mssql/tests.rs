@@ -1,22 +1,9 @@
 use super::*;
 use crate::capture_fixtures::own_reports;
 use culprit_check_kit::own_reports::OwnReport;
-use culprit_core::telemetry::*;
-use culprit_model::Counter;
-use culprit_model::i18n::ReportText;
-use culprit_model::reports::memory_participants::MemoryParticipantExplanation;
-use culprit_model::{
-    coverage::StateSourceCoverage,
-    error_detail::DeliveryProblem,
-    identity::NativeIdentity,
-    plan::{DefinitionPayload, PayloadUnavailable},
-};
-use culprit_mssql::{
-    catalog::database_properties::{DATABASE_PROPERTIES_SOURCE, DatabasePropertiesObservation, DatabasePropertiesRead},
-    request_work::memory::{
-        ExecutionGrantQueue, ExecutionGrantResourceObservation, MssqlStoredTempdbDataLimits,
-        MssqlWorkloadGroupTempdbObservation,
-    },
+use culprit_model::coverage::StateSourceCoverage;
+use culprit_mssql::catalog::database_properties::{
+    DATABASE_PROPERTIES_SOURCE, DatabasePropertiesObservation, DatabasePropertiesRead,
 };
 use culprit_protocol::ObservationReadContext;
 

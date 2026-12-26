@@ -1,7 +1,6 @@
 //! Admit the operational sample stream and delegate original membership to Protocol.
 use super::{CollectionDescription, Result, TelemetryRecord, valid_key};
 use crate::retained_synthesis::{collected_evidence::captures_of, collected_resources::KeyedRow};
-use culprit_evidence::original_projection::state::SnapshotRow;
 use culprit_model::{StateSourceCoverage, error_detail::CollectionStop};
 use culprit_protocol::{
     CollectionBudget, NativeReadContext, TelemetryStream,

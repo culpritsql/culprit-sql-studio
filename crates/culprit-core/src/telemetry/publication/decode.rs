@@ -2,7 +2,9 @@
 
 use crate::telemetry::*;
 use culprit_model::{Result, error_detail::DeliveryProblem, locate_error};
-use culprit_protocol::{DecodedProjection as Decoded, EvidenceGapReason, TelemetryStream};
+use culprit_protocol::{
+    DecodedProjection as Decoded, EvidenceGapReason, TelemetryStream, own_intervals::OwnInterval as _,
+};
 use serde_json::{Map, Value, json};
 
 use culprit_evidence::analytical::{
