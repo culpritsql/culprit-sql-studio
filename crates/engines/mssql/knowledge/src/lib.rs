@@ -14,6 +14,7 @@ mod tests;
 pub mod activity;
 pub mod agent_jobs;
 pub mod analysis_policy;
+pub mod attach_options;
 pub mod backup_history;
 pub mod capture_recipes;
 mod capture_room;

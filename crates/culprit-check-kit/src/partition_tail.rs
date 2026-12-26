@@ -206,27 +206,26 @@ pub fn expiring_partition_words(e: &ExpiringPartition) -> Words {
     let mut words = Words::default();
     if days_remaining > 0.0 {
         words.title = t!(
-            "check.table_bloat.partition.title.ends",
+            "check.partition_tail.title.ends",
             parent = parent_short,
             part = last_part,
             date = bound_date,
             days = format::days(days_remaining)
         );
-        words.impact_label = t!("check.table_bloat.partition.impact.ends", days = format::days(days_remaining));
+        words.impact_label = t!("check.partition_tail.impact.ends", days = format::days(days_remaining));
     } else {
         words.title =
-            t!("check.table_bloat.partition.title.ended", parent = parent_short, part = last_part, date = bound_date);
-        words.impact_label = t!("check.table_bloat.partition.impact.ended", date = bound_date);
+            t!("check.partition_tail.title.ended", parent = parent_short, part = last_part, date = bound_date);
+        words.impact_label = t!("check.partition_tail.impact.ended", date = bound_date);
     }
     words.summary =
-        t!("check.table_bloat.partition.summary", parent = parent, n = parts, part = last_part, bound = bound_literal);
-    words.metric_labels =
-        vec![t!("check.table_bloat.partition.metric.partitions"), t!("check.table_bloat.partition.metric.days")];
+        t!("check.partition_tail.summary", parent = parent, n = parts, part = last_part, bound = bound_literal);
+    words.metric_labels = vec![t!("check.partition_tail.metric.partitions"), t!("check.partition_tail.metric.days")];
     words.fix = Some(Fix {
-        summary: t!("check.table_bloat.partition.fix", parent = parent, bound = bound_literal),
+        summary: t!("check.partition_tail.fix", parent = parent, bound = bound_literal),
         sql: None,
-        cost: Some(t!("check.table_bloat.partition.fix_cost")),
+        cost: Some(t!("check.partition_tail.fix_cost")),
     });
-    words.verify = vec![t!("check.table_bloat.partition.verify", parent = parent)];
+    words.verify = vec![t!("check.partition_tail.verify", parent = parent)];
     words
 }

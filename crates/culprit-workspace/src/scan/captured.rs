@@ -20,7 +20,23 @@ pub struct ScanAttachment {
     evidence: fn(LocalCapturedAnalysis, Engine) -> Result<CapturedScanEvidence>,
 }
 
+/// An option of the scan command that names a saved capture, and the catalog key of its help.
+pub struct AttachmentOption {
+    pub name: &'static str,
+    pub help: &'static str,
+    pub attachment: ScanAttachment,
+}
+
 impl ScanAttachment {
+    /// One option for every saved capture that a scan can carry.
+    pub fn options() -> impl Iterator<Item = AttachmentOption> {
+        std::iter::once(source_acquisition::option()).chain(mssql::options())
+    }
+
+    fn option(self, name: &'static str, help: &'static str) -> AttachmentOption {
+        AttachmentOption { name, help, attachment: self }
+    }
+
     const fn new(
         analysis: crate::LocalCaptureAnalysisKind,
         evidence: fn(LocalCapturedAnalysis, Engine) -> Result<CapturedScanEvidence>,

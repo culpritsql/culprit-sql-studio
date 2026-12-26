@@ -7,11 +7,11 @@ use std::collections::BTreeMap;
 use culprit_check_kit::{
     Applicability, CheckDecl, Contributed, Decision, Diagnosis, Scan, SharedCheck, Tense, Verdict, Wording, Words,
     WorstCases,
+    compiling::{CompileMemoryWords, CompilingWords},
     evidence::{
         MEDIUM_MS_A_DAY, RateBasis, complete_workload, query_stopped,
         requirements::{QueryMeasure, Requirement},
     },
-    recorded_waits::IntervalHistoryPolicy,
     statement_handle::Handle,
     workload_finding::{
         comparable_planning_time, number, share_words, statement_evidence, workload_at_least, workload_ran_phrase,
@@ -42,12 +42,12 @@ pub static DECLARATION: LazyLock<CheckDecl> = LazyLock::new(|| {
 
 pub struct PlanningTimeDiagnosis {
     memory: Contributed<BTreeMap<usize, CompilationMemory>>,
-    history: IntervalHistoryPolicy,
+    compiling: Option<CompilingWords>,
 }
 
 impl PlanningTimeDiagnosis {
-    pub fn bind(memory: Contributed<BTreeMap<usize, CompilationMemory>>, history: IntervalHistoryPolicy) -> Self {
-        Self { memory, history }
+    pub fn bind(memory: Contributed<BTreeMap<usize, CompilationMemory>>, compiling: Option<CompilingWords>) -> Self {
+        Self { memory, compiling }
     }
 }
 
@@ -66,7 +66,8 @@ impl Diagnosis for PlanningTimeDiagnosis {
         let memory = scan.statement_contributions(&self.memory)?;
         let fields = scan.base().fields();
         let Some(workload) = fields.workload.as_ref() else { return Ok(Vec::new()) };
-        let observed = scan.application_queries().map(|(position, query)| (query, memory.get(&position).copied()));
+        let measured = |position| Some((self.compiling?.memory, memory.get(&position).copied()?));
+        let observed = scan.application_queries().map(|(position, query)| (query, measured(position)));
         let complete = complete_workload(workload, &fields.sources);
         Ok(cases(workload, scan.server(), scan.engine(), observed, |query| {
             query_stopped(workload, query, complete).is_some()
@@ -81,7 +82,7 @@ impl Diagnosis for PlanningTimeDiagnosis {
     }
 
     fn word(&self, wording: &Wording<'_>, case: &PlanningTime<'_>) -> Words {
-        words(wording.query_handle_of(case.q), case, self.history)
+        words(wording.query_handle_of(case.q), case, self.compiling)
     }
 }
 
@@ -98,23 +99,15 @@ pub struct PlanningTime<'s> {
     /// Planning time against planning and running together.
     share: f64,
     step: PlanningStep,
-    investigation: PlanningInvestigation,
     severity: Severity,
-    memory: Option<CompilationMemory>,
-}
-
-#[derive(Clone, Copy)]
-enum PlanningInvestigation {
-    PreparationAndPlanChoice,
-    StatementRecompileDirective,
-    CompilationCauseUnknown,
+    memory: Option<(CompileMemoryWords, CompilationMemory)>,
 }
 
 fn cases<'s>(
     workload: &'s Workload,
     server: &ServerInfo,
     engine: Engine,
-    queries: impl Iterator<Item = (&'s QueryStat, Option<CompilationMemory>)>,
+    queries: impl Iterator<Item = (&'s QueryStat, Option<(CompileMemoryWords, CompilationMemory)>)>,
     stopped: impl Fn(&QueryStat) -> bool,
 ) -> Vec<PlanningTime<'s>> {
     let step = engine.spec().statement_metrics().planning;
@@ -142,15 +135,8 @@ fn cases<'s>(
                     .filter(|average| average.is_finite()),
                 share,
                 step,
-                investigation: if step == PlanningStep::Planning {
-                    PlanningInvestigation::PreparationAndPlanChoice
-                } else if q.recompile_on_execution == Some(true) {
-                    PlanningInvestigation::StatementRecompileDirective
-                } else {
-                    PlanningInvestigation::CompilationCauseUnknown
-                },
                 severity,
-                memory,
+                memory: memory.filter(|(_, memory)| memory.is_valid() && memory.is_measured()),
             };
             (
                 case,
@@ -192,22 +178,16 @@ fn metrics(case: &PlanningTime<'_>) -> Vec<culprit_check_kit::MetricEvidence> {
         metrics.push(number(key, events, Unit::Count));
     }
     metrics.push(number(key!("common.metric.runs"), case.q.executions, Unit::Count));
-    if let Some(memory) = measured_memory(case) {
-        for (key, kb) in [
-            (key!("common.metric.compile_memory_average"), memory.average_kb),
-            (key!("common.metric.compile_memory_last"), memory.last_kb),
-            (key!("common.metric.compile_memory_maximum"), memory.maximum_kb),
-        ] {
+    if let Some((names, memory)) = case.memory {
+        for (key, kb) in
+            [(names.average, memory.average_kb), (names.last, memory.last_kb), (names.maximum, memory.maximum_kb)]
+        {
             if let Some(kb) = kb {
                 metrics.push(number(key, kb * 1024.0, Unit::Bytes));
             }
         }
     }
     metrics
-}
-
-fn measured_memory(case: &PlanningTime<'_>) -> Option<CompilationMemory> {
-    case.memory.filter(|memory| memory.is_valid() && memory.is_measured())
 }
 
 fn decision(case: PlanningTime<'_>) -> Decision<PlanningTime<'_>> {
@@ -227,10 +207,13 @@ fn decision(case: PlanningTime<'_>) -> Decision<PlanningTime<'_>> {
     }
 }
 
-fn words(handle: Handle, case: &PlanningTime<'_>, history: IntervalHistoryPolicy) -> Words {
+fn words(handle: Handle, case: &PlanningTime<'_>, compiling: Option<CompilingWords>) -> Words {
     let PlanningTime { q, plan_ms, share, step, workload, stopped, .. } = *case;
     let mut words = Words::default();
     let handle = handle.words();
+    let say = |key| culprit_model::i18n::t(key, &[]);
+    // Only the engine can read in a statement that it asks for a new plan on every run.
+    let asked = compiling.filter(|_| q.recompile_on_execution == Some(true)).map(|own| own.asked_each_run);
     // PostgreSQL plans a statement, SQL Server compiles it: the messages' `select` words each.
     let work = match step {
         PlanningStep::Planning => "plan",
@@ -254,9 +237,7 @@ fn words(handle: Handle, case: &PlanningTime<'_>, history: IntervalHistoryPolicy
     if let Some(average) = case.average_ms {
         summary.push(t!("check.planning_time.summary.average", work = work, average = format::duration(average)));
     }
-    if matches!(case.investigation, PlanningInvestigation::StatementRecompileDirective) {
-        summary.push(t!("check.planning_time.summary.recompile_hint"));
-    }
+    summary.extend(asked.map(|asked| say(asked.summary)));
     words.summary = summary.join(" ");
     words.impact_label = t!("check.planning_time.impact", share = format::percent(share));
     words.metric_labels = metrics(case)
@@ -264,13 +245,11 @@ fn words(handle: Handle, case: &PlanningTime<'_>, history: IntervalHistoryPolicy
         .filter_map(|metric| metric.key.as_ref())
         .map(|key| culprit_model::i18n::t(key.as_str(), &[]))
         .collect();
-    if measured_memory(case).is_some() {
-        words.caveats.push(t!("check.planning_time.caveat.compile_memory"));
-    }
-    let advice = match case.investigation {
-        PlanningInvestigation::PreparationAndPlanChoice => t!("check.planning_time.fix.planning"),
-        PlanningInvestigation::StatementRecompileDirective => t!("check.planning_time.fix.recompile_hint"),
-        PlanningInvestigation::CompilationCauseUnknown => t!("check.planning_time.fix.compilation_unknown"),
+    words.caveats.extend(case.memory.map(|(names, _)| say(names.caveat)));
+    let advice = match (asked, step) {
+        (Some(asked), _) => say(asked.fix),
+        (None, PlanningStep::Planning) => t!("check.planning_time.fix.planning"),
+        (None, PlanningStep::Compiling) => t!("check.planning_time.fix.compilation_unknown"),
     };
     words.fix = Some(Fix { summary: advice, sql: None, cost: None });
     // Retained planning and execution totals must be compared over equivalent source intervals after a test.
@@ -286,14 +265,8 @@ fn words(handle: Handle, case: &PlanningTime<'_>, history: IntervalHistoryPolicy
         words.verify.insert(0, t!("check.planning_time.verify.between_scans", source = source, now = now));
     }
     words.caveats.push(t!("check.planning_time.caveat.event_counts"));
-    if matches!(case.investigation, PlanningInvestigation::StatementRecompileDirective) {
-        words.verify.push(t!("check.planning_time.verify.recompile_hint"));
-    }
-    if step == PlanningStep::Compiling
-        && let Some(key) = history.planning_caveat_key
-    {
-        words.caveats.push(culprit_model::i18n::t(key, &[]));
-    }
+    words.verify.extend(asked.map(|asked| say(asked.verify)));
+    words.caveats.extend(compiling.map(|own| say(own.counts)));
     words
 }
 

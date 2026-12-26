@@ -28,10 +28,10 @@ fn component_attachment_requires_exactly_one_explicit_original_and_a_local_outbo
     ])
     .unwrap();
     assert_eq!(
-        parsed.captured.original().unwrap().unwrap().attachment.analysis(),
+        parsed.captured.original().unwrap().attachment.analysis(),
         ScanAttachment::section(LabelledSection::HyperscaleLogComponents).analysis()
     );
-    assert_eq!(parsed.captured.original().unwrap().unwrap().observation_id, "original");
+    assert_eq!(parsed.captured.original().unwrap().observation_id, "original");
     assert!(!parsed.snapshot_options().collect_shared_resources);
     assert_eq!(parsed.snapshot_options().window_in_minutes(), 360);
 }

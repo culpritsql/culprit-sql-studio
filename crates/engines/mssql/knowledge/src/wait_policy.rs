@@ -15,7 +15,7 @@ pub static WAITS: WaitPolicy = WaitPolicy {
                 .then_some(crate::read_sources::query_store::QUERY_STORE.reads)
         },
         chatty_locks_key: Some(culprit_model::catalog_key!("core.engines.mssql.query_store.lock_share")),
-        planning_caveat_key: Some(culprit_model::catalog_key!("core.engines.mssql.query_store.first_compile")),
+        compiling: Some(crate::query_store::compilation::WORDS),
         unstable_verify_key: Some(culprit_model::catalog_key!("core.engines.mssql.query_store.compare_windows")),
         unstable_waits_fix_key: Some(culprit_model::catalog_key!("core.engines.mssql.query_store.interval_waits")),
         prefers_interval_waits_fix: true,

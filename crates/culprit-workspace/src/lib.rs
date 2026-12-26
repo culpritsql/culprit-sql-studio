@@ -60,7 +60,7 @@ pub use local_captures::{
     OutboxLocalCaptureReader,
 };
 #[cfg(feature = "collector")]
-pub use scan::captured::{ScanAttachment, mssql::SectionOption};
+pub use scan::captured::{AttachmentOption, ScanAttachment};
 pub mod marks;
 pub mod native_logs;
 pub use native_logs::{ImportedNativeEvents, NativeLogAnalysis, NativeLogArtifact, NativeLogFormat};

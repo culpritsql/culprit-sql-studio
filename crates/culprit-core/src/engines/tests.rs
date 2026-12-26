@@ -161,6 +161,16 @@ fn partition_tail_semantics_are_explicit_for_every_engine_and_shared_with_fronte
     }
 }
 
+/// An engine that compiles its statements says what its compilations mean. One that plans them has nothing to say.
+#[test]
+fn every_engine_that_compiles_has_words_for_it() {
+    for engine in culprit_portable_roster::builtin_roster().engines() {
+        let compiles = engine.spec().statement_metrics().planning == culprit_model::PlanningStep::Compiling;
+        let words = super::own_policies(&engine.id()).waits.history.compiling;
+        assert_eq!(words.is_some(), compiles, "{}", engine.id());
+    }
+}
+
 #[test]
 fn sql_server_native_wait_classes_match_wait_semantics() {
     use culprit_model::waits::WaitClass::*;

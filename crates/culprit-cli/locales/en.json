@@ -278,6 +278,7 @@
   "cli.saved.pass_sql": "Pass the SQL with --sql or --file",
   "cli.saved.save_one": "Save one with `culprit saved add <name> --sql \"…\"`.",
   "cli.saved_as": "saved as {name}",
+  "cli.scan.evidence_outbox": "Read one completed capture from this local outbox. The attached native data is not collected again.",
   "cli.scan.fail_on": "Exit with code {code} if any finding is at least this severe.",
   "cli.scan.full": "Show detailed observations in text output. In JSON, omit the saved report path.",
   "cli.scan.line": "{connection} · {product} · {database} · scanned in {duration}",

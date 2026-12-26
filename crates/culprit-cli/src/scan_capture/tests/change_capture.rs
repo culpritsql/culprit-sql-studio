@@ -15,7 +15,7 @@ fn each_native_history_requires_one_explicit_original_and_an_outbox_without_enab
         assert!(args(&[flag, "original"]).is_err());
         let parsed = args(&["--evidence-outbox", "outbox", flag, "original"]).unwrap();
         assert!(!parsed.snapshot_options().collect_shared_resources);
-        let kind = parsed.captured.original().unwrap().unwrap().attachment;
+        let kind = parsed.captured.original().unwrap().attachment;
         assert_eq!(
             kind.analysis(),
             if flag == "--cdc-capture" { ScanAttachment::CHANGE_DATA_CAPTURE } else { ScanAttachment::CHANGE_FEED }

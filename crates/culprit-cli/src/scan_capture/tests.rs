@@ -58,7 +58,7 @@ fn attaching_originals_requires_both_explicit_flags_and_preserves_independent_sc
     ])
     .unwrap();
     assert_eq!(parsed.captured.evidence_outbox, Some(PathBuf::from("outbox")));
-    assert_eq!(parsed.captured.original().unwrap().map(|original| original.observation_id), Some("observation"));
+    assert_eq!(parsed.captured.original().map(|original| original.observation_id), Some("observation"));
     assert_eq!(parsed.snapshot_options().window_in_minutes(), 360);
     assert_eq!(parsed.snapshot_options().top_queries, 12);
     assert_eq!(parsed.snapshot_options().plans, 3);
@@ -66,7 +66,34 @@ fn attaching_originals_requires_both_explicit_flags_and_preserves_independent_sc
     assert!(!parsed.snapshot_options().collect_shared_resources, "attachment is not a collection opt-in");
     let ordinary = args(&[]).unwrap();
     assert!(ordinary.captured.evidence_outbox.is_none());
-    assert!(ordinary.captured.original().unwrap().is_none());
+    assert!(ordinary.captured.original().is_none());
+}
+
+/// Each engine lists its own. Here they are together, as a person sees them.
+#[test]
+fn each_saved_capture_that_a_scan_can_carry_has_its_own_option() {
+    let names: Vec<_> = ScanAttachment::options().map(|option| option.name).collect();
+    let expected = [
+        "source-overhead-capture",
+        "numa-nodes-capture",
+        "cdc-capture",
+        "change-feed-capture",
+        "managed-instance-resources-capture",
+        "hyperscale-log-components-capture",
+        "memory-clerks-capture",
+        "tempdb-metadata-memory-capture",
+        "pool-settings-capture",
+    ];
+    assert_eq!(names, expected);
+    for option in ScanAttachment::options() {
+        let flag = format!("--{}", option.name);
+        let parsed = args(&["--evidence-outbox", "outbox", &flag, "observation"]).unwrap();
+        let original = parsed.captured.original().unwrap();
+        assert_eq!(
+            (original.observation_id, original.attachment.analysis()),
+            ("observation", option.attachment.analysis())
+        );
+    }
 }
 
 #[derive(Default)]

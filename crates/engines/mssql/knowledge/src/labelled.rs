@@ -14,6 +14,7 @@ use culprit_protocol::{
 use std::sync::LazyLock;
 
 use crate::{
+    attach_options::AttachOption,
     facts::MssqlFact,
     operational_sections as slot,
     resources::{
@@ -45,9 +46,7 @@ pub enum Attach {
     Allowed {
         /// Whose numbers they are. One database's belong only in a scan of that database, a server's in any scan.
         scope: MeasurementScope,
-        /// The option of the scan command that names the saved capture, and what its help says.
-        option: &'static str,
-        help: &'static str,
+        option: AttachOption,
         shared: SharedRows,
     },
 }
@@ -114,8 +113,10 @@ pub const fn labelled(section: LabelledSection) -> &'static Labelled {
             archive: Archive::Original("hyperscale-log-components"),
             attach: Attach::Allowed {
                 scope: MeasurementScope::Database,
-                option: "hyperscale-log-components-capture",
-                help: catalog_key!("view.hyperscale_log_components.intake.observation"),
+                option: AttachOption {
+                    name: "hyperscale-log-components-capture",
+                    help: catalog_key!("view.hyperscale_log_components.intake.observation"),
+                },
                 shared: SharedRows::AsRead("Rates, a time and the IDs of replicas and files."),
             },
             explain: Explain::Rows(crate::resources::hyperscale_log_components::explain_saved),
@@ -129,8 +130,10 @@ pub const fn labelled(section: LabelledSection) -> &'static Labelled {
             archive: Archive::Original("memory-clerks"),
             attach: Attach::Allowed {
                 scope: MeasurementScope::Server,
-                option: "memory-clerks-capture",
-                help: catalog_key!("collected.memory_clerks.intake.observation"),
+                option: AttachOption {
+                    name: "memory-clerks-capture",
+                    help: catalog_key!("collected.memory_clerks.intake.observation"),
+                },
                 shared: SharedRows::AsRead("Sizes, and names that the server gives its own memory clerks."),
             },
             explain: Explain::Rows(crate::resources::memory_clerks::report::explain_saved),
@@ -144,8 +147,10 @@ pub const fn labelled(section: LabelledSection) -> &'static Labelled {
             archive: Archive::Original("tempdb-metadata-memory"),
             attach: Attach::Allowed {
                 scope: MeasurementScope::Server,
-                option: "tempdb-metadata-memory-capture",
-                help: catalog_key!("view.tempdb_metadata_memory.intake.observation"),
+                option: AttachOption {
+                    name: "tempdb-metadata-memory-capture",
+                    help: catalog_key!("view.tempdb_metadata_memory.intake.observation"),
+                },
                 shared: SharedRows::AsRead("Sizes, times and the IDs of the server's own memory consumers."),
             },
             explain: Explain::Rows(crate::resources::tempdb_metadata_memory::report::explain_saved),
@@ -159,8 +164,10 @@ pub const fn labelled(section: LabelledSection) -> &'static Labelled {
             archive: Archive::Masked("pool-settings"),
             attach: Attach::Allowed {
                 scope: MeasurementScope::Pool,
-                option: "pool-settings-capture",
-                help: catalog_key!("view.pool_settings.intake.observation"),
+                option: AttachOption {
+                    name: "pool-settings-capture",
+                    help: catalog_key!("view.pool_settings.intake.observation"),
+                },
                 shared: SharedRows::AsRead("The pool's limits and the names of the pool and its databases."),
             },
             explain: Explain::Rows(crate::resources::pool::settings::report::explain_saved),

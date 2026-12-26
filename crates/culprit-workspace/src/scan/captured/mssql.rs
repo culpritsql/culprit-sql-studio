@@ -1,11 +1,11 @@
 //! SQL Server decides which original each analysis accepts and how it can be retained.
 //! Most historical evidence keeps its own native scope even if the current database changed.
-use super::{CapturedScanEvidence, Operational, RegisteredRead, ScanAttachment, Snapshot};
+use super::{AttachmentOption, CapturedScanEvidence, Operational, RegisteredRead, ScanAttachment, Snapshot};
 use crate::{LocalCaptureAnalysisKind as Kind, LocalCapturedAnalysis, MssqlCapturedAnalysis as Mssql};
 use culprit_core::{
     EngineReportKind, LocalSnapshotReport,
     analysis::labelled,
-    facts::mssql::{own_reports::MssqlReportKind, resources, scan},
+    facts::mssql::{attach_options as option, own_reports::MssqlReportKind, resources, scan},
     local_capture_analysis::{MssqlCaptureAnalysis as Analysis, MssqlSnapshotReport},
     telemetry::{
         CachedRuntimeRead, CapturedManagedInstanceResourceRead, CapturedOperationalRead, CapturedPoolSettingsRead,
@@ -131,11 +131,18 @@ pub(crate) const POOL_SETTINGS: RegisteredRead<CapturedPoolSettingsRead> = Regis
     },
 };
 
-/// An option of the scan command that names a saved section, and the catalog key of its help.
-pub struct SectionOption {
-    pub name: &'static str,
-    pub help: &'static str,
-    pub attachment: ScanAttachment,
+pub(super) fn options() -> impl Iterator<Item = AttachmentOption> {
+    let own = [
+        (option::NUMA_NODES, ScanAttachment::NUMA_NODES),
+        (option::CHANGE_DATA_CAPTURE, ScanAttachment::CHANGE_DATA_CAPTURE),
+        (option::CHANGE_FEED, ScanAttachment::CHANGE_FEED),
+        (option::MANAGED_INSTANCE_RESOURCES, ScanAttachment::MANAGED_INSTANCE_RESOURCES),
+    ];
+    let sections = LabelledSection::ALL.iter().filter_map(|&section| match labelled::labelled(section).attach {
+        labelled::Attach::Refused => None,
+        labelled::Attach::Allowed { option, .. } => Some((option, ScanAttachment::section(section))),
+    });
+    own.into_iter().chain(sections).map(|(own, attachment)| attachment.option(own.name, own.help))
 }
 
 impl ScanAttachment {
@@ -153,14 +160,6 @@ impl ScanAttachment {
         Self::new(Kind::Mssql(Analysis::Section(section)), section_evidence)
     }
 
-    pub fn section_options() -> impl Iterator<Item = SectionOption> {
-        LabelledSection::ALL.iter().filter_map(|&section| match labelled::labelled(section).attach {
-            labelled::Attach::Refused => None,
-            labelled::Attach::Allowed { option, help, .. } => {
-                Some(SectionOption { name: option, help, attachment: Self::section(section) })
-            }
-        })
-    }
     pub const MANAGED_INSTANCE_RESOURCES: Self =
         Self::new(Kind::Mssql(Analysis::ManagedInstanceResources), |capture, owner| {
             let LocalCapturedAnalysis::Mssql(Mssql::ManagedInstanceResources(resources)) = capture else {

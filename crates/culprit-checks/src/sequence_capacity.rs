@@ -230,8 +230,8 @@ fn metrics(case: &NearLimit<'_>) -> Vec<MetricEvidence> {
             rows
         }
         NearLimit::Partition(row) => vec![
-            number(key!("check.table_bloat.partition.metric.partitions"), row.parts as f64, Unit::Count),
-            number(key!("check.table_bloat.partition.metric.days"), row.days_remaining.max(0.0), Unit::Days),
+            number(key!("check.partition_tail.metric.partitions"), row.parts as f64, Unit::Count),
+            number(key!("check.partition_tail.metric.days"), row.days_remaining.max(0.0), Unit::Days),
         ],
         NearLimit::Int32Key { table, column, rows, .. } => vec![
             number(key!("check.sequence_capacity.int32.metric.rows"), *rows, Unit::Rows),

@@ -84,7 +84,7 @@ fn planning(plan_ms: f64, run_ms: f64) -> Vec<Finding> {
             query.costs = Some(QueryCosts { plan_ms: Some(plan_ms), plans: Some(1_000.0), ..Default::default() });
         })
         .admit();
-    let check = PlanningTimeDiagnosis::bind(fixture.contributed(BTreeMap::new()), IntervalHistoryPolicy::NONE);
+    let check = PlanningTimeDiagnosis::bind(fixture.contributed(BTreeMap::new()), None);
     findings(&fixture, &check)
 }
 

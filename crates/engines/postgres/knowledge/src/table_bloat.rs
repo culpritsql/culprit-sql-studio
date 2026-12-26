@@ -225,8 +225,8 @@ fn evidence(case: TableBloat<'_>) -> Decision<TableBloat<'_>> {
             SubjectKind::Table,
             row.parent.clone(),
             vec![
-                number(key!("check.table_bloat.partition.metric.partitions"), row.parts as f64, Unit::Count),
-                number(key!("check.table_bloat.partition.metric.days"), row.days_remaining.max(0.0), Unit::Days),
+                number(key!("check.partition_tail.metric.partitions"), row.parts as f64, Unit::Count),
+                number(key!("check.partition_tail.metric.days"), row.days_remaining.max(0.0), Unit::Days),
             ],
             None,
         ),

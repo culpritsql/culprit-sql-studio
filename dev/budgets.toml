@@ -78,9 +78,8 @@ one-engine-settings = 174
 # has none. The count began at 129. A search by hand had found 126: it left out the examples of the command line, and it
 # counted a text once even if two packages say it.
 [limits.borrowed-texts]
-"crates/culprit-check-kit" = 38
-"crates/culprit-checks" = 26
-"crates/culprit-cli" = 4
+"crates/culprit-check-kit" = 28
+"crates/culprit-checks" = 18
 "crates/culprit-core" = 1
 "crates/culprit-model" = 1
 "crates/culprit-plans" = 13
