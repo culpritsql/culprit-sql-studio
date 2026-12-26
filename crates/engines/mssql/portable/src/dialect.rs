@@ -933,6 +933,19 @@ mod tests {
         assert!(!shown("SELECT n FROM t WHERE n = #4711").contains("4711"), "a number is a value");
     }
 
+    /// A read of `#update` was refused as a second statement.
+    #[test]
+    fn a_temporary_table_named_like_a_statement_starts_none() {
+        let single = |sql: &str| culprit_model::sql::single_statement_for_grammar(sql, &GRAMMAR).is_ok();
+        for word in MSSQL_STATEMENTS {
+            for name in [format!("#{word}"), format!("##{}", word.to_lowercase())] {
+                assert!(single(&format!("SELECT o.id FROM {name} o WHERE o.id = 1")), "{name}");
+                assert!(!single(&format!("SELECT o.id FROM {name} o EXEC refresh_stock")), "{name}");
+            }
+        }
+        assert!(!single("SELECT o.id FROM # OPEN stock"), "a hash alone begins no name");
+    }
+
     #[test]
     fn a_primary_key_without_a_name_is_known_by_the_one_the_server_made_up() {
         for (name, generated) in [
