@@ -33,7 +33,8 @@ pub use crate::activity::{
 pub struct Frame {
     pub observations: Vec<MysqlActivityPoint>,
     pub native_rows: u32,
-    /// How many of them waited for a lock. `None` if the server didn't count them, or didn't show who waits for a row.
+    /// How many of them waited for a lock. `None` if the server didn't show who waits for a row, or if a release that
+    /// can't count them had more sessions than the read has.
     pub waiting_rows: Option<u32>,
     pub at: String,
     pub coverage: StateSourceCoverage,
@@ -85,7 +86,12 @@ pub async fn observe<R: QueryRead>(
         coverage.stopped = Some(CollectionStop::SourceUnavailable);
     }
     let native_rows = native_rows(&rows)?;
-    let waiting_rows = counted(&rows, "waiting_sessions")?.map(|waiting| waiting.min(native_rows));
+    // With every session here, its rows are as good as the server's own count, and they follow the same rule.
+    let every_session = meta.process_wide && !limited && observations.len() == rows.len();
+    let waiting_rows = match counted(&rows, "waiting_sessions")? {
+        Some(waiting) => Some(waiting.min(native_rows)),
+        None => every_session.then(|| observations.iter().filter(|row| row.wait.is_some()).count() as u32),
+    };
     Ok(Frame { observations, native_rows, waiting_rows, at, coverage })
 }
 

@@ -320,6 +320,25 @@ fn a_poll_at_its_limit_says_how_many_sessions_the_server_had() {
 }
 
 #[test]
+fn a_poll_with_every_session_counts_the_waiting_ones_itself_where_the_server_cant() {
+    let waiter = |id| in_transaction(row(id, "Query", true), 420 + id, 45_000, Some(40_000));
+    let queued = |id| row_with(id, "Query", true, &[("state", "Waiting for table metadata lock".into())]);
+    let mut old = metadata();
+    old.connection.version = "5.7.44".into();
+    let counted = |meta: &metadata::Metadata, max_rows, rows| poll(meta, max_rows, rows).0.waiting_rows;
+    let sessions = || vec![waiter(1), queued(2), row(3, "Query", true), row(4, "Sleep", false)];
+    assert_eq!(counted(&old, 4, sessions()), Some(2), "one for a row and one for a table");
+    assert_eq!(counted(&old, 3, sessions()), None, "more could wait among those that it left out");
+    assert_eq!(counted(&old, 4, vec![row(1, "Query", true)]), Some(0));
+    assert_eq!(counted(&old, 4, vec![]), Some(0), "no session, so none that waits");
+
+    let unnamed = waiter(2).with_fields(&[("thread_id", Value::Null)]);
+    assert_eq!(counted(&old, 4, vec![waiter(1), unnamed]), None, "one of them can't be shown");
+    old.process_wide = false;
+    assert_eq!(counted(&old, 4, vec![queued(1)]), None, "this login isn't told who waits for a row");
+}
+
+#[test]
 fn the_poll_reads_each_list_of_the_server_once_and_not_again_for_every_session() {
     let sql = crate::activity::instrumented_query(Flavor::Mariadb, "11.8.0", 501, true);
     for list in ["performance_schema.events_statements_current", "information_schema.INNODB_TRX"] {
