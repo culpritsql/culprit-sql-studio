@@ -105,6 +105,12 @@ pub trait MeteredQuery: QueryRead {
     fn queries(&self) -> u32;
 }
 
+/// A read whose later statements can get less time than the budget gives each of them.
+pub trait TimedQuery: QueryRead {
+    /// Never gives a statement more time than it had.
+    fn shorten_statements(&mut self, most: std::time::Duration);
+}
+
 /// Whether a statement that asks for one row more than `requested` left out rows. At the largest budget a declaration's
 /// hard SQL cap hides that one row.
 pub fn left_out_rows(rows: usize, requested: usize) -> bool {

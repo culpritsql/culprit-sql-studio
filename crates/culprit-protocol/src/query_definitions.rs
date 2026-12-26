@@ -16,6 +16,7 @@ use serde::{Deserialize, Serialize};
 use ts_rs::TS;
 
 pub mod hydration;
+pub mod seen;
 
 #[cfg(test)]
 mod retained_plan_tests;

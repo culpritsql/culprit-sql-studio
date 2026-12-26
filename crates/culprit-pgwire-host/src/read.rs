@@ -598,6 +598,12 @@ impl NativeRead for ReadSession {
         shutdown
     }
 }
+impl culprit_protocol::text_query::TimedQuery for ReadSession {
+    fn shorten_statements(&mut self, most: Duration) {
+        let most = u32::try_from(most.as_millis()).unwrap_or(u32::MAX);
+        self.budget.statement_timeout_ms = self.budget.statement_timeout_ms.min(most);
+    }
+}
 impl Drop for ReadSession {
     fn drop(&mut self) {
         self.observe_work();

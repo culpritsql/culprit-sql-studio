@@ -15,6 +15,10 @@ impl super::MeteredQuery for Reader {
         self.calls.len() as u32
     }
 }
+impl super::TimedQuery for Reader {
+    /// Its answers come at once.
+    fn shorten_statements(&mut self, _: std::time::Duration) {}
+}
 
 #[async_trait::async_trait]
 impl QueryRead for Reader {
