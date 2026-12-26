@@ -35,9 +35,9 @@ CLOCK = re.compile(r"\bparse_from_str\(|\bfrom_ymd(?:_opt)?\((?!\s*-?\d)|\b146_?
 SHARED = [f"crates/culprit-{name}/src" for name in
           ("model", "protocol", "check-kit", "checks", "plans", "evidence", "core")]
 # Where the shared packages declare what an engine says about itself. Every engine fills these structs in.
-SETTINGS = ("crates/culprit-model/src/profile.rs", "crates/culprit-model/src/policy_values.rs",
-            "crates/culprit-model/src/dialect/grammar.rs", "crates/culprit-check-kit/src/engine_policy.rs",
-            "crates/culprit-check-kit/src/evidence/requirements.rs")
+SETTINGS = [f"crates/culprit-{crate}/src/{name}.rs" for crate, names in (
+    ("model", "profile policy_values dialect/grammar"), ("protocol", "editor scan_sources wait_semantics/rules"), ("check-kit",
+     "engine_policy evidence/requirements own_policies sections/generic_decl sql_lint/mod wait_policy")) for name in names.split()]
 # Core asks each engine through the traits in native/. The engines answer beside it.
 QUESTIONS = "crates/culprit-core/src/engines"
 FOR_TESTS = re.compile("test|fixture")

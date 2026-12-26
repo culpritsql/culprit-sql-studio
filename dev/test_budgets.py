@@ -402,10 +402,10 @@ class OneEngine(unittest.TestCase):
         for name in budgets.SETTINGS:
             self.assertIn("pub struct ", (budgets.ROOT / name).read_text(encoding="utf-8"), name)
 
-    def test_the_evidence_policy_is_a_setting(self):
-        declared = [name for name in budgets.SETTINGS
-                    if "pub struct EvidencePolicy {" in (budgets.ROOT / name).read_text(encoding="utf-8")]
-        self.assertEqual(len(declared), 1)
+    def test_what_every_engine_fills_in_is_a_setting(self):
+        text = "".join((budgets.ROOT / name).read_text(encoding="utf-8") for name in budgets.SETTINGS)
+        for name in ("EvidencePolicy", "OwnPolicies", "CounterPolicy", "ReplicationPolicy", "WaitRules", "ScanSources"):
+            self.assertEqual(text.count(f"pub struct {name} {{"), 1, name)
 
 
 if __name__ == "__main__":
