@@ -52,6 +52,7 @@ struct Original {
     execution: LocalResourceReadScope,
     episode: DiagnosticEpisode,
     prerequisite_source: CollectionDescription,
+    prerequisite_references: Vec<DiagnosticEvidenceRef>,
     prerequisite_rows: Vec<ExportedRecord>,
 }
 
@@ -232,6 +233,7 @@ fn original_in_epoch(epoch: Option<&str>) -> Original {
         execution,
         episode,
         prerequisite_source: result_source,
+        prerequisite_references: references,
         prerequisite_rows: result_rows,
     }
 }
@@ -282,7 +284,7 @@ fn source_question_has_no_synthetic_activity_and_always_requires_parent_authenti
     assert!(focus.is_valid());
     assert!(focus.activity_participant().is_none());
     assert_eq!(focus.parent(), original.focus.basis.as_ref());
-    assert_eq!(focus.references().count(), 3);
+    assert_eq!(focus.references().count(), 2, "the request, and the row of it in the earlier answer");
     let selection = CollectionSelection::SourceRead {
         focus: Box::new(original.focus),
         execution: Box::new(original.execution.into()),
@@ -825,11 +827,11 @@ fn enrolling_separate_source_debt_cannot_reopen_an_analyzed_gateway_question() {
     );
 }
 
+/// Everything that the earlier answer read, as the collector hands it over. The question names only the row of its request.
 fn prerequisite_rows(original: &Original) -> Vec<DiagnosticOriginalRow<'_>> {
     original
-        .focus
-        .prerequisite
-        .references()
+        .prerequisite_references
+        .iter()
         .zip(&original.prerequisite_rows)
         .map(|(reference, row)| DiagnosticOriginalRow { reference, record: &row.record })
         .collect()
@@ -863,12 +865,14 @@ fn exact_closed_gateway_prerequisite_cannot_be_missing_foreign_or_rebound_to_a_s
         &original.prerequisite_source,
         &prerequisite_rows(&original)
     ));
-    assert!(!original.focus.matches_prerequisite_input(
-        &original.source,
-        &original.row,
-        &original.prerequisite_source,
-        &[]
-    ));
+    for missing in [&prerequisite_rows(&original)[..1], &[]] {
+        assert!(!original.focus.matches_prerequisite_input(
+            &original.source,
+            &original.row,
+            &original.prerequisite_source,
+            missing
+        ));
+    }
     let foreign = original_in_epoch(Some("another-native-process"));
     let mut rebound = original.focus.clone();
     rebound.prerequisite = foreign.focus.prerequisite.clone();
