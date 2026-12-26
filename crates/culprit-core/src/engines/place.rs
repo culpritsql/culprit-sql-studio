@@ -3,7 +3,7 @@
 //! The generated list has a place for every engine that checks something of its own. Core goes through the list, lends
 //! each engine the scan that it opened, and names none of them.
 use crate::{
-    Finding, NativeIndexFacts, NativeQueryCosts, NativeSnapshotFacts, SnapshotDraft,
+    Finding, NativeIndexFacts, NativeQueryCosts, NativeSnapshotFacts, Observation, SnapshotDraft,
     analysis::checks::{KitCheck, context::CheckContext, own},
     engines::OperationalDashboard,
     facts::EngineFact,
@@ -91,7 +91,8 @@ pub(crate) struct Place<Own: OwnIndexAdvice> {
 
 impl<Own: OwnIndexAdvice> Place<Own> {
     pub(crate) fn facts<'s>(&self, snapshot: &'s SnapshotDraft) -> OwnFacts<'s, Own> {
-        let own = snapshot.observations.iter().filter_map(|row| (self.fact)(row.body.engine_fact()?));
+        let lent = |row: &'s Observation| (self.fact)(row.body.engine_fact()?).filter(|_| row.is_the_row_of_its_read());
+        let own = snapshot.observations.iter().filter_map(lent);
         OwnFacts {
             observed: own.filter(|fact| fact.is_about(&snapshot.server, snapshot.identity.as_ref())).collect(),
             recorded: snapshot.native.as_ref().and_then(self.recorded),

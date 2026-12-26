@@ -3,14 +3,15 @@ use super::{
     Compilation, MssqlQueryCompilation,
     baseline::{
         CompilationBaseline, CompilationCounterPoint, MAX_QUERY_COMPILATION_OBSERVATIONS, compilation_context_is_valid,
+        native_context_fits_database, readable,
     },
+    compilation_namespace,
 };
-use super::{baseline::native_context_fits_database, compilation_namespace};
 use crate::facts::{
     MssqlFact,
     snapshot::{OwnRow, SnapshotSample, original_rows},
 };
-use culprit_model::{ObservationBounds, Result, ScanReference, SourceState, locate_error};
+use culprit_model::{ObservationBounds, Result, ScanReference, SourceOutcome, SourceState, locate_error};
 use culprit_protocol::{CollectionStop, NativeReadContext};
 use serde::{Deserialize, Serialize};
 use std::collections::BTreeSet;
@@ -68,10 +69,15 @@ impl<Row: CompilationSample> CompilationSnapshot<Row> {
         self.is_valid() && self.fits_database(database)
     }
 
-    /// What a later scan compares its counters with.
-    pub fn baseline(&self, source_state: Option<SourceState>, scan: ScanReference) -> Result<CompilationBaseline> {
+    /// What a later scan compares its counters with. A read whose scan doesn't say that it got an answer is no start, so
+    /// that an older scan can give one. A read with a gap is one, and keeps saying that it has the gap.
+    pub fn start(&self, sources: &[SourceOutcome], scan: &ScanReference) -> Option<CompilationBaseline> {
+        let state = sources.iter().find(|source| *source.source == *self.source).map(|source| source.state);
+        if !readable(state) || !self.is_valid_for_database(scan.database.as_ref()?) {
+            return None;
+        }
         let rows: Vec<_> = self.observations.iter().collect();
-        CompilationBaseline::from_rows(&self.source, self.context.clone(), source_state, &rows, Some(scan))
+        CompilationBaseline::from_rows(&self.source, self.context.clone(), state, &rows, Some(scan.clone())).ok()
     }
 
     pub fn is_valid(&self) -> bool {
@@ -172,5 +178,83 @@ impl CompilationBaseline {
             rows.iter().map(|row| CompilationCounterPoint::from_row(*row)),
             reference,
         )
+    }
+}
+
+#[cfg(test)]
+pub(crate) mod tests {
+    use super::*;
+    use crate::{query_store::compilation::report::tests::sample, read_sources::query_store::QUERY_COMPILATION};
+    use culprit_model::{DatabaseIdentity, MeasurementScope, SourceId};
+    use culprit_protocol::{ObservedSample, ObservedSourceId};
+
+    /// What Query Store recorded about compiling one statement.
+    pub(crate) struct Compiled {
+        source: ObservedSourceId,
+        key: String,
+        native: MssqlQueryCompilation,
+    }
+
+    impl Compiled {
+        pub(crate) fn new(native: MssqlQueryCompilation) -> Self {
+            Self { source: QUERY_COMPILATION.id.into(), key: native.key().unwrap(), native }
+        }
+    }
+
+    impl SnapshotSample for Compiled {
+        type NativeFact = MssqlQueryCompilation;
+
+        fn native_fact(&self) -> Option<&MssqlQueryCompilation> {
+            Some(&self.native)
+        }
+
+        fn sample_identity(&self) -> ObservedSample<'_> {
+            ObservedSample::plain(&self.source, &self.key, MeasurementScope::Database)
+        }
+
+        fn is_valid(&self) -> bool {
+            self.native.is_valid()
+        }
+    }
+
+    impl CompilationSample for Compiled {
+        fn compilation(&self) -> Option<&MssqlQueryCompilation> {
+            Some(&self.native)
+        }
+
+        fn compilation_mut(&mut self) -> Option<&mut MssqlQueryCompilation> {
+            Some(&mut self.native)
+        }
+    }
+
+    #[test]
+    fn only_a_read_that_got_an_answer_is_where_a_later_scan_starts_to_count() {
+        let read = CompilationSnapshot {
+            source: QUERY_COMPILATION.id.into(),
+            context: None,
+            observed_from: "2020-01-01T12:00:00Z".into(),
+            observed_until: "2020-01-01T12:00:01Z".into(),
+            observations: vec![Compiled::new(sample(7))],
+        };
+        let database = Some(DatabaseIdentity::server(crate::ID, "shop", "sql.invalid", 1433, None));
+        let scan = ScanReference { id: Some("scan-1".into()), taken_at: "2020-01-01T12:00:02Z".into(), database };
+        let ended = |source, state| SourceOutcome { source: SourceId::from_static(source), state, reason: None };
+        let start = |state| read.start(&[ended(QUERY_COMPILATION.id, state)], &scan);
+
+        for state in [SourceState::Collected, SourceState::Partial] {
+            let start = start(state).unwrap();
+            assert_eq!(start.source_state, Some(state), "a later comparison has to know about the gap");
+            assert_eq!(start.reference.as_ref(), Some(&scan));
+            assert_eq!(start.points.iter().map(|point| point.compilations.get()).collect::<Vec<_>>(), [7]);
+        }
+        for state in [SourceState::Unavailable, SourceState::NotApplicable] {
+            assert!(start(state).is_none(), "{state:?}");
+        }
+        assert!(start(SourceState::Empty).is_none(), "the scan says that there was no query, and here is one");
+        assert!(read.start(&[], &scan).is_none(), "nobody knows how the read ended");
+        let other = ended("another-read", SourceState::Collected);
+        assert!(read.start(&[other], &scan).is_none(), "another read's outcome says nothing about this one");
+        let unnamed = ScanReference { database: None, ..scan.clone() };
+        assert!(read.start(&[ended(QUERY_COMPILATION.id, SourceState::Collected)], &unnamed).is_none());
     }
 }

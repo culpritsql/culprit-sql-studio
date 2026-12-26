@@ -132,8 +132,5 @@ fn compilations<'s, Row: OwnRow<Source: StatementSource> + 'static>(
 fn compilations_from<Row: OwnRow<Source: StatementSource> + 'static>(
     earlier: &ComparedScan<'_, FactIn<Row>>,
 ) -> Option<CompilationBaseline> {
-    let database = earlier.reference.database.as_ref()?;
-    let read = compilations(earlier).filter(|read| read.is_valid_for_database(database))?;
-    let state = earlier.sources.iter().find(|source| *source.source == *read.source).map(|source| source.state);
-    read.baseline(state, earlier.reference.clone()).ok()
+    compilations(earlier)?.start(earlier.sources, &earlier.reference)
 }

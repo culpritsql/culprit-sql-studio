@@ -1,5 +1,5 @@
 //! A made-up engine. It keeps the same figures as YugabyteDB about a statement, an index and a plan, and every fact of
-//! PostgreSQL's in a scan stands for one of its own about the database "shop".
+//! PostgreSQL's or SQLite's in a scan stands for one of its own about the database "shop".
 use super::super::Place;
 use crate::{NativeIndexFacts, NativeQueryCosts, facts::EngineFact};
 use culprit_check_kit::{
@@ -98,7 +98,10 @@ impl OwnIndexAdvice for Shop {
 pub(crate) fn place() -> Place<Shop> {
     Place {
         engine: EngineId::from_static("shop"),
-        fact: |fact| if let EngineFact::Postgres(_) = fact { Some(&Shop { database: "shop" }) } else { None },
+        fact: |fact| {
+            let is_own = matches!(fact, EngineFact::Postgres(_) | EngineFact::Sqlite(_));
+            is_own.then_some(&Shop { database: "shop" })
+        },
         recorded: |_| None,
         recorded_mut: |_| None,
         measured: |costs| if let NativeQueryCosts::Yugabyte(own) = costs { Some(own) } else { None },

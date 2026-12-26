@@ -36,6 +36,11 @@ pub struct CompilationCounterPoint {
     pub reset: ResetMarker,
 }
 
+/// Whether a read that ended like this got an answer whose counters can be compared, be it with a gap.
+pub(super) fn readable(state: Option<SourceState>) -> bool {
+    matches!(state, Some(SourceState::Collected | SourceState::Empty | SourceState::Partial))
+}
+
 impl CompilationCounterPoint {
     pub fn from_compilation(key: &str, native: &MssqlQueryCompilation) -> Self {
         Self {

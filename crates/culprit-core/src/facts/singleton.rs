@@ -42,13 +42,21 @@ impl ObservationBody {
     }
 }
 
+impl Observation {
+    /// A fact that a scan holds once stands in the row that its own read made: about the whole scan, and without a gap that
+    /// only the row names. In any other row nobody knows what it counts. Samples have a row for each key and always fit.
+    pub(crate) fn is_the_row_of_its_read(&self) -> bool {
+        self.body.snapshot_binding().is_none_or(|(_, source, scope)| self.is_snapshot_envelope(source, scope))
+    }
+}
+
 pub(crate) fn validate_snapshot_facts(rows: &[Observation]) -> Result<()> {
     let mut occupied = HashSet::new();
     for row in rows {
-        let Some((slot, source, scope)) = row.body.snapshot_binding() else {
+        let Some((slot, ..)) = row.body.snapshot_binding() else {
             continue;
         };
-        if !row.is_snapshot_envelope(source, scope) || !occupied.insert(slot) {
+        if !row.is_the_row_of_its_read() || !occupied.insert(slot) {
             return Err(EngineRefusal::InvalidSource.into());
         }
     }
@@ -68,9 +76,9 @@ impl SnapshotDraft {
             if !select(&row.body) {
                 continue;
             }
-            let (_, source, scope) = row.body.snapshot_binding().ok_or(EngineRefusal::InvalidSource)?;
             if selected.is_some()
-                || !row.is_snapshot_envelope(source, scope)
+                || row.body.snapshot_binding().is_none()
+                || !row.is_the_row_of_its_read()
                 || row.body.engine_fact().is_some_and(|fact| fact.engine() != self.server.engine)
             {
                 return Err(EngineRefusal::InvalidSource.into());

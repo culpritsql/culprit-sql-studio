@@ -26,19 +26,17 @@ use culprit_model::{
     },
 };
 use culprit_mssql_portable::plan::MssqlPlanFacts;
-use culprit_protocol::{ObservedSample, ObservedSourceId};
 
 use super::healthy;
 use crate::{
     config_check::MssqlConfigDiagnosis,
-    facts::snapshot::SnapshotSample,
     last_actual_plans::LastActualPlans,
     optimizer_index_check::OptimizerIndexes,
     optimizer_requests::observations::OptimizerInputs,
     pressure_checks::compilations,
     query_store::compilation::{
         MssqlQueryCompilation,
-        capture::{CompilationSample, CompilationSnapshot},
+        capture::{CompilationSnapshot, tests::Compiled},
     },
     read_sources::query_store::QUERY_COMPILATION,
     workload_advice::{
@@ -46,38 +44,6 @@ use crate::{
         plan_regression::PlanRegression, tuning::TuningCheck,
     },
 };
-
-/// What Query Store recorded about compiling one statement.
-struct Compiled {
-    source: ObservedSourceId,
-    native: MssqlQueryCompilation,
-}
-
-impl SnapshotSample for Compiled {
-    type NativeFact = MssqlQueryCompilation;
-
-    fn native_fact(&self) -> Option<&MssqlQueryCompilation> {
-        Some(&self.native)
-    }
-
-    fn sample_identity(&self) -> ObservedSample<'_> {
-        ObservedSample::plain(&self.source, "orders", MeasurementScope::Database)
-    }
-
-    fn is_valid(&self) -> bool {
-        self.native.is_valid()
-    }
-}
-
-impl CompilationSample for Compiled {
-    fn compilation(&self) -> Option<&MssqlQueryCompilation> {
-        Some(&self.native)
-    }
-
-    fn compilation_mut(&mut self) -> Option<&mut MssqlQueryCompilation> {
-        Some(&mut self.native)
-    }
-}
 
 /// A statement that asks to be recompiled at every run was compiled this often, for `average_ms` each.
 fn recompiles(compilations: u64, average_ms: f64) -> Vec<Finding> {
@@ -110,7 +76,7 @@ fn recompiles(compilations: u64, average_ms: f64) -> Vec<Finding> {
         context: None,
         observed_from: ScanFixture::TAKEN_AT.into(),
         observed_until: ScanFixture::TAKEN_AT.into(),
-        observations: vec![Compiled { source: source.into(), native }],
+        observations: vec![Compiled::new(native)],
     };
     let (scan, native) = (fixture.scan(), fixture.native_queries::<MssqlPlanFacts>());
     let statements = app_statements(fixture.base(), &native, fixture.plans(), Some).unwrap();

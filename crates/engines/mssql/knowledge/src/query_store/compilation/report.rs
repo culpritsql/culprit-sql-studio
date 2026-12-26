@@ -13,7 +13,7 @@ use culprit_protocol::{DiagnosticEvidenceRef, NativeReadContext};
 
 use super::{
     MssqlQueryCompilation,
-    baseline::{CompilationBaseline, CompilationCounterPoint, MAX_QUERY_COMPILATION_OBSERVATIONS},
+    baseline::{CompilationBaseline, CompilationCounterPoint, MAX_QUERY_COMPILATION_OBSERVATIONS, readable},
     compilation_namespace,
     view::{
         RepeatedRecompile, compilation_summary, coverage, invalid, metrics, recompile_statement, recompile_title,
@@ -380,10 +380,6 @@ fn statement_report(
     };
     StatementEvidence { binding, payload, origin, monitoring_template_id, definition }
         .explanation(Message::append_paragraph(binding_explanation, provenance))
-}
-
-fn readable(state: Option<SourceState>) -> bool {
-    matches!(state, Some(SourceState::Collected | SourceState::Empty | SourceState::Partial))
 }
 
 fn instant(value: &str) -> Result<UtcInstant> {

@@ -2,7 +2,7 @@ pub(crate) mod shop;
 
 use super::Place;
 use crate::{
-    QueryCosts,
+    Observation, QueryCosts,
     analysis::{
         checks::{
             own::{engine_advice_covers_workload, engine_beside, engine_pinning_note},
@@ -13,9 +13,10 @@ use crate::{
     },
 };
 use culprit_check_kit::{SharedCheck, settings::CONFIGURATION};
-use culprit_model::Counter;
-use culprit_portable_roster::engine_ids::YUGABYTE;
+use culprit_model::{Counter, MeasurementScope, SourceOutcome, SourceState};
+use culprit_portable_roster::engine_ids::{SQLITE, YUGABYTE};
 use culprit_postgres_knowledge::maintenance::FreezeAge;
+use culprit_sqlite_knowledge::{evidence::SqliteFact, file::SqliteFileHealth};
 use culprit_yugabyte_knowledge::{catalog_scan::DocdbIndex, statement_metrics::DocdbStatementMetrics};
 
 #[test]
@@ -72,6 +73,30 @@ fn a_fact_about_another_database_never_reaches_a_check() {
     assert_eq!(shop.facts(&snapshot).observed.len(), 1);
     snapshot.server.database = "warehouse".into();
     assert_eq!(shop.facts(&snapshot).observed.len(), 0);
+}
+
+#[test]
+fn a_fact_outside_the_row_of_its_own_read_never_reaches_a_check() {
+    let shop = shop::place();
+    let mut snapshot = snapshot_with(SQLITE);
+    snapshot.server.database = "shop".into();
+    snapshot.observations.clear();
+    let health = SqliteFact::FileHealth(Box::new(SqliteFileHealth { wal_bytes: Some(256.0), before: None }));
+    snapshot.set_own_fact(health.into()).unwrap();
+    assert_eq!(shop.facts(&snapshot).observed.len(), 1);
+    let source = snapshot.observations[0].source.clone();
+    let gap = SourceOutcome { source, state: SourceState::Partial, reason: None };
+    let spoil: [&dyn Fn(&mut Observation); 4] = [
+        &|row| row.source = "another-read".into(),
+        &|row| row.scope = MeasurementScope::Server,
+        &|row| row.key = "one-of-many".into(),
+        &|row| row.coverage = Some(gap.clone()),
+    ];
+    for (which, spoil) in spoil.iter().enumerate() {
+        let mut spoiled = snapshot.clone();
+        spoil(&mut spoiled.observations[0]);
+        assert_eq!(shop.facts(&spoiled).observed.len(), 0, "change {which}");
+    }
 }
 
 #[test]
