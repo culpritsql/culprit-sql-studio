@@ -1096,6 +1096,12 @@ fn metadata_bytes(conn: &Connection) -> Result<u64> {
 impl<D: CaptureDomain> CaptureJournal<D> {
     /// One request and one journal own both the quoted allowance and its allocated revision.
     /// Preflight only sees the read view. Enrollment failure rolls back every participant.
+    ///
+    /// A capture gets its number here, before its read begins, and none is given while another capture is still open. So
+    /// a read with a later number also began after the earlier one had ended, whatever the server's clock says.
+    /// `CaptureIdentity::was_taken_after` relies on this order, and by it an incident ends when another copy of the
+    /// database has taken over, or while the server's clock is behind. The fleet's test `read_order` fails if it no
+    /// longer holds.
     pub fn commit_reservation(
         &mut self,
         connection: &str,
