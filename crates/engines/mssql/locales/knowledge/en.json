@@ -1557,7 +1557,7 @@
   "view.hyperscale_log_components.unavailable": "This read did not establish the supported Azure SQL Hyperscale schema, permissions and updateability.",
   "view.hyperscale_log_components.verify": "Verify the same database and original native member, then reread within an approved bounded investigation before comparing independent incident evidence.",
   "view.hyperscale_log_components.without_answer": "What the components of Hyperscale's log did isn't known here, because the server's answer isn't used. {why}",
-  "view.incident_history.compilation.changed": "The retained compilation row has the same query number but a different native incarnation. It cannot replace the original query.",
+  "view.incident_history.compilation.changed": "The number of the failed query now belongs to another query in Query Store, or Query Store recorded the query anew. So the compilations under this number say nothing about the runs that failed.",
   "view.incident_history.compilation.gap.actual_plan": "The actual plan used by the failed execution population remains unestablished.",
   "view.incident_history.compilation.gap.context": "Original statistics and applied forcing context remain unresolved; compilation totals do not establish an exclusive cause.",
   "view.incident_history.compilation.gap.inputs": "The original runtime parameter values and TVP input population remain unestablished.",
