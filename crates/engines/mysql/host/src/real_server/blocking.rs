@@ -1,9 +1,6 @@
 use super::progress::focus_from_frame;
-use culprit_core::{
-    blocking::metadata_queue,
-    read_adapter::{FrozenObservation, bind_mysql_frozen},
-    telemetry::*,
-};
+use crate::captures::bind_mysql_frozen;
+use culprit_core::{blocking::metadata_queue, read_adapter::FrozenObservation, telemetry::*};
 use culprit_model::blocking::{MetadataQueueIssue, MetadataQueueStatus};
 use culprit_mysql_knowledge::frozen_capture::FrozenCapture;
 use culprit_mysql_provider::native_test_support::acquire_blocking_fixture;

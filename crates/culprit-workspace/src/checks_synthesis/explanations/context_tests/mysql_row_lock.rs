@@ -1,6 +1,6 @@
 //! An update waits for a row that an idle session changed: from the rows of a scripted server to the published answer.
 use super::*;
-use culprit_core::read_adapter::bind_mysql_frozen;
+use culprit_mysql_host::test_support::bind_mysql_frozen;
 use culprit_mysql_knowledge::{frozen_capture::FrozenCapture, reads::capture::recipes::DECLARED};
 use culprit_mysql_provider::native_test_support::acquire_row_lock_fixture;
 use culprit_protocol::{CollectionBudget, CollectionSubject, collector_fleet::ActivityPolicy};

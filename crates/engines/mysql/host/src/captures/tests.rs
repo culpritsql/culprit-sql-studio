@@ -1,5 +1,5 @@
 use super::{bind_mysql_activity_point, bind_mysql_frozen};
-use crate::telemetry::{CollectionRequest, CollectionSelection, SourceObservation};
+use culprit_core::telemetry::{CollectionRequest, CollectionSelection, SourceObservation};
 use culprit_model::{SharedResourceIdentity, SourceState, StateSourceCoverage};
 use culprit_mysql_knowledge::{
     frozen_capture::FrozenCapture, native_failures::error_log::MysqlErrorLogSnapshot, reads::sources,

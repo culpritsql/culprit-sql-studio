@@ -370,7 +370,7 @@ that opens it. [SQL Server](../crates/engines/mssql/host/src/lib.rs),
 [PostgreSQL](../crates/engines/postgres/host/src/lib.rs), [YugabyteDB](../crates/engines/yugabyte/host/src/lib.rs),
 [MySQL](../crates/engines/mysql/host/src/lib.rs), [ClickHouse](../crates/engines/clickhouse/host/src/lib.rs) and
 [SQLite](../crates/engines/sqlite/host/src/lib.rs) all work this way. A `test-support` feature of such a package may
-bind a driver that a test built itself. Only the tests of Workspace and of the MCP server may switch it on.
+bind a driver or a read that a test built itself. Only the tests of Workspace and of the MCP server may switch it on.
 
 A `host/` package turns the finished reads of its provider into captures. Core checks them in
 [`adapter_capture`](../crates/culprit-core/src/adapter_capture.rs), a module that nobody else may use.

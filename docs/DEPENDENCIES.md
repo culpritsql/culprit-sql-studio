@@ -83,7 +83,7 @@ Use `cargo tree --locked -p culprit-wasm --target wasm32-unknown-unknown -e norm
 | [`mssql-host`](../crates/engines/mssql/host/Cargo.toml) | core, model, mssql-portable, mssql-provider, portable-roster, protocol, provider-contract, read | — |
 | [`mssql-portable`](../crates/engines/mssql/portable/Cargo.toml) | model | — |
 | [`mssql-provider`](../crates/engines/mssql/provider/Cargo.toml) | admission, driver-stream, model, mssql, mssql-portable, protocol, read | plans |
-| [`mysql-host`](../crates/engines/mysql/host/Cargo.toml) | core, model, mysql-provider, portable-roster, protocol, provider-contract, read | — |
+| [`mysql-host`](../crates/engines/mysql/host/Cargo.toml) | core, model, mysql-knowledge, mysql-provider, portable-roster, protocol, provider-contract, read | — |
 | [`mysql-knowledge`](../crates/engines/mysql/knowledge/Cargo.toml) | check-kit, model, mysql-portable, plans, protocol | — |
 | [`mysql-portable`](../crates/engines/mysql/portable/Cargo.toml) | model | — |
 | [`mysql-provider`](../crates/engines/mysql/provider/Cargo.toml) | driver-stream, model, mysql-knowledge, mysql-portable, protocol, read | — |

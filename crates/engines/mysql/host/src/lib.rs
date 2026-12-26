@@ -1,4 +1,5 @@
 //! Bind the MySQL driver's settled replies at the installed provider boundary.
+mod captures;
 #[cfg(test)]
 mod real_server;
 
@@ -40,15 +41,21 @@ pub fn declaration() -> ProviderDeclaration {
             component: component_version(),
             verifier: Arc::new(verify_builtin_safety),
         }),
-        profile_selectors: culprit_core::read_adapter::mysql_profile_selectors(),
+        profile_selectors: captures::mysql_profile_selectors(),
         cost_qualification: None,
     }
+}
+
+/// For the tests of other packages. The boundary guard keeps it out of every program.
+#[cfg(feature = "test-support")]
+pub mod test_support {
+    pub use crate::captures::bind_mysql_frozen;
 }
 
 struct MysqlBinding(MysqlProvider);
 
 fn recipe_catalog() -> Vec<culprit_core::telemetry::RecipeDescriptor> {
-    culprit_core::read_adapter::mysql_read_catalog(component_version(), compiled_read_signature)
+    captures::mysql_read_catalog(component_version(), compiled_read_signature)
 }
 
 fn verify_builtin_safety(policy: &culprit_core::telemetry::BuiltinRecipeSafety) -> Result<bool> {
@@ -127,7 +134,7 @@ impl ProviderReads for MysqlBinding {
         self.0.period_stats(baseline, recent, population).await
     }
     async fn query_progress(&self, session: &str, with_plan: bool) -> Result<QueryProgress> {
-        self.0.query_progress(session, with_plan).await.and_then(culprit_core::read_adapter::bind_mysql_progress)
+        self.0.query_progress(session, with_plan).await.and_then(captures::bind_mysql_progress)
     }
 }
 
@@ -168,7 +175,7 @@ impl MysqlBinding {
         &self,
         request: &culprit_core::telemetry::CollectionRequest,
     ) -> Result<Box<culprit_core::telemetry::TelemetrySource>> {
-        let (selection, request) = culprit_core::read_adapter::prepare_mysql_capture(request)?;
+        let (selection, request) = captures::prepare_mysql_capture(request)?;
         bind_native_source(self.0.open_capture(selection, &request.budget)?, &request)
     }
     fn builtin_source(
@@ -183,7 +190,7 @@ impl MysqlBinding {
             return Err(culprit_model::error_detail::CollectionStop::SourceChanged.error());
         }
         let (selection, guard) =
-            culprit_core::read_adapter::admit_mysql_profile_declaration(request, policy, &profile.selector(), || {
+            captures::admit_mysql_profile_declaration(request, policy, &profile.selector(), || {
                 profile.open_guard(request)
             })?;
         let policy = policy.clone();
@@ -220,7 +227,7 @@ impl TelemetryProvider for MysqlBinding {
         &self,
         request: &culprit_protocol::ResourceDiscoveryRequest,
     ) -> Result<Vec<culprit_core::telemetry::CollectionResource>> {
-        use culprit_core::read_adapter::{bind_mysql_instance, mysql_instance_discovery_budget};
+        use captures::{bind_mysql_instance, mysql_instance_discovery_budget};
         self.0
             .discover_instance(mysql_instance_discovery_budget(request)?, |instance| {
                 bind_mysql_instance(request, instance)
@@ -233,7 +240,7 @@ fn bind_native_source(
     source: MysqlNativeSource,
     request: &culprit_core::telemetry::CollectionRequest,
 ) -> Result<Box<culprit_core::telemetry::TelemetrySource>> {
-    use culprit_core::read_adapter::{MysqlPageBinding, bind_mysql_frozen};
+    use captures::{MysqlPageBinding, bind_mysql_frozen};
     use culprit_read::{FrozenSource, SnapshotSource};
     match source {
         MysqlNativeSource::Frozen(reader) => Ok(Box::new(FrozenSource::bind(reader, bind_mysql_frozen, request)?)),
@@ -414,10 +421,8 @@ mod tests {
 
     #[test]
     fn native_instance_profiles_bind_only_their_own_retained_datasets() {
-        use culprit_core::{
-            read_adapter::bind_mysql_instance,
-            telemetry::{SnapshotDataset, TelemetryCollection},
-        };
+        use crate::captures::bind_mysql_instance;
+        use culprit_core::telemetry::{SnapshotDataset, TelemetryCollection};
         use culprit_model::{NativeIdentity, SharedResourceIdentity, SharedResourceKind};
         use culprit_mysql_knowledge::capture_dataset::MysqlCaptureDataset as MysqlDataset;
         use culprit_mysql_knowledge::resource_discovery::{DiscoveredInstance, InstanceRead};

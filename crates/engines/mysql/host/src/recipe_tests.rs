@@ -446,7 +446,7 @@ fn guarded_settings_is_a_baseline_without_enabling_statement_definitions() {
 
 #[test]
 fn each_guarded_recipe_verifies_only_its_own_compiled_statements_and_driver() {
-    use culprit_core::read_adapter::mysql_read_catalog;
+    use crate::captures::mysql_read_catalog;
     let catalog = declarations();
     let changed = mysql_read_catalog(component_version(), |declaration| {
         if declaration.id == "mysql.activity" {

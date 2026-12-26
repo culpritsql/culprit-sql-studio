@@ -1,7 +1,5 @@
-use culprit_core::{
-    read_adapter::{bind_mysql_current_request, bind_mysql_frozen, bind_mysql_progress},
-    telemetry::*,
-};
+use crate::captures::{bind_mysql_current_request, bind_mysql_frozen, bind_mysql_progress};
+use culprit_core::telemetry::*;
 use culprit_model::{CaptureIdentity, CaptureRevision, error_detail::CollectionStop, plan::digest};
 use culprit_mysql_knowledge::{frozen_capture::FrozenCapture, request_work::MysqlProgress};
 use culprit_mysql_provider::native_test_support::acquire_current_request_fixture;

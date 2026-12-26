@@ -1,14 +1,13 @@
 //! Host wire bindings for settled MySQL captures.
 
-use super::FrozenObservation;
-use crate::telemetry::NativeDataset;
-use crate::{
+use culprit_core::read_adapter::FrozenObservation;
+use culprit_core::{
     Observation,
     facts::{EngineFact, MysqlFact},
     telemetry::{
-        ActivityRequestFocus, BuiltinCaptureFiles, CollectionDescription, CollectionRequest, ObjectDefinitionFact,
-        ObjectDefinitionRecord, SnapshotDataset, SourceObservation, StateSnapshotDescription, TelemetryRecord,
-        bind_event_acquisition,
+        ActivityRequestFocus, BuiltinCaptureFiles, CollectionDescription, CollectionRequest, NativeDataset,
+        NativeSettingsContext, ObjectDefinitionFact, ObjectDefinitionRecord, SnapshotDataset, SourceObservation,
+        StateSnapshotDescription, TelemetryRecord, bind_event_acquisition,
     },
 };
 use culprit_model::{error::Result, error_detail::CollectionStop, time::SourceContinuity};
@@ -25,8 +24,7 @@ use culprit_mysql_knowledge::{
 use culprit_mysql_knowledge::{
     capture_dataset::MysqlCaptureDataset as MysqlDataset, jobs::SOURCE as MYSQL_SCHEDULED_EVENTS_SOURCE,
 };
-use culprit_protocol::SnapshotRecord;
-use culprit_protocol::SourcePartition;
+use culprit_protocol::{PageBinding, SettingsBinding, SnapshotRecord, SourcePartition};
 
 pub fn prepare_mysql_capture(request: &CollectionRequest) -> Result<(CaptureSelection, CollectionRequest)> {
     request.validate()?;
@@ -47,8 +45,8 @@ pub fn prepare_mysql_capture(request: &CollectionRequest) -> Result<(CaptureSele
     Ok((selection, request))
 }
 
-fn mysql_read_selector(kind: ReadKind) -> crate::telemetry::RecipeSelector {
-    use crate::telemetry::{FocusedRecipeKind, RecipeSelector, SourceReadQuestion};
+fn mysql_read_selector(kind: ReadKind) -> culprit_core::telemetry::RecipeSelector {
+    use culprit_core::telemetry::{FocusedRecipeKind, RecipeSelector, SourceReadQuestion};
     use culprit_mysql_knowledge::source_question::MysqlQuestion;
     match kind {
         ReadKind::Blocking => RecipeSelector::Focused(FocusedRecipeKind::Blocking),
@@ -67,11 +65,11 @@ fn mysql_read_selector(kind: ReadKind) -> crate::telemetry::RecipeSelector {
 pub fn mysql_read_catalog(
     component: culprit_model::ComponentVersion,
     signature: impl Fn(&ReadDeclaration) -> Result<String>,
-) -> Vec<crate::telemetry::RecipeDescriptor> {
+) -> Vec<culprit_core::telemetry::RecipeDescriptor> {
     DECLARED.iter().map(|declaration| declaration.descriptor(mysql_read_selector, &component, &signature)).collect()
 }
 
-pub fn mysql_profile_selectors() -> Vec<crate::telemetry::RecipeSelector> {
+pub fn mysql_profile_selectors() -> Vec<culprit_core::telemetry::RecipeSelector> {
     DECLARED
         .iter()
         .filter(|declaration| declaration.is_profiled_baseline())
@@ -81,8 +79,8 @@ pub fn mysql_profile_selectors() -> Vec<crate::telemetry::RecipeSelector> {
 
 pub fn admit_mysql_profile_declaration<G>(
     request: &CollectionRequest,
-    policy: &crate::telemetry::BuiltinRecipeSafety,
-    selector: &crate::telemetry::RecipeSelector,
+    policy: &culprit_core::telemetry::BuiltinRecipeSafety,
+    selector: &culprit_core::telemetry::RecipeSelector,
     open_guard: impl FnOnce() -> Result<G>,
 ) -> Result<(CaptureSelection, G)> {
     let declaration = DECLARED
@@ -118,8 +116,8 @@ pub fn mysql_instance_discovery_budget(
 pub fn bind_mysql_instance(
     request: &culprit_protocol::ResourceDiscoveryRequest,
     instance: DiscoveredInstance,
-) -> Result<Vec<crate::telemetry::CollectionResource>> {
-    use crate::telemetry::{CollectionResource, TelemetryCollection};
+) -> Result<Vec<culprit_core::telemetry::CollectionResource>> {
+    use culprit_core::telemetry::{CollectionResource, TelemetryCollection};
 
     let collections = instance.reads.into_iter().map(|read| TelemetryCollection::Snapshot(read.dataset())).collect();
     let resources =
@@ -130,9 +128,9 @@ pub fn bind_mysql_instance(
 
 pub struct MysqlPageBinding;
 
-impl super::PageBinding<BuiltinCaptureFiles, MysqlPagedHeader, SnapshotRecord<MysqlSnapshotRow>> for MysqlPageBinding {
+impl PageBinding<BuiltinCaptureFiles, MysqlPagedHeader, SnapshotRecord<MysqlSnapshotRow>> for MysqlPageBinding {
     fn description(&self, header: &MysqlPagedHeader) -> Result<CollectionDescription> {
-        let snapshot = crate::telemetry::PagedSnapshotDescription {
+        let snapshot = culprit_core::telemetry::PagedSnapshotDescription {
             dataset: header.kind().dataset(),
             observed_from: header.observed_from().to_owned(),
             sources: header.sources().map(String::from).collect(),
@@ -159,17 +157,17 @@ impl super::PageBinding<BuiltinCaptureFiles, MysqlPagedHeader, SnapshotRecord<My
         row: SnapshotRecord<MysqlSnapshotRow>,
         header: &MysqlPagedHeader,
         description: &CollectionDescription,
-    ) -> Result<super::SnapshotRecord> {
+    ) -> Result<culprit_core::read_adapter::SnapshotRecord> {
         if !header.accepts(&row.source, &row.record) {
-            return Err(super::invalid_source());
+            return Err(culprit_protocol::invalid_source());
         }
         row.bind(|source, record| bind_mysql_snapshot_row(record, source, description))
     }
 }
 
-impl super::SettingsBinding<MysqlSettingsFrame, crate::telemetry::NativeSettingsContext> for MysqlPageBinding {
-    fn settings(&self, settings: MysqlSettingsFrame) -> crate::telemetry::NativeSettingsContext {
-        crate::telemetry::NativeSettingsContext { format: settings.flavor.into(), version: settings.version }
+impl SettingsBinding<MysqlSettingsFrame, NativeSettingsContext> for MysqlPageBinding {
+    fn settings(&self, settings: MysqlSettingsFrame) -> NativeSettingsContext {
+        NativeSettingsContext { format: settings.flavor.into(), version: settings.version }
     }
 }
 
@@ -178,7 +176,7 @@ fn bind_mysql_snapshot_row(
     source: &str,
     description: &CollectionDescription,
 ) -> Result<TelemetryRecord> {
-    use crate::{ObservationBody, telemetry::mysql_channel_observation};
+    use culprit_core::{ObservationBody, telemetry::mysql_channel_observation};
 
     match row {
         MysqlSnapshotRow::Catalog(kind, row) => TelemetryRecord::from_catalog(kind.source(), row),
@@ -206,8 +204,9 @@ fn bind_mysql_snapshot_row(
     }
 }
 
-pub fn bind_mysql_progress(read: MysqlProgress) -> Result<crate::QueryProgress> {
-    let mut progress = crate::QueryProgress::unobserved(&read.session, culprit_mysql_knowledge::ID, read.taken_at);
+pub fn bind_mysql_progress(read: MysqlProgress) -> Result<culprit_core::QueryProgress> {
+    let mut progress =
+        culprit_core::QueryProgress::unobserved(&read.session, culprit_mysql_knowledge::ID, read.taken_at);
     progress.running = read.running;
     progress.state = read.state;
     progress.wait = read.wait;
@@ -227,8 +226,8 @@ pub fn bind_mysql_progress(read: MysqlProgress) -> Result<crate::QueryProgress> 
 
 pub fn bind_mysql_activity_point(
     point: culprit_mysql_knowledge::activity::MysqlActivityPoint,
-) -> crate::telemetry::ActivityObservation {
-    use crate::telemetry::{ActivitySessionContext, SessionNativeContext};
+) -> culprit_core::telemetry::ActivityObservation {
+    use culprit_core::telemetry::{ActivitySessionContext, SessionNativeContext};
     let (lifecycle, last_request_end_age_ms) =
         culprit_mysql_knowledge::session_context::MysqlSessionContext::phase(&point);
     point.map_native(
@@ -242,19 +241,19 @@ pub fn bind_mysql_activity_point(
                 native: Some(Box::new(SessionNativeContext::Mysql(native))),
             }))
         },
-        |lock| crate::blocking::NativeLockEvidence::MysqlMetadata(Box::new(lock)),
+        |lock| culprit_core::blocking::NativeLockEvidence::MysqlMetadata(Box::new(lock)),
     )
 }
 
 pub fn bind_mysql_current_request(
     read: MysqlCurrentRequestRead,
     focus: Option<Box<ActivityRequestFocus>>,
-) -> Result<crate::telemetry::CurrentRequestWorkSnapshot> {
+) -> Result<culprit_core::telemetry::CurrentRequestWorkSnapshot> {
     let origin = focus.as_deref().map(ActivityRequestFocus::request_origin);
     if !valid_current_request_read(&read, origin) {
         return Err(CollectionStop::InvalidPage.error());
     }
-    crate::adapter_capture::current_work_snapshot(read, focus, |point, source| {
+    culprit_core::adapter_capture::current_work_snapshot(read, focus, |point, source| {
         Ok(Observation::engine_sample(source, point.key()?, MysqlFact::CurrentRequestWork(Box::new(point)).into()))
     })
 }
@@ -264,7 +263,7 @@ fn bind_thread_group(point: MariadbThreadGroup) -> Result<TelemetryRecord> {
 }
 
 fn bind_mysql_blocking(read: BlockingCapture, request: &CollectionRequest) -> Result<FrozenObservation> {
-    use crate::telemetry::MetadataLockContextDescription;
+    use culprit_core::telemetry::MetadataLockContextDescription;
     let selected = read.detail.selection(&request.selection).ok_or_else(|| CollectionStop::SourceChanged.error())?;
     let focus = selected.focus;
     let result = read.receipt(focus.clone(), selected.chain);
@@ -276,7 +275,7 @@ fn bind_mysql_blocking(read: BlockingCapture, request: &CollectionRequest) -> Re
     }
     let observation = match selected.metadata {
         None => SourceObservation::focused_blocking(snapshot, Box::new(result), None),
-        Some((focus, _)) => crate::facts::mysql::metadata_lock_context_observation(
+        Some((focus, _)) => culprit_core::facts::mysql::metadata_lock_context_observation(
             snapshot,
             focus.key()?,
             Box::new(context.clone()),
@@ -286,7 +285,7 @@ fn bind_mysql_blocking(read: BlockingCapture, request: &CollectionRequest) -> Re
             }),
         ),
     };
-    crate::adapter_capture::blocking_frame(
+    culprit_core::adapter_capture::blocking_frame(
         request,
         context,
         culprit_mysql_knowledge::ID,
@@ -355,7 +354,7 @@ pub fn bind_mysql_frozen(capture: FrozenCapture, request: &CollectionRequest) ->
                     Ok(TelemetryRecord::Operational(Observation::sample(
                         point.distribution.source.clone(),
                         point.key()?,
-                        crate::ObservationBody::RuntimeDistribution(Box::new(point)),
+                        culprit_core::ObservationBody::RuntimeDistribution(Box::new(point)),
                     )))
                 })
                 .collect::<Result<Vec<_>>>()?;
@@ -374,7 +373,7 @@ pub fn bind_mysql_frozen(capture: FrozenCapture, request: &CollectionRequest) ->
             };
             Ok(FrozenObservation { description, records })
         }
-        FrozenCapture::Activity(frame) => crate::adapter_capture::activity_frame(
+        FrozenCapture::Activity(frame) => culprit_core::adapter_capture::activity_frame(
             *frame,
             culprit_mysql_knowledge::ID,
             culprit_mysql_knowledge::activity::SOURCE,
@@ -387,7 +386,7 @@ pub fn bind_mysql_frozen(capture: FrozenCapture, request: &CollectionRequest) ->
                 .database_request_focus(SnapshotDataset::CurrentRequestWork)
                 .ok_or_else(|| CollectionStop::InvalidPage.error())?;
             let snapshot = bind_mysql_current_request(*read, Some(Box::new(original.clone())))?;
-            Ok(crate::adapter_capture::current_work_frame(snapshot))
+            Ok(culprit_core::adapter_capture::current_work_frame(snapshot))
         }
         FrozenCapture::Deadlocks { database, history, events } => {
             let description = CollectionDescription {
@@ -432,5 +431,11 @@ fn bind_instance_rows(
     Ok(FrozenObservation { description, records })
 }
 
+#[cfg(test)]
+mod group_replication_tests;
+#[cfg(test)]
+mod scheduled_event_tests;
+#[cfg(test)]
+mod session_memory_tests;
 #[cfg(test)]
 mod tests;

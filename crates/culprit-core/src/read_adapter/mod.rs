@@ -1,7 +1,6 @@
 //! Adapters for concrete telemetry routes and their source-owned settlement.
 
 mod frozen;
-mod mysql;
 mod pgwire_activity;
 mod profile;
 mod snapshot;
@@ -15,11 +14,6 @@ pub use yugabyte::{
 use culprit_protocol::invalid_source;
 pub use culprit_protocol::{PageBinding, SettingsBinding};
 pub use frozen::{FrozenBinding, FrozenObservation};
-pub use mysql::{
-    MysqlPageBinding, admit_mysql_profile_declaration, bind_mysql_activity_point, bind_mysql_current_request,
-    bind_mysql_frozen, bind_mysql_instance, bind_mysql_progress, mysql_instance_discovery_budget,
-    mysql_profile_selectors, mysql_read_catalog, prepare_mysql_capture,
-};
 pub use snapshot::{SnapshotRecheck, SnapshotRecord};
 
 mod postgres;

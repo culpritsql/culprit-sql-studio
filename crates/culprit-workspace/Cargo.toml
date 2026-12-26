@@ -165,6 +165,7 @@ culprit-pgwire.workspace = true
 culprit-clickhouse-knowledge.workspace = true
 culprit-clickhouse-provider = { workspace = true, features = ["native-test-support"] }
 culprit-mssql.workspace = true
+culprit-mysql-host = { workspace = true, features = ["test-support"] }
 culprit-mysql-knowledge.workspace = true
 culprit-mysql-provider = { workspace = true, features = ["native-test-support"] }
 culprit-pgwire-host = { workspace = true, features=["native-test-support"] }
