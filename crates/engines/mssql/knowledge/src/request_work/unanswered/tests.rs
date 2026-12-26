@@ -260,6 +260,17 @@ fn a_long_request_says_how_long_it_ran_and_whether_it_waited() {
 }
 
 #[test]
+fn a_long_request_that_is_still_compiling_gets_advice_about_compiling() {
+    let mut waiting = waits("61", "RESOURCE_SEMAPHORE_QUERY_COMPILE", Some(4_000), vec![]);
+    for (phase, words) in [(CodePhase::Compiling, "compiled again and again"), (CodePhase::Ended, "Query Store")] {
+        let identity = CodeIdentity::new(NativeIdentity::new("02AB"));
+        waiting.code = Some(RequestCode { identity, content: CodeContent::Unknown, phase });
+        let action = words_alone(LONG_RUNNING, &waiting).action.unwrap();
+        assert!(action.contains(words), "{phase:?}: {action}");
+    }
+}
+
+#[test]
 fn the_end_of_the_incident_decides_what_can_still_become_known() {
     let (gone, late) = (DiagnosticAnalysisIssue::NativeContextGone, DiagnosticAnalysisIssue::not_in_time());
     let mut long = request("61");

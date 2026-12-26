@@ -14,8 +14,8 @@ use culprit_model::{
 use culprit_protocol::{
     ActivityCondition, ActivityWaitOwner, DiagnosticLifecycle, TransactionWaitOwner,
     activity::{
-        ActivityFrameEvidence, ActivityLock, ChainReads, NativeSessionDetails, PreviousRequest, RequestPoint,
-        SessionKind,
+        ActivityFrameEvidence, ActivityLock, ChainReads, CodePhase, NativeSessionDetails, PreviousRequest,
+        RequestPoint, SessionKind,
     },
     blocking::{WaitNode, WaitPlace, WaitPosition},
     collector_fleet::DiagnosticAnalysisIssue,
@@ -225,7 +225,7 @@ impl Sought {
             victim_summary,
             claims: observed(details),
             limitations: unknown.into_iter().collect(),
-            action: Some(self.next_step(place)),
+            action: Some(self.next_step(place, request)),
             ..IncidentExplanation::default()
         }
     }
@@ -253,7 +253,7 @@ impl Sought {
         ))
     }
 
-    fn next_step<N, L>(self, place: &Place<'_, N, L>) -> Message {
+    fn next_step<N, L>(self, place: &Place<'_, N, L>, request: &RequestPoint<N, L>) -> Message {
         if let Some((session, seen)) = where_to_look(place) {
             return if seen.is_some_and(left_open) {
                 message!("view.unanswered.action.idle_blocker", session = session)
@@ -265,11 +265,17 @@ impl Sought {
             Self::Lock => message!("view.unanswered.action.lock"),
             Self::Memory => message!("view.unanswered.action.memory"),
             Self::Compilation => message!("view.unanswered.action.compilation"),
+            // It has no plan yet, so there is nothing to compare.
+            Self::End if is_compiling(request) => message!("view.unanswered.action.compilation"),
             Self::Worker => message!("view.unanswered.action.worker"),
             Self::LogRate => message!("view.unanswered.action.log_rate"),
             Self::Turn | Self::End => message!("view.unanswered.action.long_request"),
         }
     }
+}
+
+fn is_compiling<N, L>(request: &RequestPoint<N, L>) -> bool {
+    request.code.as_ref().is_some_and(|code| code.phase == CodePhase::Compiling)
 }
 
 /// What SQL Server named as the blocker, and what the poll shows of that session. If it waited itself, the trouble
