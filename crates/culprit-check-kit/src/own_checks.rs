@@ -48,11 +48,30 @@ impl<'s, Own: OwnChecks> OwnFacts<'s, Own> {
 /// For an engine whose checks share nothing.
 pub type NothingShared<'s> = PhantomData<&'s ()>;
 
-/// Its place in the order that checks run in. Findings that rank the same keep this order.
+/// Its place in the order that checks run in. Findings that rank the same keep this order in a report, and the first of
+/// them heads their tile on the dashboard.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum CheckPlace {
     First,
+    /// Directly before this check, whatever other engines run before it.
+    Before(SharedCheck),
     After(SharedCheck),
+}
+
+/// Put the engines' own checks among the shared ones, where their engine wants them. `None` is an engine's check that still
+/// stands in the host's table.
+pub fn in_order<C: Copy>(
+    shared: impl IntoIterator<Item = (Option<SharedCheck>, C)>,
+    own: &[(CheckPlace, C)],
+) -> Vec<C> {
+    let at = |place: CheckPlace| own.iter().filter(move |(wanted, _)| *wanted == place).map(|(_, check)| *check);
+    let mut order: Vec<C> = at(CheckPlace::First).collect();
+    for (listed, check) in shared {
+        order.extend(listed.into_iter().flat_map(|listed| at(CheckPlace::Before(listed))));
+        order.push(check);
+        order.extend(listed.into_iter().flat_map(|listed| at(CheckPlace::After(listed))));
+    }
+    order
 }
 
 pub struct OwnCheck<Own: OwnChecks> {
@@ -92,3 +111,6 @@ pub struct CatalogRead<'a> {
     /// Each table's schema and name.
     pub tables: Box<dyn Iterator<Item = (&'a str, &'a str)> + 'a>,
 }
+
+#[cfg(test)]
+mod tests;

@@ -10,7 +10,7 @@ use culprit_check_kit::{
     engine_policy::AnalysisPolicies,
     index_findings::links::CatalogLinks,
     index_remedy::IndexCatalog,
-    own_checks::{CatalogRead, CheckPlace, OwnCheck, OwnEvidence, OwnFacts, OwnIndexAdvice},
+    own_checks::{CatalogRead, CheckPlace, OwnCheck, OwnEvidence, OwnFacts, OwnIndexAdvice, in_order},
     statement_handle::admitted_plans,
 };
 use culprit_model::{
@@ -21,17 +21,14 @@ use std::sync::LazyLock;
 static CHECKS: LazyLock<Vec<(CheckPlace, Box<dyn KitCheck>)>> =
     LazyLock::new(|| engines().flat_map(|engine| engine.checks()).collect());
 
-/// Put each engine's own checks among the shared ones, where their engine wants them.
-pub(super) fn ordered(shared: impl Iterator<Item = BuiltinCheck>) -> Vec<BuiltinCheck> {
-    let at = |place: CheckPlace| CHECKS.iter().filter(move |(own, _)| *own == place).map(|(_, check)| &**check);
-    let mut order: Vec<BuiltinCheck> = at(CheckPlace::First).collect();
-    for check in shared {
-        order.push(check);
+/// Core's table with each engine's own checks in the places that they chose.
+pub(super) fn ordered(table: impl Iterator<Item = BuiltinCheck>) -> Vec<BuiltinCheck> {
+    let own: Vec<(CheckPlace, BuiltinCheck)> = CHECKS.iter().map(|(place, check)| (*place, &**check)).collect();
+    let listed = |check: BuiltinCheck| {
         let name = check.declaration().id.as_str();
-        let listed = SharedCheck::ALL.iter().find(|listed| listed.name() == name);
-        order.extend(listed.into_iter().flat_map(|&listed| at(CheckPlace::After(listed))));
-    }
-    order
+        SharedCheck::ALL.iter().copied().find(|listed| listed.name() == name)
+    };
+    in_order(table.map(|check| (listed(check), check)), &own)
 }
 
 /// Whether the engine's own catalog lets an index on this table be advised. An engine that recorded nothing about it
