@@ -10,12 +10,13 @@ use crate::{
     operations::transactions::MssqlCleanupHorizon,
     plan_cache::definitions::scope::OriginalDefinitions,
     query_store::{RuntimeMeasurement, compilation::MssqlQueryCompilation, failure},
+    read_sources::query_store::QUERY_COMPILATION,
     request_work::participant::MssqlRequestFocus,
 };
 use culprit_model::{Result, locate_error};
 use culprit_protocol::{
     CollectionStop, CollectionTarget, DiagnosticEvidenceRef, DiagnosticOriginalRow, ExportedRecord,
-    LocalResourceReadScope,
+    LocalResourceReadScope, RetainedRecord,
     activity::{ActivityLock, RequestPoint, RequestSession},
     own_focus::AskingIncident,
     own_followups::{
@@ -253,9 +254,13 @@ where
         false
     }
 
-    /// The rows of the query by its number, and any that isn't about a query, so that the answer refuses it.
+    /// Only the rows of other queries are left out. The answer has to see and refuse whatever doesn't belong to its
+    /// read: a row that isn't about a query, or that another source brought.
     fn keeps(proof: &Self::Proof, record: &Host::Record) -> bool {
         let compiled = Self::of_record::<Host>(record).and_then(Self::compilation);
-        proof.result_query().zip(compiled).is_none_or(|(query, compiled)| compiled.identity.query_id == query.query_id)
+        proof.result_query().zip(compiled).is_none_or(|(query, compiled)| {
+            compiled.identity.query_id == query.query_id
+                || !record.native_identity().is_operational_from(QUERY_COMPILATION.id)
+        })
     }
 }
