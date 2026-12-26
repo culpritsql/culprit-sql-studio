@@ -204,7 +204,13 @@ fn schema_views_agree_on_partial_index_predicate_spelling() {
 fn schema_views_compare_optional_evidence_when_both_sides_have_it() {
     use Change::*;
     let mut yugabyte = snapshot("yugabyte-demo.json");
-    let hash_index = yugabyte.indexes.iter().find(|i| i.own::<culprit_yugabyte_knowledge::catalog_scan::DocdbIndex>().is_some_and(|d| !d.hash_columns.is_empty())).unwrap();
+    let hash_index = yugabyte
+        .indexes
+        .iter()
+        .find(|i| {
+            i.own::<culprit_yugabyte_knowledge::catalog_scan::DocdbIndex>().is_some_and(|d| !d.hash_columns.is_empty())
+        })
+        .unwrap();
     yugabyte.indexes = vec![hash_index.clone()];
     assert_index_change("storage reading lost", &yugabyte, |_| {}, |i| i.native = None, Same);
     assert_index_change("storage reading gained", &yugabyte, |i| i.native = None, |_| {}, Same);
@@ -223,8 +229,14 @@ fn schema_views_compare_optional_evidence_when_both_sides_have_it() {
 #[test]
 fn missing_sharding_on_another_index_cannot_hide_a_known_redefinition() {
     let mut before = snapshot("yugabyte-demo.json");
-    let mut known =
-        before.indexes.iter().find(|i| i.own::<culprit_yugabyte_knowledge::catalog_scan::DocdbIndex>().is_some_and(|d| !d.hash_columns.is_empty())).unwrap().clone();
+    let mut known = before
+        .indexes
+        .iter()
+        .find(|i| {
+            i.own::<culprit_yugabyte_knowledge::catalog_scan::DocdbIndex>().is_some_and(|d| !d.hash_columns.is_empty())
+        })
+        .unwrap()
+        .clone();
     known.name = "ix_known".into();
     known.is_primary_key = false;
     known.is_clustered = false;

@@ -8,9 +8,8 @@ use culprit_portable_roster::BuiltinPlan as Plan;
 
 fn catalog(snapshot: ResolvedSnapshot<'_>) -> CatalogContext<'_> {
     let wire = snapshot.wire();
-    let tables = wire.tables.iter().map(|table| {
-        (&table.base, table.native.as_ref().map(OwnTable::parts).unwrap_or_default())
-    });
+    let tables =
+        wire.tables.iter().map(|table| (&table.base, table.native.as_ref().map(OwnTable::parts).unwrap_or_default()));
     let engine_id = snapshot.engine().id();
     CatalogContext::new(
         snapshot.engine(),

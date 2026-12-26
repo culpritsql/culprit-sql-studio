@@ -1,8 +1,7 @@
 use super::{
     BigResultCheck, ConnectionChurnCheck, FailingQueryCheck, FileIo, FileKind, Finding, HotRowsCheck, LargeRowsCheck,
     LastPageInsertCheck, LockEscalationsCheck, LockTimeCheck, LogVolumeCheck, PlanningTimeCheck, ReplicaLagCheck,
-    Severity, SlowStorageCheck, UntrustedConstraintCheck, operational_errors, restate_large_rows,
-    sequence_capacity,
+    Severity, SlowStorageCheck, UntrustedConstraintCheck, operational_errors, restate_large_rows, sequence_capacity,
 };
 use crate::QueryStat;
 use crate::SnapshotDraft as Snapshot;
@@ -1273,10 +1272,7 @@ fn bloat_needs_size_and_share() {
     t.data_bytes = Some(4.0 * GB);
     t.storage = Some(culprit_model::catalog::TableStorage { bloat_bytes: Some(2.4 * GB), ..Default::default() });
     let name = t.name.clone();
-    assert_eq!(
-        test_own_run(&TABLE_BLOAT, &s)[0].title,
-        format!("{name} is about 60% empty space (≈ 2.4 GB)")
-    );
+    assert_eq!(test_own_run(&TABLE_BLOAT, &s)[0].title, format!("{name} is about 60% empty space (≈ 2.4 GB)"));
     let mut graded = |dead_rows, rows| {
         (s.tables[0].dead_rows, s.tables[0].rows) = (dead_rows, rows);
         test_own_run(&TABLE_BLOAT, &s)[0].severity
@@ -1626,11 +1622,7 @@ fn expiring_range_partition_is_flagged_unless_default_exists() {
         ..Default::default()
     });
     s.tables.push(def);
-    assert!(
-        !test_own_run(&TABLE_BLOAT, &s)
-            .iter()
-            .any(|f| f.id == "table-bloat:expiring-partition:public.events")
-    );
+    assert!(!test_own_run(&TABLE_BLOAT, &s).iter().any(|f| f.id == "table-bloat:expiring-partition:public.events"));
 
     // MySQL's explicitly bounded last partition is also checked via sequence_capacity.
     let mut mysql = snapshot_with(culprit_portable_roster::engine_ids::MYSQL);

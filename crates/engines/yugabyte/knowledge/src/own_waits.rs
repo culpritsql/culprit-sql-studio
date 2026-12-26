@@ -32,7 +32,8 @@ impl<Scan: OwnScan + ScanEvidenceSource> OwnWaits<Scan> for FactIn<RowOf<Scan>> 
         ];
         BesideWaits {
             activity_unavailable: problem(ACTIVITY_HISTORY.name),
-            endings: endings.text(terminations, |reason| t!("waits.yugabyte.terminations_unavailable", reason = reason)),
+            endings: endings
+                .text(terminations, |reason| t!("waits.yugabyte.terminations_unavailable", reason = reason)),
             machines: nodes.text(node_resources, |reason| t!("waits.yugabyte.resources_unavailable", reason = reason)),
             fields: fields.into_iter().flatten().collect(),
         }

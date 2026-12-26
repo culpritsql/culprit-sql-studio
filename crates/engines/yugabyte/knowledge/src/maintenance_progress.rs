@@ -32,8 +32,8 @@ fn explain_work(progress: &YsqlIndexBuildProgress) -> (ReportText, Vec<Metric>) 
     )
 }
 
-use crate::family::maintenance_progress::{ProgressPoint, QualifiedProgress};
 use crate::evidence::YugabyteFact;
+use crate::family::maintenance_progress::{ProgressPoint, QualifiedProgress};
 use culprit_model::{ActivityKey, Error, NativeIdentity, Result, locate_error};
 use culprit_protocol::{
     maintenance_progress::{OwnProgress, ProgressSources},

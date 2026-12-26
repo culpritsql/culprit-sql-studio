@@ -1217,7 +1217,10 @@ mod tests {
                     vec!["raw native context", weights.render().as_str(), "raw trailing note"]
                 );
                 assert_eq!(
-                    culprit_yugabyte_knowledge::evidence::scan::termination_history(&restored).unwrap().visibility.text(),
+                    culprit_yugabyte_knowledge::evidence::scan::termination_history(&restored)
+                        .unwrap()
+                        .visibility
+                        .text(),
                     visibility.render()
                 );
                 let resources = culprit_yugabyte_knowledge::evidence::scan::node_resources(&restored).unwrap();

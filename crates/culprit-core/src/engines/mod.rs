@@ -42,11 +42,11 @@ pub(crate) mod replication;
 pub(crate) mod settings;
 mod statement_reports;
 pub(crate) mod statements;
-pub(crate) mod waits;
 #[cfg(test)]
 mod tests;
 #[cfg(test)]
 mod value_admission_tests;
+pub(crate) mod waits;
 
 pub(crate) use culprit_portable_roster::PlanView;
 pub use inputs::{ResolvedReport, ResolvedSnapshot};
@@ -54,8 +54,8 @@ pub use native::{
     CommitLogIncreases, DigestEventComparer, NativeCachedPlans, NativeCheckEvidence, NativeChecks,
     NativeCommitPipeline, NativeDiagnosticInputs, NativeDigest, NativeDigestIndexes, NativeEngineSpec, NativeHistory,
     NativeIncidentReports, NativeOperationalPublication, NativePageSummarizer, NativePressure, NativeQueryHistory,
-    NativeRequests, NativeSamples, NativeScan, NativeSettings, NativeSnapshotRedaction,
-    NativeSourceScope, SharingGap, native_spec,
+    NativeRequests, NativeSamples, NativeScan, NativeSettings, NativeSnapshotRedaction, NativeSourceScope, SharingGap,
+    native_spec,
 };
 pub(crate) use native::{native_spec_for_id, recorded_capability_label};
 pub use own_policies::own_policies;

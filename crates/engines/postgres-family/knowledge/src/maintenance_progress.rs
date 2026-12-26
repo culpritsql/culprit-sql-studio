@@ -2,8 +2,8 @@
 
 use crate::maintenance_command::MaintenanceCommand;
 use culprit_model::{ActivityKey, Metric, NativeIdentity, Result, i18n::ReportText, message, t, time::canonical_time};
-use culprit_protocol::reports::maintenance_progress_report::MaintenanceProgressEntry;
 use culprit_protocol::CollectionStop;
+use culprit_protocol::reports::maintenance_progress_report::MaintenanceProgressEntry;
 
 pub const MAX_MAINTENANCE_PROGRESS_PHASE_BYTES: usize = 512;
 

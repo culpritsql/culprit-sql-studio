@@ -302,11 +302,9 @@ fn explain_work(work: &PostgresMaintenanceWork) -> (ReportText, Vec<Metric>) {
     }
 }
 
-use crate::family::maintenance_progress::{ProgressPoint, ProgressWait, QualifiedProgress};
 use crate::facts::PostgresFact;
-use culprit_model::{
-    ActivityKey, Error, GrammarProfile, NativeIdentity, Result, locate_error, own_facts::ShareOwn,
-};
+use crate::family::maintenance_progress::{ProgressPoint, ProgressWait, QualifiedProgress};
+use culprit_model::{ActivityKey, Error, GrammarProfile, NativeIdentity, Result, locate_error, own_facts::ShareOwn};
 use culprit_protocol::{
     maintenance_progress::{OwnProgress, ProgressSources},
     reports::maintenance_progress_report::MaintenanceProgressEntry,
@@ -412,10 +410,7 @@ where
 {
     const SOURCES: &'static ProgressSources = SOURCES;
 
-    fn progress_entry(
-        &self,
-        limitations: &mut Vec<String>,
-    ) -> Result<MaintenanceProgressEntry<Command, Wait>> {
+    fn progress_entry(&self, limitations: &mut Vec<String>) -> Result<MaintenanceProgressEntry<Command, Wait>> {
         let row = self
             .maintenance_point()
             .ok_or_else(|| locate_error!(Error::invalid(culprit_model::t!("view.maintenance_progress.invalid"))))?;

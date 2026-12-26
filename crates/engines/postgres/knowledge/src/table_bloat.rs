@@ -4,8 +4,7 @@ mod brin;
 use crate::PostgresCheck;
 use crate::checks::{DefaultPartition, default_partition};
 use culprit_check_kit::{
-    Applicability, CheckDecl, Contributed, Decision, Diagnosis, Evidence, Scan, Verdict, Wording, Words,
-    WorstCases,
+    Applicability, CheckDecl, Contributed, Decision, Diagnosis, Evidence, Scan, Verdict, Wording, Words, WorstCases,
     evidence::requirements::{Requirement, TableMeasure},
     partition_tail::ExpiringPartition,
     severity_score as base_score,

@@ -43,8 +43,7 @@ impl NativeSettingsContext {
         database_writable: Option<bool>,
     ) -> Result<Option<Setting>, DerivedContextIssue> {
         let setting = self.project(observation).ok_or(DerivedContextIssue::PartialCatalog)?;
-        let governs =
-            self.format.governs(observation, database_writable).ok_or(DerivedContextIssue::PartialCatalog)?;
+        let governs = self.format.governs(observation, database_writable).ok_or(DerivedContextIssue::PartialCatalog)?;
         Ok(governs.then_some(setting))
     }
 

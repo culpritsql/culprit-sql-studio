@@ -383,6 +383,35 @@ macro_rules! ask_engines {
             _ => $none,
         }
     };
+    // What a scan lacks before the shared checks can judge it.
+    (gaps, [$($union:tt)+], $of:expr, |$fact:ident| $answer:expr, $none:expr) => {
+        match $of {
+            $($union)+::Postgres($fact) => $answer,
+            $($union)+::Yugabyte($fact) => $answer,
+            _ => $none,
+        }
+    };
+    // A read of the settings that the engine's own checks need whole.
+    (settings_reads, [$($union:tt)+], $of:expr, |$fact:ident| $answer:expr, $none:expr) => {
+        match $of {
+            $($union)+::Postgres($fact) => $answer,
+            _ => $none,
+        }
+    };
+    // How often the server repeated a statement by itself.
+    (retries, [$($union:tt)+], $of:expr, |$fact:ident| $answer:expr, $none:expr) => {
+        match $of {
+            $($union)+::Yugabyte($fact) => $answer,
+            _ => $none,
+        }
+    };
+    // What the engine records about waiting that no other engine does.
+    (waits, [$($union:tt)+], $of:expr, |$fact:ident| $answer:expr, $none:expr) => {
+        match $of {
+            $($union)+::Yugabyte($fact) => $answer,
+            _ => $none,
+        }
+    };
 }
 
 /// Hand each engine that answers a group to the host's own `$each`: its ID, and its variant of the host's union.
@@ -422,6 +451,33 @@ macro_rules! each_engine {
         [
             $each($crate::mssql::ID, $($union)+::Mssql),
             $each($crate::postgres::ID, $($union)+::Postgres),
+        ]
+    };
+    (gaps, [$($union:tt)+], $each:ident) => {
+        [
+            $each($crate::postgres::ID, $($union)+::Postgres),
+            $each($crate::yugabyte::ID, $($union)+::Yugabyte),
+        ]
+    };
+    (settings_reads, [$($union:tt)+], $each:ident) => {
+        [
+            $each($crate::postgres::ID, $($union)+::Postgres),
+        ]
+    };
+    (retries, [$($union:tt)+], $each:ident) => {
+        [
+            $each($crate::yugabyte::ID, $($union)+::Yugabyte),
+        ]
+    };
+    (waits, [$($union:tt)+], $each:ident) => {
+        [
+            $each($crate::yugabyte::ID, $($union)+::Yugabyte),
+        ]
+    };
+    (maintenance, [$($union:tt)+], $each:ident) => {
+        [
+            $each($crate::postgres::ID, $($union)+::Postgres),
+            $each($crate::yugabyte::ID, $($union)+::Yugabyte),
         ]
     };
     (incidents, [$($union:tt)+], $each:ident) => {
@@ -1524,6 +1580,12 @@ macro_rules! engine_kept {
             }
         }
 
+        impl ::culprit_model::own_facts::OwnTable for $union {
+            fn parts(&self) -> Vec<(&str, &str)> {
+                match self { Self::Mssql(own) => ::culprit_model::own_facts::OwnTable::parts(&**own), Self::Postgres(own) => ::culprit_model::own_facts::OwnTable::parts(&**own), Self::Yugabyte(own) => ::culprit_model::own_facts::OwnTable::parts(&**own), }
+            }
+        }
+
         impl From<$crate::mssql::catalog::projection::MssqlTableExt> for $union {
             fn from(own: $crate::mssql::catalog::projection::MssqlTableExt) -> Self {
                 Self::Mssql(Box::new(own))
@@ -1764,6 +1826,123 @@ macro_rules! engine_kept {
         impl ::culprit_protocol::own_rows::LendsMut<$crate::clickhouse::evidence::ClickHouseQueryResources> for $union {
             fn lend_mut(&mut self) -> Option<&mut $crate::clickhouse::evidence::ClickHouseQueryResources> {
                 match self { Self::Clickhouse(own) => Some(own), _ => None }
+            }
+        }
+    };
+    (retries, $(#[$meta:meta])* $vis:vis enum $union:ident) => {
+        $(#[$meta])*
+        $vis enum $union {
+            Yugabyte(Box<$crate::yugabyte::retries::StatementRetryCounts>),
+        }
+
+        impl ::culprit_model::own_facts::ShareOwn for $union {
+            fn share(&mut self, grammar: &::culprit_model::GrammarProfile) {
+                match self { Self::Yugabyte(own) => ::culprit_model::own_facts::ShareOwn::share(&mut **own, grammar), }
+            }
+        }
+
+        impl From<$crate::yugabyte::retries::StatementRetryCounts> for $union {
+            fn from(own: $crate::yugabyte::retries::StatementRetryCounts) -> Self {
+                Self::Yugabyte(Box::new(own))
+            }
+        }
+
+        #[allow(unreachable_patterns, reason = "One engine alone may know such facts")]
+        impl From<$union> for Option<$crate::yugabyte::retries::StatementRetryCounts> {
+            fn from(kept: $union) -> Self {
+                match kept { $union::Yugabyte(own) => Some(*own), _ => None }
+            }
+        }
+
+        #[allow(unreachable_patterns, reason = "One engine alone may know such facts")]
+        impl ::culprit_protocol::own_rows::Lends<$crate::yugabyte::retries::StatementRetryCounts> for $union {
+            fn lend(&self) -> Option<&$crate::yugabyte::retries::StatementRetryCounts> {
+                match self { Self::Yugabyte(own) => Some(own), _ => None }
+            }
+        }
+
+        #[allow(unreachable_patterns, reason = "One engine alone may know such facts")]
+        impl ::culprit_protocol::own_rows::LendsMut<$crate::yugabyte::retries::StatementRetryCounts> for $union {
+            fn lend_mut(&mut self) -> Option<&mut $crate::yugabyte::retries::StatementRetryCounts> {
+                match self { Self::Yugabyte(own) => Some(own), _ => None }
+            }
+        }
+    };
+    (command, $(#[$meta:meta])* $vis:vis enum $union:ident) => {
+        $(#[$meta])*
+        $vis enum $union {
+            Postgres(Box<$crate::postgres::family::maintenance_command::MaintenanceCommand>),
+        }
+
+        impl ::culprit_model::own_facts::ShareOwn for $union {
+            fn share(&mut self, grammar: &::culprit_model::GrammarProfile) {
+                match self { Self::Postgres(own) => ::culprit_model::own_facts::ShareOwn::share(&mut **own, grammar), }
+            }
+        }
+
+        impl From<$crate::postgres::family::maintenance_command::MaintenanceCommand> for $union {
+            fn from(own: $crate::postgres::family::maintenance_command::MaintenanceCommand) -> Self {
+                Self::Postgres(Box::new(own))
+            }
+        }
+
+        #[allow(unreachable_patterns, reason = "One engine alone may know such facts")]
+        impl From<$union> for Option<$crate::postgres::family::maintenance_command::MaintenanceCommand> {
+            fn from(kept: $union) -> Self {
+                match kept { $union::Postgres(own) => Some(*own), _ => None }
+            }
+        }
+
+        #[allow(unreachable_patterns, reason = "One engine alone may know such facts")]
+        impl ::culprit_protocol::own_rows::Lends<$crate::postgres::family::maintenance_command::MaintenanceCommand> for $union {
+            fn lend(&self) -> Option<&$crate::postgres::family::maintenance_command::MaintenanceCommand> {
+                match self { Self::Postgres(own) => Some(own), _ => None }
+            }
+        }
+
+        #[allow(unreachable_patterns, reason = "One engine alone may know such facts")]
+        impl ::culprit_protocol::own_rows::LendsMut<$crate::postgres::family::maintenance_command::MaintenanceCommand> for $union {
+            fn lend_mut(&mut self) -> Option<&mut $crate::postgres::family::maintenance_command::MaintenanceCommand> {
+                match self { Self::Postgres(own) => Some(own), _ => None }
+            }
+        }
+    };
+    (wait, $(#[$meta:meta])* $vis:vis enum $union:ident) => {
+        $(#[$meta])*
+        $vis enum $union {
+            Postgres(Box<$crate::postgres::maintenance_progress::PostgresIndexBuildWait>),
+        }
+
+        impl ::culprit_model::own_facts::ShareOwn for $union {
+            fn share(&mut self, grammar: &::culprit_model::GrammarProfile) {
+                match self { Self::Postgres(own) => ::culprit_model::own_facts::ShareOwn::share(&mut **own, grammar), }
+            }
+        }
+
+        impl From<$crate::postgres::maintenance_progress::PostgresIndexBuildWait> for $union {
+            fn from(own: $crate::postgres::maintenance_progress::PostgresIndexBuildWait) -> Self {
+                Self::Postgres(Box::new(own))
+            }
+        }
+
+        #[allow(unreachable_patterns, reason = "One engine alone may know such facts")]
+        impl From<$union> for Option<$crate::postgres::maintenance_progress::PostgresIndexBuildWait> {
+            fn from(kept: $union) -> Self {
+                match kept { $union::Postgres(own) => Some(*own), _ => None }
+            }
+        }
+
+        #[allow(unreachable_patterns, reason = "One engine alone may know such facts")]
+        impl ::culprit_protocol::own_rows::Lends<$crate::postgres::maintenance_progress::PostgresIndexBuildWait> for $union {
+            fn lend(&self) -> Option<&$crate::postgres::maintenance_progress::PostgresIndexBuildWait> {
+                match self { Self::Postgres(own) => Some(own), _ => None }
+            }
+        }
+
+        #[allow(unreachable_patterns, reason = "One engine alone may know such facts")]
+        impl ::culprit_protocol::own_rows::LendsMut<$crate::postgres::maintenance_progress::PostgresIndexBuildWait> for $union {
+            fn lend_mut(&mut self) -> Option<&mut $crate::postgres::maintenance_progress::PostgresIndexBuildWait> {
+                match self { Self::Postgres(own) => Some(own), _ => None }
             }
         }
     };
@@ -2011,6 +2190,9 @@ macro_rules! engine_settings {
             }
             fn partition(self, read: &::culprit_protocol::NativeReadContext) -> Option<&::culprit_protocol::SourcePartition> {
                 match self { Self::Mssql(own) => ::culprit_check_kit::own_settings::OwnSettings::partition(own, read), Self::Postgres(own) => ::culprit_check_kit::own_settings::OwnSettings::partition(own, read), Self::Mysql(own) => ::culprit_check_kit::own_settings::OwnSettings::partition(own, read), }
+            }
+            fn governs(self, row: &::culprit_protocol::settings::SettingObservation, database_writable: Option<bool>) -> Option<bool> {
+                match self { Self::Mssql(own) => ::culprit_check_kit::own_settings::OwnSettings::governs(own, row, database_writable), Self::Postgres(own) => ::culprit_check_kit::own_settings::OwnSettings::governs(own, row, database_writable), Self::Mysql(own) => ::culprit_check_kit::own_settings::OwnSettings::governs(own, row, database_writable), }
             }
         }
 

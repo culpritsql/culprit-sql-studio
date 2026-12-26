@@ -112,9 +112,10 @@ fn progress_entries_require_a_validated_work_kind_and_keep_the_original_database
         point.work.kind(),
     ))
     .unwrap();
-    let entry_of = |point: &PostgresMaintenanceProgressObservation| -> culprit_model::Result<crate::MaintenanceProgressEntry> {
-        point.entry()
-    };
+    let entry_of =
+        |point: &PostgresMaintenanceProgressObservation| -> culprit_model::Result<crate::MaintenanceProgressEntry> {
+            point.entry()
+        };
     let entry = entry_of(&point).unwrap();
     assert_eq!(entry.observation_key, expected_key);
     assert_eq!(

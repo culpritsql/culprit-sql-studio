@@ -568,10 +568,7 @@ fn from_report<'a>(
     }
 }
 
-fn operational_point<'a>(
-    original: &'a NativeProjection<'a>,
-    position: usize,
-) -> Result<&'a crate::Observation> {
+fn operational_point<'a>(original: &'a NativeProjection<'a>, position: usize) -> Result<&'a crate::Observation> {
     original
         .records()
         .get(position)

@@ -36,8 +36,11 @@ impl<'a> TimescaleOriginal<'a> {
         read_complete: bool,
         rows: impl Iterator<Item = (usize, &'a Row)>,
     ) -> TimescalePolicyCatalog<'a> {
-        let mut catalog =
-            TimescalePolicyCatalog { failed: BTreeMap::new(), definitions: BTreeMap::new(), aggregates: BTreeMap::new() };
+        let mut catalog = TimescalePolicyCatalog {
+            failed: BTreeMap::new(),
+            definitions: BTreeMap::new(),
+            aggregates: BTreeMap::new(),
+        };
         let definitions_complete = read_complete && self.collected(TIMESCALE_JOBS_SOURCE);
         let aggregates_complete = definitions_complete && self.collected(TIMESCALE_CONTINUOUS_AGGREGATES_SOURCE);
         for (position, row) in rows {

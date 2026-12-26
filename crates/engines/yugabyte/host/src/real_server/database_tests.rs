@@ -869,7 +869,10 @@ async fn live_native_catalog_workload_sessions_and_stale_identity_guards() {
     assert!(orders.dead_rows.is_none() && orders.xid_age.is_none());
     assert!(orders.own::<culprit_yugabyte_knowledge::catalog_scan::DocdbTable>().is_some());
     let index = snapshot.indexes.iter().find(|i| i.name == "orders_created_idx").unwrap();
-    assert_eq!(index.own::<culprit_yugabyte_knowledge::catalog_scan::DocdbIndex>().unwrap().hash_columns, vec!["created_at"]);
+    assert_eq!(
+        index.own::<culprit_yugabyte_knowledge::catalog_scan::DocdbIndex>().unwrap().hash_columns,
+        vec!["created_at"]
+    );
     assert!(index.size_bytes.is_some_and(|n| n > 0.0));
     let workload = snapshot.workload.as_ref().unwrap();
     assert!(snapshot.server.has(culprit_model::Capability::StatementStats));

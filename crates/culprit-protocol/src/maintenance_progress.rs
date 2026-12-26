@@ -108,8 +108,8 @@ impl<Request, Row> MaintenanceProgressSnapshot<crate::request_work::FocusedReque
     where
         crate::request_work::FocusedRequestResult<Request>: ProgressCapture<Row>,
     {
-        use culprit_model::{hide_secrets, redact::redact_native_identity};
         use crate::redact::{redact_partition, redact_read_context, redact_target};
+        use culprit_model::{hide_secrets, redact::redact_native_identity};
 
         if source != self.source || !self.is_valid() {
             return Err(CollectionStop::InvalidPage.error());

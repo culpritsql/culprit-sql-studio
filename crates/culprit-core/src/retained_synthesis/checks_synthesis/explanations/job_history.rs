@@ -6,7 +6,6 @@ use culprit_check_kit::own_incidents::CaptureContext;
 use culprit_model::CaptureIdentity;
 use std::{collections::HashMap, sync::OnceLock};
 
-
 pub(super) struct JobHistory<'a> {
     // ReferenceIndex first rejects duplicate identities and validates each
     // selected receipt's scope and manifest. Reuse its exact capture key.

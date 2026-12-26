@@ -73,10 +73,7 @@ where
         FocusedRequestRead {
             context,
             coverage: coverage.clone(),
-            outcome: FocusedRequestOutcome {
-                binding: result.binding,
-                membership: result.membership,
-            },
+            outcome: FocusedRequestOutcome { binding: result.binding, membership: result.membership },
             observations,
         },
         native_limits,

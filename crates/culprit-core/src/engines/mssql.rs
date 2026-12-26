@@ -33,8 +33,7 @@ impl NativeEngineSpec for Mssql {
         source_scope: NativeSourceScope,
     }
 
-    super::decline_policies! {
-    }
+    super::decline_policies! {}
 
     fn settings(&self) -> Option<&dyn super::NativeSettings> {
         Some(self)

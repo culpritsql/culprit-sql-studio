@@ -327,8 +327,10 @@ impl<Read> YugabyteFact<Read> {
         self.maintenance_point()
     }
 
-    pub(crate) fn collect_maintenance_limitations<'a>(facts: impl IntoIterator<Item = &'a Self>, limitations: &mut Vec<String>)
-    where
+    pub(crate) fn collect_maintenance_limitations<'a>(
+        facts: impl IntoIterator<Item = &'a Self>,
+        limitations: &mut Vec<String>,
+    ) where
         Self: 'a,
     {
         if facts.into_iter().any(|fact| fact.maintenance_point().is_some()) {

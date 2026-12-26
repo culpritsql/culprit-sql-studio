@@ -2,7 +2,10 @@
 use super::{AnalysisOrigin, Result, RetainedAccess, finish_retained_report, invalid, settings_snapshot_in};
 use crate::evidence::NativeProjection;
 use crate::{Report, telemetry::*};
-use culprit_check_kit::{Contributions, own_settings::{OwnSettings, SavedSettings}};
+use culprit_check_kit::{
+    Contributions,
+    own_settings::{OwnSettings, SavedSettings},
+};
 use culprit_evidence::original_projection::coverage::RetainedCoverage;
 use culprit_evidence::original_projection::{analysis::report_limitations, settings::recorded::RecordedSettings};
 use culprit_model::{
