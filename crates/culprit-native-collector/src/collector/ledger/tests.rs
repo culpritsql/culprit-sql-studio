@@ -483,14 +483,15 @@ fn a_deadlock_gets_the_day_before_it_from_every_source_of_its_database() {
     };
     let another = HourPage { scope: format!("{database}2"), ..deadlocks("collector", 499) };
     let of_another_kind = HourPage { scope: database.clone(), ..whole(498, 1.0) };
-    write(&mut journal, vec![another, of_another_kind, deadlocks("collector", 476), deadlocks("collector", 477)]);
+    write(&mut journal, vec![another, of_another_kind, deadlocks("collector", 475), deadlocks("collector", 476)]);
     write(&mut journal, vec![deadlocks("server", 499), deadlocks("collector", 500)]);
     let found = |rows: &[ExportedRecord]| {
         let mut hours = journal.with_conn(|conn| to_compare(conn, &source, rows)).unwrap().hours;
         hours.sort_by_key(|page| page.hour);
         hours
     };
-    let expected = [deadlocks("collector", 477), deadlocks("server", 499), deadlocks("collector", 500)];
+    // The day before it began in the middle of an hour, so that hour belongs to it.
+    let expected = [deadlocks("collector", 476), deadlocks("server", 499), deadlocks("collector", 500)];
     assert_eq!(found(std::slice::from_ref(&row)), expected);
     assert_eq!(found(&[]), [], "a read without a deadlock needs none");
 }

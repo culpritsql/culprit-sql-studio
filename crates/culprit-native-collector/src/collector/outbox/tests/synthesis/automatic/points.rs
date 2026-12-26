@@ -970,10 +970,13 @@ async fn fresh_context_checks_verified_row_links_before_disclosing_the_primary_o
             episodes: checkpoint.episodes.clone(),
         },
     };
-    let update_digest = digest(
-        &serde_json::to_vec(&(&update.step_id, &update.checkpoint, &update.historical_episodes, vec![&revision.id]))
-            .unwrap(),
-    );
+    let update_digest = culprit_protocol::capture_digest(&(
+        &update.step_id,
+        &update.checkpoint,
+        &update.historical_episodes,
+        &update.revisions,
+    ))
+    .unwrap();
     let controller = update.checkpoint.key().unwrap();
     let input_id = update.checkpoint.input.capture.observation_id.clone();
     let row = TelemetryRecord::Operational(culprit_core::Observation::sample(

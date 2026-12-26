@@ -139,10 +139,11 @@ fn sql_of(taken: &DerivedParticipants, session: &str) -> DerivedStatement {
 #[test]
 fn both_sessions_and_both_locks_stay_however_long_the_statements_are() {
     let mut graph = two_updates(AT);
-    // Each of them fits alone, and both together don't. One of 100,000 bytes fits nowhere.
+    // Each of them fits alone, and both together don't. One of 100,000 bytes fits nowhere. A name of only hexadecimal
+    // digits would be masked as a value.
     for (own, other) in [(65_000, 65_000), (100_000, 100_000), (100_000, 10)] {
-        graph.processes[0].statement = Some(format!("UPDATE shop.items SET state = {}", "a".repeat(own)));
-        graph.processes[1].statement = Some(format!("UPDATE shop.orders SET state = {}", "b".repeat(other)));
+        graph.processes[0].statement = Some(format!("UPDATE shop.items SET state = {}", "x".repeat(own)));
+        graph.processes[1].statement = Some(format!("UPDATE shop.orders SET state = {}", "y".repeat(other)));
         for process in &mut graph.processes {
             process.query_hash = Some(format!("5F{}", process.id));
         }
@@ -172,8 +173,9 @@ fn a_statement_without_a_text_of_its_own_shows_the_batch_and_keeps_its_hash() {
     let taken = of(&graph);
     let (sent, nameless) = (sql_of(&taken, "61"), sql_of(&taken, "62"));
     assert!(!sent.sql.is_available() && !nameless.sql.is_available());
-    let shown = sent.code.as_ref().and_then(RequestCode::batch).and_then(DefinitionPayload::whole_text);
-    assert!(shown.unwrap().starts_with("SET NOCOUNT ON; UPDATE shop.items"));
+    let shown = sent.code.as_ref().and_then(RequestCode::batch).unwrap();
+    assert_eq!(shown, &DefinitionPayload::sql_with_grammar(batch, engine().grammar()));
+    assert!(shown.whole_text().unwrap().ends_with("; UPDATE shop.items SET state = ?"));
     assert_eq!((sent.query_hash.as_deref(), nameless.query_hash.as_deref()), (Some("5F61"), Some("5F62")));
     assert!(sent.is_known() && nameless.is_known() && nameless.code.is_none());
 }
