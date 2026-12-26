@@ -18,6 +18,7 @@ TESTS = (
     "adapter_conformance::clickhouse::functional::source_rhythm::only_a_source_that_is_late_by_its_own_rhythm_raises_the_alarm",
     "adapter_conformance::clickhouse::functional::arrivals::an_alert_tells_once_what_arrived_whenever_it_happened",
     "adapter_conformance::clickhouse::functional::several_analyses::every_list_leaves_out_what_another_analysis_of_the_read_overrules",
+    "adapter_conformance::clickhouse::functional::contradictions::two_copies_that_differ_in_any_column_show_neither",
     "adapter_conformance::clickhouse::functional::waits::authenticated_wait_meanings_preserve_empty_unknown_and_missing_native_evidence",
 )
 

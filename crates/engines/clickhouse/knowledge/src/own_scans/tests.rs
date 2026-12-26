@@ -132,7 +132,8 @@ fn scan(rows: &[Row]) -> Result<ScanParts<ClickhouseFact, ClickhouseParts>> {
 
 #[test]
 fn a_saved_read_of_the_system_tables_gives_its_statements_and_its_troubles_to_the_scan() {
-    let rows = [failed_insert(), family("41", "INSERT INTO events SELECT 1"), full_disk(), family("42", "SELECT 1")].map(row);
+    let rows =
+        [failed_insert(), family("41", "INSERT INTO events SELECT 1"), full_disk(), family("42", "SELECT 1")].map(row);
     let parts = scan(&rows).unwrap();
 
     let workload = parts.workload.unwrap();
