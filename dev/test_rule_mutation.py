@@ -251,23 +251,24 @@ FACTS = '''impl EngineFact {
         ask!(
             jobs,
             self,
-            |fact| fact.has_jobs(),
+            |own| own.has_jobs(),
             false
         )
     }
 
     fn clear(&mut self) {
-        ask!(every, self, |fact| RequiredAnswers::clear(fact))
+        ask!(every, self, |fact| RequiredAnswers::<SourceLabels>::clear(fact))
     }
 }
 
-impl RequiredAnswers for MysqlFact {
+impl<Host: ShareRows, Row> RequiredAnswers<Host>
+    for MysqlFact<Row> {
     fn clear(&mut self) {
         self.names.clear();
     }
 }
 
-impl RequiredAnswers for SqliteFact {
+impl RequiredAnswers<SourceLabels> for SqliteFact {
     fn clear(&mut self) {}
 }
 
@@ -309,7 +310,8 @@ class Answers(unittest.TestCase):
 
     def test_nothing_fits_the_type_of_the_answer(self):
         for answer, empty in (("bool", "false"), ("Option<&'a str>", "None"), ("Result<()>", "Ok(())"),
-                              ("culprit_model::error::Result<Option<bool>>", "Ok(None)"), ("Result<bool>", None)):
+                              ("culprit_model::error::Result<Option<bool>>", "Ok(None)"), ("Result<bool>", None),
+                              ("Result<Vec<ReplacedPart>>", "Ok(Vec::new())")):
             self.assertEqual(mutation.nothing(answer), empty, answer)
         with self.assertRaises(KeyError):
             mutation.nothing("Verdict")
@@ -317,8 +319,7 @@ class Answers(unittest.TestCase):
     def test_every_engine_in_core_has_answers_to_silence(self):
         core = [path.read_text(encoding="utf-8") for path in mutation.ROOT.glob("crates/culprit-core/src/**/*.rs")
                 if not mutation.is_test(path.relative_to(mutation.ROOT).as_posix())]
-        roster = (mutation.ROOT / mutation.ROSTER).read_text(encoding="utf-8")
-        named = mutation.answered_by([*core, roster])
+        named = mutation.answered_by([*core, *mutation.owners_sources(mutation.ROOT)])
         pairs = [pair for source in core for pair in mutation.silence(source, named)[1]]
         self.assertEqual({engine for engine, _ in pairs},
                          {"clickhouse", "mssql", "mysql", "postgres", "sqlite", "yugabyte"})

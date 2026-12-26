@@ -1,16 +1,7 @@
 //! YugabyteDB native facts (`YugabyteFact`).
 
-use crate::facts::required::RequiredAnswers;
 use crate::facts::singleton::{is_maintenance, snapshot_field};
-use crate::redact::SourceLabels;
-use crate::telemetry::publication::PreparedNative;
-use culprit_model::MeasurementScope;
-use culprit_model::Result;
-use culprit_model::{DatabaseIdentity, GrammarProfile, redact::HiddenValues};
-use culprit_protocol::{DefinitionFields, ObservedSourceId, redact::FactShareDisposition};
 use culprit_yugabyte_knowledge::evidence::{TerminationSample, YsqlTerminationObservation};
-
-use culprit_model::identity::NativeIdentity;
 
 use crate::SnapshotDraft as Snapshot;
 use crate::facts::EngineFact;
@@ -24,53 +15,6 @@ impl TerminationSample for crate::Observation {
     fn terminated_query(&self) -> Option<&YsqlTerminationObservation> {
         let EngineFact::Yugabyte(YugabyteFact::Termination(point)) = self.body.engine_fact()? else { return None };
         Some(point)
-    }
-}
-
-impl RequiredAnswers for YugabyteFact<MaintenanceProgressSnapshot> {
-    fn snapshot_slot(&self) -> Option<(Option<&'static str>, (&str, MeasurementScope))> {
-        Some((None, self.singleton_envelope(|read| &read.source)?))
-    }
-
-    fn redact_sample(&mut self, _: &GrammarProfile) {
-        match self {
-            // Names, IDs, states, clocks and counts.
-            Self::Termination(_) | Self::MaintenanceProgress(_) => {}
-            // Whole reads belong to a scan. The archive takes their rows one by one.
-            Self::ActivityHistory(_)
-            | Self::TerminationHistory(_)
-            | Self::NodeResources(_)
-            | Self::MaintenanceProgressRead(_) => {}
-        }
-    }
-
-    fn record_definitions<'a>(&'a self, _: &mut DefinitionFields<'a, '_>) {}
-
-    fn prepare_publication(&self, _: &mut PreparedNative) -> Result<()> {
-        Ok(())
-    }
-
-    fn withdraw_for_sharing(&mut self, _: &mut HiddenValues) -> FactShareDisposition {
-        self.snapshot_disposition()
-    }
-
-    fn redact_for_sharing(
-        &mut self,
-        grammar: &GrammarProfile,
-        _: &DatabaseIdentity,
-        _: &mut ObservedSourceId,
-        _: &mut SourceLabels,
-    ) -> FactShareDisposition {
-        self.redact_presentation(grammar);
-        FactShareDisposition::Keep
-    }
-
-    fn redact_maintenance_statement(&mut self, redact: &dyn Fn(&mut NativeIdentity)) {
-        if let Self::MaintenanceProgress(point) = self
-            && let Some(statement) = &mut point.statement
-        {
-            redact(statement);
-        }
     }
 }
 

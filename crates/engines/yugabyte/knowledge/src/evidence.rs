@@ -325,6 +325,11 @@ impl<Read> YugabyteFact<Read> {
         }
     }
 
+    /// Index builds are all that YugabyteDB reports, so the source can't contradict the point.
+    pub fn maintenance_point_from(&self, _source: &str) -> Option<&YsqlMaintenanceProgressObservation> {
+        self.maintenance_point()
+    }
+
     pub fn maintenance_progress_entry<Wait>(
         &self,
         limitations: &mut Vec<String>,

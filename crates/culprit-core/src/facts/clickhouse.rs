@@ -1,13 +1,8 @@
 //! ClickHouse native facts (`ClickhouseFact`).
 
-use crate::facts::required::RequiredAnswers;
-use crate::redact::SourceLabels;
-use crate::telemetry::publication::PreparedNative;
 use culprit_clickhouse_knowledge::evidence::{ClickHouseInvestigation, ClickHouseObservation};
-use culprit_model::{DatabaseIdentity, GrammarProfile, MeasurementScope, NativeIdentity, Result, redact::HiddenValues};
-use culprit_protocol::{DefinitionFields, ObservedSourceId, redact::FactShareDisposition};
-
-use culprit_protocol::CollectionSubject;
+use culprit_model::Result;
+use culprit_protocol::collection_selection::SelectionTarget;
 
 use crate::facts::EngineFact;
 use crate::telemetry::*;
@@ -21,134 +16,21 @@ pub(crate) mod validation;
 use culprit_clickhouse_knowledge::evidence::ClickhouseFact;
 
 impl EngineFact {
-    pub(crate) fn is_recorded_execution_selection(&self, dataset: crate::telemetry::SnapshotDataset) -> bool {
-        matches!(self, Self::Clickhouse(fact) if fact.is_recorded_execution_selection(dataset))
+    pub(crate) fn is_recorded_execution_selection(&self, dataset: SnapshotDataset) -> bool {
+        self.selection_recipe_kind(dataset) == Some(FocusedRecipeKind::RecordedExecution)
     }
 
-    pub(crate) fn matches_recorded_execution_scope(
-        &self,
-        dataset: crate::telemetry::SnapshotDataset,
-        scope: &crate::telemetry::DiagnosticScope,
-    ) -> bool {
-        matches!(self, Self::Clickhouse(fact) if fact.matches_recorded_execution_scope(dataset, scope))
-    }
-}
-
-impl RequiredAnswers for ClickhouseFact {
-    fn snapshot_slot(&self) -> Option<(Option<&'static str>, (&str, MeasurementScope))> {
-        None
-    }
-
-    fn redact_sample(&mut self, _: &GrammarProfile) {
-        self.redact_sample();
-    }
-
-    fn record_definitions<'a>(&'a self, fields: &mut DefinitionFields<'a, '_>) {
-        self.record_definitions(fields);
-    }
-
-    fn prepare_publication(&self, _: &mut PreparedNative) -> Result<()> {
-        Ok(())
-    }
-
-    fn withdraw_for_sharing(&mut self, hidden: &mut HiddenValues) -> FactShareDisposition {
-        self.withdraw_for_sharing(hidden)
-    }
-
-    fn redact_for_sharing(
-        &mut self,
-        _: &GrammarProfile,
-        _: &DatabaseIdentity,
-        _: &mut ObservedSourceId,
-        _: &mut SourceLabels,
-    ) -> FactShareDisposition {
-        FactShareDisposition::Keep
-    }
-
-    fn redact_maintenance_statement(&mut self, _: &dyn Fn(&mut NativeIdentity)) {}
-}
-
-/// Bind the engine's payload to Core's authenticated capture and selection envelopes.
-pub(super) trait CaptureEnvelope {
-    fn snapshot_collection(&self, snapshot: &StateSnapshotDescription) -> TelemetryCollection;
-    fn scope_focus_key(&self) -> culprit_model::error::Result<Option<String>>;
-    fn snapshot_scope_covers_request(&self, snapshot: &StateSnapshotDescription) -> bool;
-    fn scope_partition_is_consistent(
-        &self,
-        source: &CollectionDescription,
-        snapshot: &StateSnapshotDescription,
-    ) -> bool;
-    fn matches_selection_scope(
-        &self,
-        source: &CollectionDescription,
-        snapshot: &StateSnapshotDescription,
-        requested: &Self,
-    ) -> bool;
-    fn selection_recipe_kind(&self, dataset: SnapshotDataset) -> Option<FocusedRecipeKind>;
-    fn is_valid_snapshot_selection(&self, subject: &CollectionSubject, dataset: SnapshotDataset) -> bool;
-    fn is_recorded_execution_selection(&self, dataset: SnapshotDataset) -> bool;
-    fn matches_recorded_execution_scope(&self, dataset: SnapshotDataset, scope: &DiagnosticScope) -> bool;
-}
-
-impl CaptureEnvelope for ClickhouseFact {
-    fn snapshot_collection(&self, snapshot: &StateSnapshotDescription) -> TelemetryCollection {
-        let dataset = if self.investigation().is_some() { SnapshotDataset::Operational } else { snapshot.dataset };
-        TelemetryCollection::Snapshot(dataset)
-    }
-
-    fn scope_focus_key(&self) -> culprit_model::error::Result<Option<String>> {
-        self.investigation_key()
-    }
-
-    fn snapshot_scope_covers_request(&self, snapshot: &StateSnapshotDescription) -> bool {
-        self.validates_operational_scope(snapshot.dataset == SnapshotDataset::Operational, snapshot.is_valid())
-    }
-
-    fn scope_partition_is_consistent(
-        &self,
-        source: &CollectionDescription,
-        snapshot: &StateSnapshotDescription,
-    ) -> bool {
-        self.matches_operational_partition(
-            snapshot.dataset == SnapshotDataset::Operational,
-            &source.source,
-            &source.target,
-            &source.partition,
-        )
-    }
-
-    fn matches_selection_scope(
-        &self,
-        source: &CollectionDescription,
-        snapshot: &StateSnapshotDescription,
-        requested: &Self,
-    ) -> bool {
-        self.matches_operational_selection(
-            snapshot.dataset == SnapshotDataset::Operational,
-            &source.source,
-            &source.target,
-            &source.partition,
-            source.observation.covers_request(),
-            requested,
-        )
-    }
-
-    fn selection_recipe_kind(&self, dataset: SnapshotDataset) -> Option<FocusedRecipeKind> {
-        self.is_recorded_execution_selection(dataset).then_some(FocusedRecipeKind::RecordedExecution)
-    }
-
-    fn is_valid_snapshot_selection(&self, subject: &CollectionSubject, dataset: SnapshotDataset) -> bool {
-        self.is_valid_operational_selection(dataset == SnapshotDataset::Operational, subject)
-    }
-
-    fn is_recorded_execution_selection(&self, dataset: SnapshotDataset) -> bool {
-        dataset == SnapshotDataset::Operational && self.investigation().is_some()
-    }
-
-    fn matches_recorded_execution_scope(&self, dataset: SnapshotDataset, scope: &DiagnosticScope) -> bool {
-        self.matches_operational_target(dataset == SnapshotDataset::Operational, &scope.target)
+    pub(crate) fn matches_recorded_execution_scope(&self, dataset: SnapshotDataset, scope: &DiagnosticScope) -> bool {
+        matches!(self, Self::Clickhouse(fact)
+            if fact.matches_operational_target(dataset == SnapshotDataset::Operational, &scope.target))
             && RecordedExecutionFocus::selector_for_scope(scope)
                 == Some(RecipeSelector::Focused(FocusedRecipeKind::RecordedExecution))
+    }
+}
+
+impl From<culprit_clickhouse_knowledge::own_scopes::RecordedExecutionRecipe> for FocusedRecipeKind {
+    fn from(_: culprit_clickhouse_knowledge::own_scopes::RecordedExecutionRecipe) -> Self {
+        Self::RecordedExecution
     }
 }
 

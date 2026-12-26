@@ -45,3 +45,7 @@ reason = "Core owns the only records that can hold a read of statements. culprit
 [[survivor]]
 rule = '''crates/engines/mysql/knowledge/src/read_request/catalog.rs `2` to `7` in `const SAFETY_POLICY_VERSION: u32 = 2;`'''
 reason = "It only has to differ from the number before it, and no test knows that one"
+
+[[survivor]]
+rule = '''crates/culprit-protocol/src/source_observation/request_match.rs `&&` to `||` in `&& scope.matches_selection_scope(source, snapshot, &request.subject, Selected::by(input.as_ref()))`'''
+reason = "It needs a whole request and a whole capture, and only Core has both. culprit-core's scoped_response_requires_the_selected_dataset_and_inclusive_row_budget notices it"

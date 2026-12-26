@@ -7,7 +7,7 @@
 use crate::model::SnapshotDraft as Snapshot;
 use crate::{FindingFacts, finding::Finding};
 use culprit_model::dialect::grammar::GrammarProfile;
-use culprit_model::redact::{is_state_word, public, redact_reference};
+use culprit_model::redact::{is_state_word, public};
 pub(in crate::redact) use culprit_protocol::redact::redact_read_context;
 
 mod connection_outcomes;
@@ -70,8 +70,6 @@ pub fn redact_query_progress_fields(
     admit_owner_progress_field(phase_basis, |text| profile.is_public_progress_phase_basis(text));
 }
 
-use culprit_protocol::redact::FactShareDisposition;
-
 /// Ordinary export retains native evidence. Only this explicit sharing boundary withdraws private context.
 pub(crate) fn redact_activity_context_for_sharing(observation: &mut crate::telemetry::ActivityObservation) {
     culprit_model::hide_secrets(&mut observation.database);
@@ -86,15 +84,6 @@ pub(crate) fn redact_activity_context_for_sharing(observation: &mut crate::telem
             native.redact_for_sharing();
         }
     }
-}
-
-pub(crate) fn redact_counter_reference(
-    reading: &mut Option<culprit_model::measurement::CounterReading>,
-) -> FactShareDisposition {
-    if let Some(reference) = reading.as_mut().and_then(|reading| reading.reference.as_mut()) {
-        redact_reference(reference);
-    }
-    FactShareDisposition::Keep
 }
 
 /// Redact a checked snapshot and its plans under the same roster.

@@ -5,7 +5,9 @@ use culprit_model::{
     error::{ExpectedValue, FoundValue, RefusedAnswer},
     time::{ObservationBounds, canonical_time},
 };
-use culprit_protocol::NativeReadContext;
+use culprit_protocol::{
+    DatasetFields, NativeReadContext, StateSnapshotDescription, source_observation::CollectionSource,
+};
 use serde::{Deserialize, Serialize};
 use ts_rs::TS;
 
@@ -38,6 +40,22 @@ impl MssqlReplicationScope {
             && coverage
                 .iter()
                 .all(|source| !super::samples::is_topology_source(&source.source) || !source.complete_scope)
+    }
+
+    /// Whether the capture is a read of the topology by this replica.
+    pub fn fits_capture<D>(
+        &self,
+        source: &impl CollectionSource,
+        snapshot: &StateSnapshotDescription<DatasetFields<D>>,
+        database_writable: bool,
+    ) -> bool {
+        let (target, partition) = source.target_partition();
+        matches!(snapshot.dataset, DatasetFields::Replication)
+            && snapshot.is_valid()
+            && self.validates_original(
+                &snapshot.read_context(target, partition, Some(database_writable)),
+                &snapshot.sources,
+            )
     }
 
     pub fn validates_original(&self, context: &NativeReadContext, coverage: &[StateSourceCoverage]) -> bool {

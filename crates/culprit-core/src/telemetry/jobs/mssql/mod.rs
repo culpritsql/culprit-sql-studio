@@ -2,7 +2,6 @@
 use culprit_mssql::agent_jobs::{AgentObservation, AgentSampleRef};
 
 mod metadata;
-pub(crate) use metadata::agent_metadata_matches_source;
 pub type MssqlAgentJobsSnapshot = culprit_mssql::agent_jobs::MssqlAgentJobsSnapshot<crate::Observation>;
 
 impl AgentObservation for crate::Observation {

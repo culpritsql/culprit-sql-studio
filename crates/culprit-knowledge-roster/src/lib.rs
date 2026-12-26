@@ -71,11 +71,9 @@ macro_rules! engine_facts {
             }
         }
 
-        /// The fact, if it is this engine's.
-        impl<'a> From<&'a $union> for Option<&'a $crate::mssql::facts::MssqlFact<$Activity, $Source, $Row>> {
-            fn from(fact: &'a $union) -> Self {
-                #[allow(unreachable_patterns, reason = "One engine alone may have facts")]
-                match fact { $union::Mssql(own) => Some(own), _ => None }
+        impl ::culprit_protocol::own_rows::Lends<$crate::mssql::facts::MssqlFact<$Activity, $Source, $Row>> for $union {
+            fn lend(&self) -> Option<&$crate::mssql::facts::MssqlFact<$Activity, $Source, $Row>> {
+                if let Self::Mssql(fact) = self { Some(fact) } else { None }
             }
         }
 
@@ -85,11 +83,9 @@ macro_rules! engine_facts {
             }
         }
 
-        /// The fact, if it is this engine's.
-        impl<'a> From<&'a $union> for Option<&'a $crate::postgres::facts::PostgresFact<$Row, $FocusedRequest, $Activity, $RequestFocus, $CounterSet, $ReplicaSample>> {
-            fn from(fact: &'a $union) -> Self {
-                #[allow(unreachable_patterns, reason = "One engine alone may have facts")]
-                match fact { $union::Postgres(own) => Some(own), _ => None }
+        impl ::culprit_protocol::own_rows::Lends<$crate::postgres::facts::PostgresFact<$Row, $FocusedRequest, $Activity, $RequestFocus, $CounterSet, $ReplicaSample>> for $union {
+            fn lend(&self) -> Option<&$crate::postgres::facts::PostgresFact<$Row, $FocusedRequest, $Activity, $RequestFocus, $CounterSet, $ReplicaSample>> {
+                if let Self::Postgres(fact) = self { Some(fact) } else { None }
             }
         }
 
@@ -99,11 +95,9 @@ macro_rules! engine_facts {
             }
         }
 
-        /// The fact, if it is this engine's.
-        impl<'a> From<&'a $union> for Option<&'a $crate::yugabyte::evidence::YugabyteFact<$MaintenanceRead>> {
-            fn from(fact: &'a $union) -> Self {
-                #[allow(unreachable_patterns, reason = "One engine alone may have facts")]
-                match fact { $union::Yugabyte(own) => Some(own), _ => None }
+        impl ::culprit_protocol::own_rows::Lends<$crate::yugabyte::evidence::YugabyteFact<$MaintenanceRead>> for $union {
+            fn lend(&self) -> Option<&$crate::yugabyte::evidence::YugabyteFact<$MaintenanceRead>> {
+                if let Self::Yugabyte(fact) = self { Some(fact) } else { None }
             }
         }
 
@@ -113,11 +107,9 @@ macro_rules! engine_facts {
             }
         }
 
-        /// The fact, if it is this engine's.
-        impl<'a> From<&'a $union> for Option<&'a $crate::mysql::facts::MysqlFact<$Row, $SnapshotRead, $BlockingFocus>> {
-            fn from(fact: &'a $union) -> Self {
-                #[allow(unreachable_patterns, reason = "One engine alone may have facts")]
-                match fact { $union::Mysql(own) => Some(own), _ => None }
+        impl ::culprit_protocol::own_rows::Lends<$crate::mysql::facts::MysqlFact<$Row, $SnapshotRead, $BlockingFocus>> for $union {
+            fn lend(&self) -> Option<&$crate::mysql::facts::MysqlFact<$Row, $SnapshotRead, $BlockingFocus>> {
+                if let Self::Mysql(fact) = self { Some(fact) } else { None }
             }
         }
 
@@ -127,11 +119,9 @@ macro_rules! engine_facts {
             }
         }
 
-        /// The fact, if it is this engine's.
-        impl<'a> From<&'a $union> for Option<&'a $crate::sqlite::evidence::SqliteFact> {
-            fn from(fact: &'a $union) -> Self {
-                #[allow(unreachable_patterns, reason = "One engine alone may have facts")]
-                match fact { $union::Sqlite(own) => Some(own), _ => None }
+        impl ::culprit_protocol::own_rows::Lends<$crate::sqlite::evidence::SqliteFact> for $union {
+            fn lend(&self) -> Option<&$crate::sqlite::evidence::SqliteFact> {
+                if let Self::Sqlite(fact) = self { Some(fact) } else { None }
             }
         }
 
@@ -141,11 +131,9 @@ macro_rules! engine_facts {
             }
         }
 
-        /// The fact, if it is this engine's.
-        impl<'a> From<&'a $union> for Option<&'a $crate::clickhouse::evidence::ClickhouseFact> {
-            fn from(fact: &'a $union) -> Self {
-                #[allow(unreachable_patterns, reason = "One engine alone may have facts")]
-                match fact { $union::Clickhouse(own) => Some(own), _ => None }
+        impl ::culprit_protocol::own_rows::Lends<$crate::clickhouse::evidence::ClickhouseFact> for $union {
+            fn lend(&self) -> Option<&$crate::clickhouse::evidence::ClickhouseFact> {
+                if let Self::Clickhouse(fact) = self { Some(fact) } else { None }
             }
         }
     };
@@ -265,6 +253,32 @@ macro_rules! ask_engines {
     (investigations, [$($union:tt)+], $of:expr, |$fact:ident| $answer:expr, $none:expr) => {
         match $of {
             $($union)+::Mssql($fact) => $answer,
+            _ => $none,
+        }
+    };
+    // What a read recorded about itself, and which request it answers.
+    (scopes, [$($union:tt)+], $of:expr, |$fact:ident| $answer:expr, $none:expr) => {
+        match $of {
+            $($union)+::Mssql($fact) => $answer,
+            $($union)+::Postgres($fact) => $answer,
+            $($union)+::Mysql($fact) => $answer,
+            $($union)+::Clickhouse($fact) => $answer,
+            _ => $none,
+        }
+    };
+    // What a request selects beyond a whole dataset.
+    (selections, [$($union:tt)+], $of:expr, |$fact:ident| $answer:expr, $none:expr) => {
+        match $of {
+            $($union)+::Mssql($fact) => $answer,
+            $($union)+::Clickhouse($fact) => $answer,
+            _ => $none,
+        }
+    };
+    // What a read of a request's sessions recorded about itself.
+    (activity_scopes, [$($union:tt)+], $of:expr, |$fact:ident| $answer:expr, $none:expr) => {
+        match $of {
+            $($union)+::Postgres($fact) => $answer,
+            $($union)+::Mysql($fact) => $answer,
             _ => $none,
         }
     };

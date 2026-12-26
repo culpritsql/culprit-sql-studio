@@ -199,3 +199,38 @@ fn the_selected_capture_is_reserved_by_owner_source_recipe_and_stream() {
     key.dataset = READ.recipe.id.into();
     assert!(READ.owns_retained_read(&key).is_err());
 }
+
+#[test]
+fn the_capture_of_the_selected_read_becomes_that_read_again() {
+    use crate::dataset::MssqlDataset;
+    use culprit_protocol::{StateSnapshotDescription, own_rows::test_support::SavedRead};
+
+    let capture = SavedRead {
+        target: CollectionTarget::Database(DatabaseIdentity::server(ID, "shop", "example.invalid", 1433, None)),
+        partition: SourcePartition::Target,
+        source: CAPTURE_SOURCE.into(),
+        snapshot: StateSnapshotDescription {
+            dataset: DatasetFields::Native(MssqlDataset::SuspectPages),
+            observed_from: "2026-01-01T00:00:00Z".into(),
+            observed_until: "2026-01-01T00:00:01Z".into(),
+            records: 1,
+            sources: vec![StateSourceCoverage::collected(SOURCE.into(), 1)],
+        },
+        continuity: SourceContinuity::Unverified,
+        bare: true,
+    };
+    let database = culprit_model::NativeIdentity::new("7");
+    let described = |read: &SavedRead<MssqlDataset>| {
+        selected_description::<MssqlDataset, SuspectPageSample>(read, &read.snapshot, &database, true)
+    };
+    let description = described(&capture).unwrap();
+    assert_eq!(description.source.as_str(), SOURCE);
+    let SuspectPagesScope::Selected { native_database, database_writable } = &description.scope else { panic!() };
+    assert_eq!((native_database, *database_writable), (&database, true));
+
+    let another = SavedRead { source: SOURCE.into(), ..capture.clone() };
+    assert!(described(&another).is_err(), "the capture has a name of its own");
+    let mut other_dataset = capture;
+    other_dataset.snapshot.dataset = DatasetFields::Jobs;
+    assert!(described(&other_dataset).is_err());
+}

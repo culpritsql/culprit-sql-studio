@@ -150,11 +150,7 @@ impl CollectionDescription {
             return Ok(None);
         };
         let Some((scope, database_writable)) = fact.replication_topology_header() else { return Ok(None) };
-        let context = snapshot.read_context(&self.target, &self.partition, Some(database_writable));
-        if snapshot.dataset != SnapshotDataset::Replication
-            || !snapshot.is_valid()
-            || !scope.validates_original(&context, &snapshot.sources)
-        {
+        if !scope.fits_capture(self, snapshot, database_writable) {
             return Err(culprit_model::locate_error!(CollectionStop::InvalidPage.error()));
         }
         Ok(Some(scope))

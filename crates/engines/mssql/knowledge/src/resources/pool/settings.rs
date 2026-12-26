@@ -94,6 +94,18 @@ pub struct MssqlPoolSettingsMembership {
 }
 
 impl MssqlPoolSettingsMembership {
+    /// Whether the capture is a read of the settings of this pool or database.
+    pub fn fits_capture<D>(
+        &self,
+        source: &impl culprit_protocol::source_observation::CollectionSource,
+        snapshot: &culprit_protocol::StateSnapshotDescription<culprit_protocol::DatasetFields<D>>,
+    ) -> bool {
+        let (target, partition) = source.target_partition();
+        *partition == culprit_protocol::SourcePartition::Target
+            && self.matches_target(target)
+            && self.matches_snapshot(snapshot)
+    }
+
     pub fn matches_snapshot<D>(
         &self,
         snapshot: &culprit_protocol::StateSnapshotDescription<culprit_protocol::DatasetFields<D>>,

@@ -1,13 +1,14 @@
-//! The new engine trial's facts.
+//! What Culprit asks about every fact before it's read, stored, published or shared.
 
-use super::required::RequiredAnswers;
-use crate::redact::SourceLabels;
-use crate::telemetry::publication::PreparedNative;
+use crate::facts::SeventhFact;
 use culprit_model::{DatabaseIdentity, GrammarProfile, MeasurementScope, NativeIdentity, Result, redact::HiddenValues};
-use culprit_protocol::{DefinitionFields, ObservedSourceId, redact::FactShareDisposition};
-use culprit_seventh_knowledge::facts::SeventhFact;
+use culprit_protocol::{
+    DefinitionFields, ObservedSourceId,
+    redact::{FactShareDisposition, ShareRows},
+    required_answers::{ReplacedPart, RequiredAnswers},
+};
 
-impl RequiredAnswers for SeventhFact {
+impl<Host: ShareRows> RequiredAnswers<Host> for SeventhFact {
     fn snapshot_slot(&self) -> Option<(Option<&'static str>, (&str, MeasurementScope))> {
         Some((None, self.singleton_envelope()))
     }
@@ -16,8 +17,8 @@ impl RequiredAnswers for SeventhFact {
 
     fn record_definitions<'a>(&'a self, _: &mut DefinitionFields<'a, '_>) {}
 
-    fn prepare_publication(&self, _: &mut PreparedNative) -> Result<()> {
-        Ok(())
+    fn replaced_parts(&self) -> Result<Vec<ReplacedPart>> {
+        Ok(vec![])
     }
 
     fn withdraw_for_sharing(&mut self, _: &mut HiddenValues) -> FactShareDisposition {
@@ -29,7 +30,7 @@ impl RequiredAnswers for SeventhFact {
         _: &GrammarProfile,
         _: &DatabaseIdentity,
         _: &mut ObservedSourceId,
-        _: &mut SourceLabels,
+        _: &mut Host,
     ) -> FactShareDisposition {
         let Self::CacheFile { sampled_value, .. } = self;
         sampled_value.clear();

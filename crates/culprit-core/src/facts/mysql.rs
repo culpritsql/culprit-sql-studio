@@ -1,23 +1,17 @@
 //! MySQL and MariaDB native facts (`MysqlFact`).
 
-use crate::facts::required::RequiredAnswers;
 use crate::facts::singleton::snapshot_field;
-use crate::redact::SourceLabels;
-use crate::telemetry::publication::PreparedNative;
-use culprit_model::MeasurementScope;
-use culprit_model::{DatabaseIdentity, GrammarProfile, NativeIdentity, redact::HiddenValues};
 use culprit_mysql_knowledge::{
     group_replication::MYSQL_GROUP_REPLICATION_SOURCE, native_failures::error_log::MysqlErrorLogSnapshot,
     session_memory::SessionMemorySnapshot, source_question::MysqlQuestion,
 };
-use culprit_protocol::{DefinitionFields, ObservedSourceId, redact::FactShareDisposition};
 
 use crate::facts::{
     EngineFact,
     recorded::{RecordedReads, recorded_reads},
 };
 use crate::telemetry::*;
-use crate::{Observation, SnapshotDraft as Snapshot};
+use crate::{Observation, SnapshotDraft as Snapshot, source_id};
 use culprit_model::error::Result;
 use culprit_mysql_knowledge::galera::ClusterHealth;
 
@@ -34,53 +28,9 @@ impl EngineFact {
     }
 }
 
-impl RequiredAnswers for MysqlFact {
-    fn snapshot_slot(&self) -> Option<(Option<&'static str>, (&str, MeasurementScope))> {
-        Some((None, self.singleton_envelope()?))
-    }
-
-    fn redact_sample(&mut self, _: &GrammarProfile) {
-        self.redact_sample();
-    }
-
-    fn record_definitions<'a>(&'a self, fields: &mut DefinitionFields<'a, '_>) {
-        self.record_definitions(fields);
-    }
-
-    fn prepare_publication(&self, _: &mut PreparedNative) -> Result<()> {
-        Ok(())
-    }
-
-    fn withdraw_for_sharing(&mut self, _: &mut HiddenValues) -> FactShareDisposition {
-        self.snapshot_disposition()
-    }
-
-    fn redact_for_sharing(
-        &mut self,
-        grammar: &GrammarProfile,
-        _: &DatabaseIdentity,
-        _: &mut ObservedSourceId,
-        _: &mut SourceLabels,
-    ) -> FactShareDisposition {
-        match self {
-            Self::GroupReplication(read) => {
-                read.prepare_for_sharing(culprit_model::message!("view.group_replication.invalid"), grammar);
-            }
-            Self::Galera(read) => {
-                read.prepare_for_sharing(culprit_model::message!("view.galera.invalid"), grammar);
-            }
-            _ => return self.redact_for_sharing(),
-        }
-        FactShareDisposition::Keep
-    }
-
-    fn redact_maintenance_statement(&mut self, _: &dyn Fn(&mut NativeIdentity)) {}
-}
-
 /// Operations that bind the MySQL catalog to the host's authenticated capture and report unions.
 pub(super) trait MysqlRecords: Sized {
     fn captured_question(&self) -> Option<crate::telemetry::SourceReadQuestion>;
-    fn scope_activity_focus(&self) -> Option<&ActivityRequestFocus>;
     fn native_schedule(&self) -> Option<(&dyn crate::analysis::jobs::NativeSchedule, bool)>;
 }
 
@@ -90,10 +40,6 @@ impl MysqlRecords for MysqlFact {
             Self::MetadataLockContextScope(_) => Some(SourceReadQuestion::Mysql(MysqlQuestion::MetadataLockContext)),
             _ => None,
         }
-    }
-
-    fn scope_activity_focus(&self) -> Option<&ActivityRequestFocus> {
-        self.metadata_lock_context().map(|context| &context.request.focus)
     }
 
     fn native_schedule(&self) -> Option<(&dyn crate::analysis::jobs::NativeSchedule, bool)> {

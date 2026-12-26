@@ -5,7 +5,7 @@
 /// Which engines answer a group is declared once in `engines.toml`. The compiler asks each of them for every answer of
 /// that group, and for the others the last argument stands: nothing, or a refusal. A question that hides data has no
 /// last argument to fall back on: it is asked of `every` engine, through
-/// [`RequiredAnswers`](super::required::RequiredAnswers).
+/// [`RequiredAnswers`](culprit_protocol::required_answers::RequiredAnswers).
 macro_rules! ask {
     ($group:ident, $($ask:tt)+) => { culprit_knowledge_roster::ask_engines!($group, [$crate::facts::EngineFact], $($ask)+) };
 }

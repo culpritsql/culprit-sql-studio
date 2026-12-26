@@ -6,7 +6,6 @@ mod investigations;
 mod mssql;
 mod prepared;
 pub(crate) use prepared::PreparedNative;
-mod worker_contexts;
 
 /// Only owner-curated coverage crosses a selected-read binding. The union is transparent
 /// because each native public context already carries its own wire discriminator.
@@ -22,10 +21,7 @@ pub use context::observation;
 pub(crate) use context::serialize;
 pub use decode::decode_record;
 pub use investigations::{lineage, source_stage};
-#[doc(hidden)]
-pub use mssql::page_target_contexts::project as project_page_target;
 pub use mssql::{
     database_counter_contexts::restore as restore_database_counter,
     page_target_contexts::restore as restore_page_target,
 };
-pub(crate) use prepared::{prepare_mssql_publication, prepare_postgres_publication};

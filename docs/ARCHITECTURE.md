@@ -1882,14 +1882,14 @@ recorded observations and real source behavior.
 
 The [new engine trial](../dev/new_engine_trial.py) adds a small engine to a scratch copy and takes a scan of it through
 the Workspace registry to a report and to a shared copy. The script lists every edit that engine needs in a shared file:
-one registry line and two `mod` lines in Core, one roster row, two dependency lines and two feature lines. It fails when
+one registry line and one `mod` line in Core, one roster row, two dependency lines and two feature lines. It fails when
 that engine needs anything else. It has one fact and no checks or operational reads of its own: each of those is one more line
 in Core's lists. Run it with `python3 -B dev/new_engine_trial.py <scratch folder>`. It compiles Core and Workspace, and
 the Guards workflow runs it for every pull request.
 
 An engine answers a group of related questions about its facts, or none of them, and the table of answers names the
 engines of each group. Every engine says which customer values its facts hold through
-[`RequiredAnswers`](../crates/culprit-core/src/facts/required.rs), which has no defaults.
+[`RequiredAnswers`](../crates/culprit-protocol/src/required_answers.rs), which has no defaults.
 
 The external [seventh-engine fixture](../tests/seventh_engine_proof.rs) registers a test owner alongside
 a separate SQLite-only roster. It exercises codec detection, the tagged companion, insights, comparison,

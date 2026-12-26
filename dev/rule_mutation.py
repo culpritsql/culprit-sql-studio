@@ -74,18 +74,17 @@ ROSTER = "crates/culprit-knowledge-roster/src/lib.rs"
 ENGINE_FACT = re.compile(r"^impl(?:<.*?>)? (?:[^{\n]* for )?(?:crate::facts::)?EngineFact \{\n(.*?)^\}\n", re.M | re.S)
 METHOD = re.compile(r"^    (?:pub(?:\([a-z]+\))? )?fn (\w+)([^{]*?\bself\b[^{]*?) \{\n(.*?)^    \}\n", re.M | re.S)
 ENGINE = re.compile(r"\b(?:Self|EngineFact)::([A-Z]\w+)\((?!_\))")
-# Core asks a fact through `ask!`. The roster of the engines names those of each group once. What `RequiredAnswers` lists is
-# asked of every engine.
-ASKED = re.compile(r"\bask!\(\s*(\w+),\s*self,\s*\|fact\|\s*(?:RequiredAnswers::(\w+))?")
+# Core asks a fact through `ask!`, and the roster names the engines of each group. `RequiredAnswers` is asked of every one.
+ASKED = re.compile(r"\bask!\(\s*(\w+),\s*self,\s*\|(?:fact|own)\|\s*(?:RequiredAnswers::(?:<\w+>::)?(\w+))?")
 GROUP = re.compile(r"^    \((\w+), \[\$\(\$union:tt\)\+\], [^{]*\) => \{\n(.*?)^    \};\n", re.M | re.S)
 GROUPED = re.compile(r"\$\(\$union\)\+::(\w+)\(\$fact\) => \$answer")
-REQUIRED = re.compile(r"^impl RequiredAnswers for ([A-Z][a-z]+)Fact\b[^{]*\{\n(.*?)^\}\n", re.M | re.S)
-SAYS_NOTHING = ("", "None", "Ok(())", "FactShareDisposition::Keep")
+TRAIT = re.compile(r"^impl(?:<[^{]*?>)? (\w+)(?:<[^{]*?>)?\s+for ([A-Z][a-z]+)Fact\b[^{]*\{\n(.*?)^\}\n", re.M | re.S)
+SAYS_NOTHING = ("", "None", "false", "Ok(())", "Ok(None)", "Ok(vec![])", "FactShareDisposition::Keep")
 # Every answer whose nothing isn't clear from its type alone.
 NOTHING = {
     "Extent": "Extent::default()",
     "FactShareDisposition": "FactShareDisposition::Keep",
-    "crate::telemetry::TelemetryCollection": "crate::telemetry::TelemetryCollection::Snapshot(snapshot.dataset)",
+    "TelemetryCollection": "TelemetryCollection::Snapshot(snapshot.dataset)",
 }
 # Added to the copy of Core. The first run notes which test asks which engine what. Later runs silence one answer.
 SWITCH = """
@@ -251,9 +250,8 @@ def try_change(tree, package, change, seconds):
 
 def nothing(answer):
     """What an answer of this type looks like when the engine has none, or None if its absence is an error."""
-    fallible = re.fullmatch(r"(?:culprit_model::(?:error::)?)?Result<(.*)>", answer, re.S)
-    if fallible:
-        plain = fallible.group(1) == "()" or fallible.group(1).startswith("Option<")
+    if fallible := re.fullmatch(r"(?:culprit_model::(?:error::)?)?Result<(.*)>", answer, re.S):
+        plain = fallible.group(1) == "()" or fallible.group(1).startswith(("Option<", "Vec<"))
         return f"Ok({nothing(fallible.group(1))})" if plain else None
     if answer.startswith(("Option<", "Vec<")):
         return "None" if answer.startswith("O") else "Vec::new()"
@@ -269,15 +267,21 @@ def says_nothing(body):
 
 
 def answered_by(sources):
-    """The engines in each group of questions, and the engines that have something to say to each required one."""
+    """The engines in each group, those that answer a question of a trait, and those with nothing to say to it."""
     named = {}
     for source in sources:
         named.update((group, GROUPED.findall(arms)) for group, arms in GROUP.findall(source))
-        for engine, answers in REQUIRED.findall(source):
+        for trait, engine, answers in TRAIT.findall(source):
             for question, _, body in METHOD.findall(answers):
-                if not says_nothing(body):
-                    named.setdefault(f"required {question}", []).append(engine)
+                kind = "nothing" if says_nothing(body) else trait
+                named.setdefault(f"{kind} {question}", []).append(engine)
     return named
+
+
+def owners_sources(tree):
+    """Where the engines answer what Core passes on, and the roster."""
+    return [path.read_text(encoding="utf-8") for path in [*tree.glob("crates/engines/*/knowledge/src/**/*.rs"), tree / ROSTER]
+            if not is_test(path.relative_to(tree).as_posix())]
 
 
 def silence(source, named):
@@ -288,7 +292,8 @@ def silence(source, named):
         for question, signature, body in METHOD.findall(block):
             engines = set(ENGINE.findall(body))
             for group, required in ASKED.findall(body):
-                engines.update(named[f"required {required}" if required else group])
+                asked_of = named[f"RequiredAnswers {required}" if required else group]
+                engines.update(set(asked_of) - set(named.get(f"nothing {question}", ())))
             answer = "()" if signature.endswith(")") else signature.rsplit(") -> ", 1)[1]
             if engines and (empty := nothing(answer)):
                 pairs += [(engine.lower(), question) for engine in sorted(engines)]
@@ -305,7 +310,7 @@ def silent_answers(tree):
     pairs = []
     core = {path: path.read_text(encoding="utf-8") for path in sorted(tree.glob(f"crates/{CORE}/src/**/*.rs"))
             if not is_test(path.relative_to(tree).as_posix())}
-    named = answered_by([*core.values(), (tree / ROSTER).read_text(encoding="utf-8")])
+    named = answered_by([*core.values(), *owners_sources(tree)])
     for path, source in core.items():
         edited, found = silence(source, named)
         path.write_text(edited, encoding="utf-8")

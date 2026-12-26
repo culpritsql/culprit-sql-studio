@@ -1,9 +1,9 @@
 use super::{
-    CollectionDescription, CollectionDescriptionFields, READ, SnapshotDataset, SuspectPageSample, SuspectPagesRead,
-    SuspectPagesScope, retained_suspect_pages, suspect_page_observation, suspect_page_sample,
+    CollectionDescription, CollectionDescriptionFields, READ, SuspectPageSample, SuspectPagesRead, SuspectPagesScope,
+    retained_suspect_pages, suspect_page_observation, suspect_page_sample,
 };
 use crate::telemetry::NativeDataset;
-use crate::telemetry::{ExportedRecord, SourceObservation, StateSnapshotDescription, TelemetryRecord};
+use crate::telemetry::{ExportedRecord, SnapshotDataset, SourceObservation, StateSnapshotDescription, TelemetryRecord};
 use culprit_model::plan::digest;
 use culprit_model::{CaptureIdentity, NativeIdentity, SharedResourceIdentity, SourceContinuity, StateSourceCoverage};
 use culprit_model::{Counter, UtcInstant};

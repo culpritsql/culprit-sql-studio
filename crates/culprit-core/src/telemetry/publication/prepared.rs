@@ -1,20 +1,14 @@
 //! Target representation only: native recovery records remain unchanged and own every full payload.
 
+use crate::telemetry::{CollectionDescription, TelemetryRecord};
 use culprit_evidence::analytical::{
     payloads::{PayloadRetention, PreparedPayloads},
     schema::{ProjectedRow, cell, facts},
 };
-mod mssql;
-pub(crate) use mssql::prepare_publication as prepare_mssql_publication;
-mod postgres;
-use crate::telemetry::{
-    CollectionDescription, MssqlCurrentExecutionProfilePoint, MssqlWorkerStarvationPoint, SourceReadExecutionScope,
-    SourceReadQuestion, TelemetryRecord,
-};
 use culprit_model::Result;
 use culprit_model::error_detail::DeliveryProblem;
 use culprit_model::locate_error;
-pub(crate) use postgres::prepare_publication as prepare_postgres_publication;
+use culprit_protocol::required_answers::ReplacedPart;
 use serde_json::{Value, json};
 
 /// Opaque detail references are assembled with the native row. A projector
@@ -38,6 +32,17 @@ impl PreparedNative {
         Ok(Self { document, payloads })
     }
 
+    /// The definitions below a replaced part are withheld too, whichever engine it's from.
+    fn replace(&mut self, part: ReplacedPart) -> Result<()> {
+        let place = format!("/record/data/body/data/fact/data/{}", part.place);
+        self.payloads.withhold_subtree(&place);
+        *self
+            .document
+            .pointer_mut(&place)
+            .ok_or_else(|| locate_error!(invalid(), "evidence.operational_projection.replaced_part"))? = part.instead;
+        Ok(())
+    }
+
     pub(super) fn fact(&self, source: &str, key: &str, output: &mut ProjectedRow) -> Result<()> {
         facts::NativeFact::from_tagged(&self.document["record"]["data"]["fact"], source, key)?.append_to(output)
     }
@@ -51,7 +56,7 @@ pub(super) fn operational(
 ) -> Result<()> {
     use crate::ObservationBody;
     if let Some(fact) = row.body.engine_fact() {
-        fact.prepare_publication(native)?;
+        fact.replaced_parts()?.into_iter().try_for_each(|part| native.replace(part))?;
     }
     let input = &mut native.document;
     crate::engines::native_spec_for_id(&source.target.engine()).publication().prepare(row, input)?;

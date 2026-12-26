@@ -847,7 +847,9 @@ fn sql_server_follow_ups_keep_the_request_they_started_from() {
     use crate::telemetry::{PageWaitWriterFocus, TelemetryCollection};
     use culprit_mssql_portable::reports::focus::RequestMemoryMembership;
     use culprit_protocol::{
-        PagePrerequisite, collection_selection::SelectionTarget, source_observation::SnapshotProof,
+        PagePrerequisite,
+        collection_selection::SelectionTarget,
+        source_observation::{ScopeProof, SnapshotProof},
     };
 
     let mut wait = focus();

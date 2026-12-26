@@ -210,7 +210,7 @@ class EngineRosterTests(unittest.TestCase):
         for owner in self.manifest.owners:
             named = owner.tag in reporting
             self.assertEqual(f"$crate::{owner.tag}::{owner.knowledge.reports}" in reports, named, owner.tag)
-            self.assertEqual(f"|fact: &$facts| match fact {{ $facts::{owner.variant}(own) => Some(own), _ => None }}" in reports, named)
+            self.assertEqual(f"kind: $kinds::{owner.variant}," in reports, named)
         nobody = deepcopy(self.data)
         for row in nobody["engines"]:
             row["knowledge"].pop("reports", None)

@@ -39,6 +39,12 @@ pub struct MemberReads<Dataset> {
     pub keeps_failures_without_member: fn(&CollectionTarget, &SourcePartition, source: &str) -> bool,
 }
 
+/// The host's union of all engines' facts lends each engine its own, without a copy and without naming the engine.
+/// `None` if the fact is another engine's.
+pub trait Lends<Own> {
+    fn lend(&self) -> Option<&Own>;
+}
+
 /// The host's capture, as an engine sees it when it judges a row.
 pub trait RowSource<Row>: CollectionSource + OperationalSource<Row> {
     /// Whether the read recorded nothing about itself but its snapshot: no request, no question and no scope.

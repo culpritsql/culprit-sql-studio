@@ -68,6 +68,9 @@ failure_files = "Failure files opened without a server."
 wording = "Text recorded in one language and shown in the reader's."
 definitions = "Definitions of modules and tables."
 investigations = "Reads that follow one finding, session or request."
+scopes = "What a read recorded about itself, and which request it answers."
+selections = "What a request selects beyond a whole dataset."
+activity_scopes = "What a read of a request's sessions recorded about itself."
 replication = "Replicas and their links."
 
 [union_docs]
@@ -93,7 +96,7 @@ host = true
 package = "culprit-mssql"
 fact = "facts::MssqlFact"
 over = ["Activity", "Source", "Row"]
-answers = ["samples", "request_work", "jobs", "failures", "questions", "recovery", "failure_files", "wording", "definitions", "investigations", "replication"]
+answers = ["samples", "request_work", "jobs", "failures", "questions", "recovery", "failure_files", "wording", "definitions", "investigations", "replication", "scopes", "selections"]
 datasets = { dataset = "dataset::MssqlDataset", question = "source_read::MssqlQuestion" }
 signal = "diagnostic_signal::MssqlDiagnosticSignal"
 recipe = "focused_recipe::MssqlFocusedRecipeKind"
@@ -118,7 +121,7 @@ host = true
 package = "culprit-postgres-knowledge"
 fact = "facts::PostgresFact"
 over = ["Row", "FocusedRequest", "Activity", "RequestFocus", "CounterSet", "ReplicaSample"]
-answers = ["samples", "request_work", "jobs", "failures", "questions", "health", "maintenance", "recovery", "failure_files"]
+answers = ["samples", "request_work", "jobs", "failures", "questions", "health", "maintenance", "recovery", "failure_files", "scopes", "activity_scopes"]
 datasets = { dataset = "source_question::PostgresDataset", question = "source_question::PostgresQuestion" }
 histories = true
 signal = "diagnostic_signal::PostgresDiagnosticSignal"
@@ -163,7 +166,7 @@ host = true
 package = "culprit-mysql-knowledge"
 fact = "facts::MysqlFact"
 over = ["Row", "SnapshotRead", "BlockingFocus"]
-answers = ["samples", "request_work", "jobs", "failures", "questions", "health"]
+answers = ["samples", "request_work", "jobs", "failures", "questions", "health", "scopes", "activity_scopes"]
 datasets = { dataset = "capture_dataset::MysqlCaptureDataset", question = "source_question::MysqlQuestion" }
 histories = true
 gauge = "replication_trends::MysqlReplicationGauge"
@@ -207,4 +210,4 @@ host = true
 package = "culprit-clickhouse-knowledge"
 fact = "evidence::ClickhouseFact"
 over = []
-answers = ["samples", "request_work"]
+answers = ["samples", "request_work", "scopes", "selections"]

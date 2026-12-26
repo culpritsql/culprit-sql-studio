@@ -29,7 +29,7 @@ pub trait SnapshotAdmission<Row>: NativeDatasetRules {
 impl<D, Row, Target, Focus, Execution> CollectionRequestFields<CollectionSelection<D, Row, Target, Focus, Execution>> {
     pub fn focus(&self) -> Option<&ActivityRequestFocus<Row>>
     where
-        Target: SelectionTarget<Row>,
+        Target: SelectionTarget<D, Row>,
     {
         self.selection.focus()
     }
@@ -88,7 +88,7 @@ where
     N: RequestSession,
     L: ActivityLock,
     D: SnapshotAdmission<RequestPoint<N, L>>,
-    Target: SelectionTarget<RequestPoint<N, L>, Dataset = D>,
+    Target: SelectionTarget<D, RequestPoint<N, L>>,
     Focus: SelectedRead<Dataset = D, Question: ReadQuestion<SharedAuthority = Shared>>,
     Shared: SharedReadAuthority,
 {
@@ -146,7 +146,7 @@ where
     }
 }
 
-fn validate_snapshot<D: SnapshotAdmission<Row>, Row, Target: SelectionTarget<Row, Dataset = D>>(
+fn validate_snapshot<D: SnapshotAdmission<Row>, Row, Target: SelectionTarget<D, Row>>(
     dataset: DatasetFields<D>,
     input: Option<&SnapshotInput<Row, Target>>,
     subject: &CollectionSubject,

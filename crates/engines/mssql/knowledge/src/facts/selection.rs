@@ -19,7 +19,10 @@ mod operational;
 mod scope;
 
 impl<Request, Source, Row> MssqlFact<Request, Source, Row> {
-    pub fn selection_recipe_kind(&self, dataset: DatasetFields<MssqlDataset>) -> Option<MssqlFocusedRecipeKind> {
+    pub fn selection_recipe_kind<D: From<MssqlDataset> + PartialEq>(
+        &self,
+        dataset: DatasetFields<D>,
+    ) -> Option<MssqlFocusedRecipeKind> {
         let kind = match self {
             Self::TableMemorySelection(_) => MssqlFocusedRecipeKind::TableMemory,
             Self::ColumnstoreRowgroupsSelection(_) => MssqlFocusedRecipeKind::ColumnstoreRowgroups,
@@ -30,7 +33,7 @@ impl<Request, Source, Row> MssqlFact<Request, Source, Row> {
             Self::PageTaskHoldersSelection(_) => MssqlFocusedRecipeKind::PageTaskHolders,
             _ => return None,
         };
-        (dataset == DatasetFields::Native(focused_recipe::rules(kind).dataset)).then_some(kind)
+        (dataset == DatasetFields::Native(focused_recipe::rules(kind).dataset.into())).then_some(kind)
     }
 
     pub fn selection_diagnostic_focus(
@@ -173,12 +176,19 @@ impl<N: RequestSession, L: ActivityLock, Source, Row> MssqlFact<RequestPoint<N, 
         }
     }
 }
-impl<N: RequestSession, L: ActivityLock, Source, Row> SelectionTarget<RequestPoint<N, L>>
-    for MssqlFact<RequestPoint<N, L>, Source, Row>
+impl<D, N, L, Source, Row> SelectionTarget<D, RequestPoint<N, L>> for MssqlFact<RequestPoint<N, L>, Source, Row>
+where
+    D: From<MssqlDataset> + PartialEq,
+    N: RequestSession,
+    L: ActivityLock,
 {
-    type Dataset = MssqlDataset;
+    type Recipe = MssqlFocusedRecipeKind;
 
-    fn is_valid_snapshot_selection(&self, subject: &CollectionSubject, dataset: DatasetFields<MssqlDataset>) -> bool {
+    fn selection_recipe_kind(&self, dataset: DatasetFields<D>) -> Option<MssqlFocusedRecipeKind> {
+        self.selection_recipe_kind(dataset)
+    }
+
+    fn is_valid_snapshot_selection(&self, subject: &CollectionSubject, dataset: DatasetFields<D>) -> bool {
         if *subject != CollectionSubject::Database || self.selection_recipe_kind(dataset).is_none() {
             return false;
         }

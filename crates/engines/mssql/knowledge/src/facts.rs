@@ -1007,6 +1007,14 @@ impl<NativeSession: RequestSession, Lock: ActivityLock, Source, Row>
         scope.matches_header(header).then_some(scope)
     }
 
+    /// Only a readable secondary's history holds measurements that any engine could have.
+    pub fn history_holds<Role: Copy + Into<crate::resources::readable_history::MssqlResourceReplicaRole>>(
+        &self,
+        point: &culprit_model::resources::ResourceMeasurement<Role>,
+    ) -> bool {
+        matches!(self, Self::MssqlReadableResources(history) if history.accepts_point(point))
+    }
+
     /// Only the retained window and its public limitations belong in analytical coverage.
     pub fn published_history<'a>(
         &'a self,

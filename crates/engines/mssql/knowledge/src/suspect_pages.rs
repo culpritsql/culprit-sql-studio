@@ -8,7 +8,8 @@ use culprit_mssql_portable::ID;
 use culprit_protocol::{
     CapturedRead, CollectionBudget, CollectionDescription, CollectionDescriptionFields, CollectionStop,
     CollectionTarget, DatasetFields, EngineTypes, NativeReadContext, ObservationFrame, Sample, SourcePartition,
-    TelemetryStream,
+    StateSnapshotDescription, TelemetryStream,
+    own_rows::{RowSource, describe},
 };
 use serde::{Deserialize, Serialize};
 use ts_rs::TS;
@@ -254,6 +255,24 @@ pub(crate) fn of_saved(
 pub fn valid_coverage(records: u32, sources: &[culprit_model::StateSourceCoverage]) -> bool {
     records <= MAX_ROWS
         && matches!(sources, [source] if source.source == SOURCE && source.records == records && source.state != SourceState::Empty)
+}
+
+/// The read as its capture describes it. The selected native ID and process are acquisition provenance, not the
+/// history row's incarnation. The capture has a name of its own, so the read's key is given back here.
+pub fn selected_description<D: From<crate::dataset::MssqlDataset> + PartialEq, Row>(
+    source: &impl RowSource<Row>,
+    snapshot: &StateSnapshotDescription<DatasetFields<D>>,
+    native_database: &culprit_model::NativeIdentity,
+    database_writable: bool,
+) -> Result<CollectionDescription<SuspectPages>> {
+    let dataset = DatasetFields::Native(D::from(crate::dataset::MssqlDataset::SuspectPages));
+    if source.source_name() != READ.selected.source || snapshot.dataset != dataset {
+        return invalid();
+    }
+    let scope = SuspectPagesScope::Selected { native_database: native_database.clone(), database_writable };
+    let mut read = describe(source, |_, _| Ok(scope))?;
+    read.source = READ.source_id();
+    Ok(read)
 }
 
 fn selected_context(description: &CollectionDescription<SuspectPages>) -> Result<NativeReadContext> {

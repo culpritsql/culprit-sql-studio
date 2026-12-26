@@ -15,7 +15,7 @@ mod receipt;
 pub use policy::{QuestionDefinition, ReadPolicy, ReadSource, SnapshotQuestion, SnapshotRows};
 pub use receipt::SnapshotReceipts;
 mod scope;
-pub use scope::{ReadAuthority, SharedReadAuthority, SourceReadExecutionScope};
+pub use scope::{NoSharedResource, ReadAuthority, SharedReadAuthority, SourceReadExecutionScope};
 mod stages;
 pub use stages::SourceReadStages;
 #[cfg(test)]

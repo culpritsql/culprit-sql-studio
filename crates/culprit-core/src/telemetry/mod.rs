@@ -231,9 +231,6 @@ pub use jobs::{
     MssqlAgentJobsSnapshot, MysqlEventsSnapshot, TimescaleJobsSnapshot, bind_event_acquisition,
     check_mysql_event_wire_size,
 };
-pub(crate) use jobs::{
-    agent_metadata_matches_source, timescale_metadata_matches_snapshot, timescale_metadata_matches_source,
-};
 pub use maintenance_progress::MaintenanceProgressSnapshot;
 pub use observation::{
     ActivityCaptureHeader, CollectionDescription, CollectionSelection, DiagnosticCaptureDescription,

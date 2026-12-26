@@ -5,7 +5,7 @@ mod reads;
 
 use super::{
     AcquisitionPolicy, ActivityScope, BlockingReceipt, CollectionSource, ReadScope, RequestReceipt, SampleScope,
-    SnapshotProof, SourceObservation,
+    ScopeProof, SnapshotProof, SourceObservation,
 };
 use crate::{
     ActivityCaptureHeader, CollectionRequestFields, CollectionSubject, CollectionTarget, FocusedSnapshotHeader,
@@ -14,7 +14,7 @@ use crate::{
         ActivityBlockingFocusResult, ActivityFocusSource, ActivityLock, ActivityRequestFocus, RequestPoint,
         RequestSession, SnapshotSelectionFocus,
     },
-    collection_selection::{CollectionSelection, SelectionTarget, SnapshotAdmission, SnapshotInput},
+    collection_selection::{CollectionSelection, Selected, SelectionTarget, SnapshotAdmission, SnapshotInput},
     connection_control::{COLLECTOR_CONNECTION_SOURCE, CollectorConnectionDescription},
     request_work::{FocusedRequestResult, RequestCapture},
 };
@@ -163,16 +163,15 @@ where
 {
     /// Admit the actual recorded observation before comparing the selected family,
     /// its row budget and any additional owner-specific authority.
-    pub fn matches_request<Focus, Shared>(
-        source: &Fact::Source,
+    pub fn matches_request<Source, Focus, Shared>(
+        source: &Source,
         request: &SelectedRequest<D, RequestPoint<N, L>, Fact, Focus, SourceReadExecutionScope<Shared>>,
     ) -> Result<()>
     where
         D: SnapshotAdmission<RequestPoint<N, L>>,
-        Fact: SelectionTarget<RequestPoint<N, L>, Dataset = D>
-            + SnapshotProof<DatasetFields<D>, Row = RequestPoint<N, L>>,
+        Fact: SelectionTarget<D, RequestPoint<N, L>> + ScopeProof<DatasetFields<D>, Source, RequestPoint<N, L>>,
         Fact::Question: ReadQuestion<SharedAuthority = Shared>,
-        Fact::Source: RequestCapture<D, RequestPoint<N, L>, Observation = Self>,
+        Source: RequestCapture<D, RequestPoint<N, L>, Observation = Self>,
         Focus: SelectedRead<Dataset = D, Question = Fact::Question, Scope = Fact>,
         Shared: SharedReadAuthority,
         RequestPoint<N, L>: PartialEq,
@@ -206,7 +205,7 @@ where
                     CollectionSelection::Snapshot { dataset, input }
                         if *dataset == snapshot.dataset
                             && snapshot.records <= request.budget.max_snapshot_rows
-                            && scope.matches_selection_scope(source, snapshot, &request.subject, input.as_ref())
+                            && scope.matches_selection_scope(source, snapshot, &request.subject, Selected::by(input.as_ref()))
                 );
                 if !accepted {
                     return Err(locate_error!(invalid_page(), "telemetry.request.scoped_snapshot_matches"));

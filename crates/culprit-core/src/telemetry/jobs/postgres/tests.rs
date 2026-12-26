@@ -1,9 +1,7 @@
-use super::{
-    CollectionDescription, SnapshotDataset, SourceObservation, StateSnapshotDescription, TimescaleJobsSnapshot,
-};
+use super::{CollectionDescription, SourceObservation, TimescaleJobsSnapshot};
 use crate::telemetry::{
     CollectionRequest, CollectionSelection, DiagnosticOriginalCondition, DiagnosticSignal, ExportedRecord,
-    TelemetryRecord,
+    SnapshotDataset, StateSnapshotDescription, TelemetryRecord,
 };
 use culprit_model::identity::DatabaseIdentity;
 use culprit_model::plan::digest;

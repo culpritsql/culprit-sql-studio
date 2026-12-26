@@ -132,6 +132,12 @@ impl MssqlHostFact for MssqlFact {
     }
 }
 
+impl From<culprit_mssql::focused_recipe::MssqlFocusedRecipeKind> for FocusedRecipeKind {
+    fn from(kind: culprit_mssql::focused_recipe::MssqlFocusedRecipeKind) -> Self {
+        Self::Mssql(kind)
+    }
+}
+
 impl From<culprit_mssql_portable::capture::MssqlQuestion> for EngineFact {
     fn from(question: culprit_mssql_portable::capture::MssqlQuestion) -> Self {
         MssqlFact::SourceQuestion(question).into()
@@ -176,7 +182,6 @@ impl crate::ObservationBody {
 mod report_projection;
 
 pub(crate) use report_projection::MssqlReportFact;
-pub(crate) use telemetry::MssqlCaptureFact;
 pub use telemetry::{
     cache_entry_memory_selection, columnstore_rowgroups_selection, full_text_populations_selection,
     page_task_holders_selection, page_wait_tasks_selection, page_wait_writers_selection,

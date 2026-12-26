@@ -1,10 +1,10 @@
 //! Bind the policy owner's typed native readers to the host observation union.
 use super::MssqlFact;
-use crate::facts::{EngineFact, required::RequiredAnswers};
+use crate::facts::EngineFact;
 use crate::redact::{SourceLabels, redact_activity_context_for_sharing};
 use crate::telemetry::{
     ActivityObservation, CachedRuntimeRead, CollectionDescription, RecordedOperationalRead, SnapshotCaptureHeader,
-    SourceObservation, TelemetryRecord, publication::PreparedNative,
+    SourceObservation, TelemetryRecord,
 };
 use crate::{Observation, ObservationBody};
 use culprit_model::MeasurementScope;
@@ -21,10 +21,11 @@ use culprit_protocol::{
     DefinitionFields,
     capture_history::RecordedRead,
     captured_snapshot::{CapturedPopulation, CapturedSnapshotRead},
-    redact::FactShareDisposition,
+    redact::{FactShareDisposition, ShareRows},
+    required_answers::{ReplacedPart, RequiredAnswers},
 };
 
-impl RequiredAnswers for MssqlFact {
+impl RequiredAnswers<SourceLabels> for MssqlFact {
     fn snapshot_slot(&self) -> Option<(Option<&'static str>, (&str, MeasurementScope))> {
         let section = self.attached_section().map(|(section, _)| labelled(section).decl.id);
         Some((section, self.singleton_envelope()?))
@@ -38,8 +39,8 @@ impl RequiredAnswers for MssqlFact {
         self.record_definitions(fields);
     }
 
-    fn prepare_publication(&self, row: &mut PreparedNative) -> Result<()> {
-        crate::telemetry::publication::prepare_mssql_publication(self, row)
+    fn replaced_parts(&self) -> Result<Vec<ReplacedPart>> {
+        self.replaced_parts()
     }
 
     fn withdraw_for_sharing(&mut self, _: &mut HiddenValues) -> FactShareDisposition {

@@ -56,6 +56,7 @@ mod own_logs;
 pub mod own_reports;
 pub mod own_rows;
 pub mod own_scans;
+mod own_scopes;
 pub mod page_wait_blocking;
 pub mod plan_cache;
 pub mod plan_capture;

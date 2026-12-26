@@ -103,3 +103,35 @@ impl<Row> SchedulerRows<Row> {
         snapshot.is_valid_read(read_complete).then(|| Box::new(snapshot))
     }
 }
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::own_rows::test_support::SavedRead;
+    use culprit_model::{DatabaseIdentity, EngineId, SourceContinuity};
+    use std::convert::Infallible;
+
+    #[test]
+    fn only_a_valid_read_of_the_jobs_is_an_inventory_of_them() {
+        let database = DatabaseIdentity::server(EngineId::from_static("made-up"), "orders", "db.invalid", 1000, None);
+        let read = |dataset: DatasetFields<Infallible>, until: &str| SavedRead {
+            target: database.clone().into(),
+            partition: SourcePartition::Target,
+            source: "jobs".into(),
+            snapshot: StateSnapshotDescription {
+                dataset,
+                observed_from: "2026-01-02T03:04:00Z".into(),
+                observed_until: until.into(),
+                records: 0,
+                sources: vec![StateSourceCoverage::observed("jobs".into(), 0, true)],
+            },
+            continuity: SourceContinuity::Unverified,
+            bare: true,
+        };
+        let later = "2026-01-02T03:05:00Z";
+        let accepted = |read: SavedRead<Infallible>| SchedulerOriginal::of(&read, &read.snapshot).is_some();
+        assert!(accepted(read(DatasetFields::Jobs, later)));
+        assert!(!accepted(read(DatasetFields::Settings, later)));
+        assert!(!accepted(read(DatasetFields::Jobs, "2026-01-02T03:03:00Z")), "a clock that runs backwards");
+    }
+}

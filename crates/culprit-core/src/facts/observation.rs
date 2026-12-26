@@ -1,15 +1,16 @@
 //! Select the native proof carried by a recorded scope. Shared framing lives in Protocol.
-use super::{
-    EngineFact, ask,
-    clickhouse::CaptureEnvelope,
-    mssql::{MssqlCaptureFact, MssqlHostFact},
-    mysql::MysqlRecords,
-    postgres::PostgresRecords,
+use super::{EngineFact, ask, mssql::MssqlHostFact, mysql::MysqlRecords, postgres::PostgresRecords};
+use crate::telemetry::{
+    ActivityBlockingFocusResult, ActivityObservation, ActivityRequestFocus, CollectionDescription, FocusedRecipeKind,
+    NativeDataset, SnapshotDataset, SourceReadQuestion, StateSnapshotDescription, TelemetryCollection,
 };
-use crate::telemetry::{ActivityBlockingFocusResult, SnapshotDataset, SourceReadQuestion};
-use culprit_mssql::resources::history::scope::ScopedHistory;
-use culprit_protocol::SampleHistoryHeader;
-use culprit_protocol::source_observation::{ActivityScope, ReadScope, SampleScope, SnapshotProof};
+use culprit_protocol::collection_selection::{Selected, SelectionTarget};
+use culprit_protocol::source_observation::{
+    ActivityScope, ReadScope, SampleProof, SampleScope, ScopeProof, SnapshotProof,
+};
+use culprit_protocol::{
+    ActivitySnapshotDescription, CollectionSubject, SampleHistoryHeader, activity::ActivityFocusSource,
+};
 
 impl ReadScope for EngineFact {
     type Question = SourceReadQuestion;
@@ -24,97 +25,151 @@ impl ReadScope for EngineFact {
     }
 }
 impl SampleScope for EngineFact {
-    type Proof<'a> = ScopedHistory<'a>;
-    fn sample_proof(&self, header: &SampleHistoryHeader) -> Option<ScopedHistory<'_>> {
-        ask!(investigations, self, |fact| fact.scoped_history(header), None)
+    fn sample_proof(&self, header: &SampleHistoryHeader) -> Option<&dyn SampleProof> {
+        ask!(investigations, self, |own| own.sample_proof(header), None)
     }
 }
+/// An engine without the group `activity_scopes` records nothing in such a read. So a capture that says so is refused.
 impl ActivityScope<ActivityBlockingFocusResult> for EngineFact {
-    type Row = crate::telemetry::ActivityObservation;
+    type Row = ActivityObservation;
 
-    fn accepts_activity_row(&self, row: &Self::Row) -> bool {
-        self.metadata_lock_context().is_some_and(|context| context.accepts_row(row))
+    fn accepts_activity_row(&self, row: &ActivityObservation) -> bool {
+        ask!(activity_scopes, self, |own| ActivityScope::accepts_activity_row(own, row), false)
     }
-    fn is_valid_activity_source_read_header(&self, snapshot: &culprit_protocol::ActivitySnapshotDescription) -> bool {
-        self.metadata_lock_context().is_some_and(|context| context.is_valid_header(snapshot))
+
+    fn is_valid_activity_source_read_header(&self, snapshot: &ActivitySnapshotDescription) -> bool {
+        ask!(
+            activity_scopes,
+            self,
+            |own| ActivityScope::<ActivityBlockingFocusResult>::is_valid_activity_source_read_header(own, snapshot),
+            false
+        )
     }
+
     fn accepts_activity_source(
         &self,
-        source: &impl culprit_protocol::activity::ActivityFocusSource,
-        snapshot: &culprit_protocol::ActivitySnapshotDescription,
+        source: &impl ActivityFocusSource,
+        snapshot: &ActivitySnapshotDescription,
     ) -> bool {
-        self.metadata_lock_context().is_some_and(|context| context.is_valid_source(source, snapshot))
+        ask!(
+            activity_scopes,
+            self,
+            |own| ActivityScope::<ActivityBlockingFocusResult>::accepts_activity_source(own, source, snapshot),
+            false
+        )
     }
+
     fn is_valid_focused_blocking_scope(
         &self,
-        snapshot: &culprit_protocol::ActivitySnapshotDescription,
+        snapshot: &ActivitySnapshotDescription,
         result: &ActivityBlockingFocusResult,
     ) -> bool {
-        matches!(self, Self::Postgres(fact) if fact.is_valid_focused_blocking_scope(snapshot, result))
+        ask!(activity_scopes, self, |own| own.is_valid_focused_blocking_scope(snapshot, result), false)
     }
 }
-impl SnapshotProof<SnapshotDataset> for EngineFact {
-    type Row = crate::telemetry::ActivityObservation;
-    type Source = crate::telemetry::CollectionDescription;
 
+// An engine without the group `scopes` has no capture that records anything about itself. So every answer for it refuses.
+impl SnapshotProof<SnapshotDataset> for EngineFact {
     fn scope_database_writable(&self) -> Option<bool> {
-        ask!(questions, self, |fact| fact.scope_database_writable(), None)
+        ask!(scopes, self, |own| SnapshotProof::<SnapshotDataset>::scope_database_writable(own), None)
     }
 
     fn investigation_database_writable(&self, is_shared_target: bool) -> Option<Option<bool>> {
-        ask!(investigations, self, |fact| fact.investigation_database_writable(is_shared_target), None)
+        ask!(
+            scopes,
+            self,
+            |own| SnapshotProof::<SnapshotDataset>::investigation_database_writable(own, is_shared_target),
+            None
+        )
+    }
+
+    fn snapshot_collection(&self, snapshot: &StateSnapshotDescription) -> TelemetryCollection {
+        let dataset = TelemetryCollection::Snapshot(snapshot.dataset);
+        ask!(scopes, self, |own| SnapshotProof::snapshot_collection(own, snapshot), dataset)
+    }
+
+    fn scope_focus_key(&self) -> culprit_model::Result<Option<String>> {
+        ask!(scopes, self, |own| SnapshotProof::<SnapshotDataset>::scope_focus_key(own), Ok(None))
+    }
+
+    fn snapshot_scope_covers_request(&self, snapshot: &StateSnapshotDescription) -> bool {
+        ask!(scopes, self, |own| SnapshotProof::snapshot_scope_covers_request(own, snapshot), false)
+    }
+}
+
+impl ScopeProof<SnapshotDataset, CollectionDescription, ActivityObservation> for EngineFact {
+    fn scope_partition_is_consistent(
+        &self,
+        source: &CollectionDescription,
+        snapshot: &StateSnapshotDescription,
+    ) -> bool {
+        ask!(
+            scopes,
+            self,
+            |own| ScopeProof::<_, _, ActivityObservation>::scope_partition_is_consistent(own, source, snapshot),
+            false
+        )
     }
 
     fn matches_selection_scope(
         &self,
-        source: &Self::Source,
-        snapshot: &crate::telemetry::StateSnapshotDescription,
-        subject: &culprit_protocol::CollectionSubject,
-        input: Option<&crate::telemetry::SnapshotInput>,
+        source: &CollectionDescription,
+        snapshot: &StateSnapshotDescription,
+        subject: &CollectionSubject,
+        selected: Selected<'_, ActivityObservation, Self>,
     ) -> bool {
-        match self {
-            Self::Mssql(fact) => fact.matches_selection_scope(source, snapshot, subject, input),
-            Self::Postgres(fact) => input.is_none() && fact.matches_selection_scope(source, snapshot),
-            Self::Mysql(fact) => input.is_none() && fact.matches_selection_scope(source, snapshot),
-            Self::Clickhouse(fact) => {
-                let Some(crate::telemetry::SnapshotInput::Target(target)) = input else {
-                    return false;
-                };
-                let Self::Clickhouse(selected) = target.as_ref() else { return false };
-                fact.matches_selection_scope(source, snapshot, selected)
-            }
-            _ => false,
-        }
+        ask!(
+            scopes,
+            self,
+            |own| selected
+                .lend()
+                .is_some_and(|selected| ScopeProof::matches_selection_scope(own, source, snapshot, subject, selected)),
+            false
+        )
     }
 
-    fn snapshot_collection(
-        &self,
-        snapshot: &crate::telemetry::StateSnapshotDescription,
-    ) -> crate::telemetry::TelemetryCollection {
-        match self {
-            Self::Mssql(fact) => {
-                crate::telemetry::TelemetryCollection::Snapshot(fact.snapshot_dataset().unwrap_or(snapshot.dataset))
-            }
-            Self::Postgres(fact) => fact.snapshot_collection(snapshot),
-            Self::Mysql(fact) => fact.snapshot_collection(snapshot),
-            Self::Clickhouse(fact) => fact.snapshot_collection(snapshot),
-            _ => crate::telemetry::TelemetryCollection::Snapshot(snapshot.dataset),
-        }
+    fn scope_activity_focus(&self) -> Option<&ActivityRequestFocus> {
+        ask!(
+            scopes,
+            self,
+            |own| ScopeProof::<SnapshotDataset, CollectionDescription, _>::scope_activity_focus(own),
+            None
+        )
     }
-    fn scope_focus_key(&self) -> culprit_model::error::Result<Option<String>> {
-        match self {
-            Self::Mssql(fact) => fact.scope_focus_key(),
-            Self::Clickhouse(fact) => fact.scope_focus_key(),
-            _ => Ok(None),
-        }
+}
+
+/// An engine without the group `selections` has nothing to select, so a request for its target is refused.
+impl SelectionTarget<NativeDataset, ActivityObservation> for EngineFact {
+    type Recipe = FocusedRecipeKind;
+
+    fn selection_recipe_kind(&self, dataset: SnapshotDataset) -> Option<FocusedRecipeKind> {
+        ask!(
+            selections,
+            self,
+            |own| SelectionTarget::<_, ActivityObservation>::selection_recipe_kind(own, dataset).map(Into::into),
+            None
+        )
     }
-    fn snapshot_scope_covers_request(&self, snapshot: &crate::telemetry::StateSnapshotDescription) -> bool {
-        match self {
-            Self::Mssql(fact) => fact.snapshot_scope_covers_request(snapshot),
-            Self::Postgres(fact) => fact.snapshot_scope_covers_request(snapshot),
-            Self::Mysql(fact) => fact.snapshot_scope_covers_request(snapshot),
-            Self::Clickhouse(fact) => fact.snapshot_scope_covers_request(snapshot),
-            _ => false,
-        }
+
+    fn is_valid_snapshot_selection(&self, subject: &CollectionSubject, dataset: SnapshotDataset) -> bool {
+        ask!(
+            selections,
+            self,
+            |own| SelectionTarget::<_, ActivityObservation>::is_valid_snapshot_selection(own, subject, dataset),
+            false
+        )
+    }
+
+    fn selection_activity_focus(&self) -> Option<&ActivityRequestFocus> {
+        ask!(selections, self, |own| SelectionTarget::<NativeDataset, _>::selection_activity_focus(own), None)
+    }
+
+    fn selection_requires_authenticated_parent(&self) -> bool {
+        ask!(
+            selections,
+            self,
+            |own| SelectionTarget::<NativeDataset, ActivityObservation>::selection_requires_authenticated_parent(own),
+            false
+        )
     }
 }

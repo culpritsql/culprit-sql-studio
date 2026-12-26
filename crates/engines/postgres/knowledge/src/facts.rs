@@ -181,6 +181,11 @@ impl<Row, Focus, Actor, Original, Conflicts, Replay> PostgresFact<Row, Focus, Ac
         if let Self::MaintenanceProgress(point) = self { Some(point) } else { None }
     }
 
+    /// The point, if the view behind this source can report such a command.
+    pub fn maintenance_point_from(&self, source: &str) -> Option<&PostgresMaintenanceProgressObservation> {
+        self.maintenance_point().filter(|point| point.work.matches_source(source))
+    }
+
     pub fn maintenance_progress_entry(
         &self,
         limitations: &mut Vec<String>,

@@ -2,7 +2,7 @@
 //! not require a collector, a driver, or an owner-specific roster.
 use crate::{
     ActivitySnapshotDescription, DatasetFields, NativeReadContext, SampleHistoryHeader, SourcePartition,
-    StateSnapshotDescription, TelemetryCollection,
+    StateSnapshotDescription, TelemetryCollection, activity::ActivityRequestFocus, collection_selection::Selected,
 };
 use culprit_model::{EngineId, Result, SourceState};
 
@@ -23,46 +23,60 @@ pub trait ReadScope: Sized {
     fn question_for(&self, owner: EngineId) -> Option<Self::Question>;
 }
 
+/// The history that a read of earlier samples recorded about itself.
 pub trait SampleScope {
-    type Proof<'a>: SampleProof
-    where
-        Self: 'a;
-    fn sample_proof(&self, header: &SampleHistoryHeader) -> Option<Self::Proof<'_>>;
+    /// `None` if the scope is no history, or if this header isn't the one that it recorded.
+    fn sample_proof(&self, header: &SampleHistoryHeader) -> Option<&dyn SampleProof>;
 
     /// A matching retained header alone cannot establish the native member that supplied it.
-    fn source_history(&self, source: &impl CollectionSource, header: &SampleHistoryHeader) -> Option<Self::Proof<'_>> {
-        self.sample_proof(header).filter(|proof| proof.matches_source(source))
+    fn source_history(&self, source: &impl CollectionSource, header: &SampleHistoryHeader) -> Option<&dyn SampleProof> {
+        let (target, partition) = source.target_partition();
+        self.sample_proof(header)
+            .filter(|proof| proof.matches_source(target, partition, source.continuity(), source.source_name()))
     }
 }
 
 pub trait SampleProof {
     /// An unidentified historical member can only be distinguished within the original capture.
-    fn capture_local(self) -> bool;
-    fn matches_source(&self, source: &impl CollectionSource) -> bool;
+    fn capture_local(&self) -> bool;
+    fn matches_source(
+        &self,
+        target: &crate::CollectionTarget,
+        partition: &SourcePartition,
+        continuity: &culprit_model::SourceContinuity,
+        source: &str,
+    ) -> bool;
     fn is_valid(&self) -> bool;
-    fn covers_request(self) -> bool;
-    fn coverage_state(self) -> Result<SourceState>;
+    fn covers_request(&self) -> bool;
+    fn coverage_state(&self) -> Result<SourceState>;
 }
 
-pub trait SnapshotProof<D>: Sized {
-    type Source;
-    type Row;
+/// What a read recorded about itself, answered from its scope and its header alone.
+pub trait SnapshotProof<D> {
     fn scope_database_writable(&self) -> Option<bool>;
     /// Investigation scopes may override the snapshot role, including an explicit unknown.
     fn investigation_database_writable(&self, is_shared_target: bool) -> Option<Option<bool>>;
+    fn snapshot_collection(&self, snapshot: &StateSnapshotDescription<D>) -> TelemetryCollection<D>;
+    fn scope_focus_key(&self) -> Result<Option<String>>;
+    fn snapshot_scope_covers_request(&self, snapshot: &StateSnapshotDescription<D>) -> bool;
+}
 
+/// Whether a scope belongs to the capture that carries it, and answers the request that asked for it.
+pub trait ScopeProof<D, Source, Request>: Sized {
+    /// Whether the place that the scope recorded is this capture's. The capture asks it while it is validated, so an
+    /// answer must not validate the whole capture again.
+    fn scope_partition_is_consistent(&self, source: &Source, snapshot: &StateSnapshotDescription<D>) -> bool;
     /// The caller has checked the requested dataset and bounded population.
     /// The owner verifies the native scope against this exact selection.
     fn matches_selection_scope(
         &self,
-        source: &Self::Source,
+        source: &Source,
         snapshot: &StateSnapshotDescription<D>,
         subject: &crate::CollectionSubject,
-        input: Option<&crate::collection_selection::SnapshotInput<Self::Row, Self>>,
+        selected: Selected<'_, Request, Self>,
     ) -> bool;
-    fn snapshot_collection(&self, snapshot: &StateSnapshotDescription<D>) -> TelemetryCollection<D>;
-    fn scope_focus_key(&self) -> Result<Option<String>>;
-    fn snapshot_scope_covers_request(&self, snapshot: &StateSnapshotDescription<D>) -> bool;
+    /// Whose request the read followed. `None` if the scope isn't about one request.
+    fn scope_activity_focus(&self) -> Option<&ActivityRequestFocus<Request>>;
 }
 /// The installed engines select the native settings namespace, the replication
 /// owners and the supported kinds of local data. Protocol authenticates the read.

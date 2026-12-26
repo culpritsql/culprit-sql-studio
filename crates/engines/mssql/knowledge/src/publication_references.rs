@@ -1,9 +1,20 @@
 //! Native reference keys in analytical projections. Capture authority remains with the authenticated source.
+use crate::{
+    facts::MssqlFact,
+    request_work::page_waits::{PageScopeAdmission, PageTargetScope},
+    source_read::{MssqlQuestion, SharedResourceReadScope},
+};
 use culprit_model::{
     NativeIdentity, Result,
     error_detail::{CollectionStop, DeliveryProblem},
     locate_error,
     plan::digest,
+};
+use culprit_protocol::{
+    NativeReadContext,
+    activity::{ActivityLock, ActivityRequestFocus, RequestPoint, RequestSession},
+    required_answers::ReplacedPart,
+    source_read::SourceReadExecutionScope,
 };
 use serde::Serialize;
 use serde_json::{Value, json};
@@ -42,6 +53,66 @@ pub fn is_page_wait(fact_kind: &str) -> bool {
     fact_kind == "mssql:page-wait"
 }
 
+/// The context of a page that many databases share, without the server's own names.
+pub fn page_target_context(context: &NativeReadContext) -> Result<Value> {
+    let invalid = || DeliveryProblem::Integrity.error();
+    if !(PageTargetScope::SharedResource { context: Box::new(context.clone()) }).is_valid() {
+        return Err(locate_error!(invalid(), "evidence.page_target_projection.scope"));
+    }
+    let mut value = serde_json::to_value(context)
+        .map_err(|_| locate_error!(invalid(), "evidence.page_target_projection.context_serialize"))?;
+    let target = context.target.telemetry_id();
+    value["target"] =
+        json!({"key": target.map_err(|_| locate_error!(invalid(), "evidence.page_target_projection.target_key"))?});
+    value["partition"] = partition_reference(&context.partition)?;
+    Ok(value)
+}
+
+/// The key of a read that answered one of SQL Server's own questions.
+fn answered_read(question: MssqlQuestion, context: &NativeReadContext) -> Result<ReplacedPart> {
+    if context.target.engine() != crate::ID {
+        return Err(locate_error!(CollectionStop::InvalidPage.error()));
+    }
+    let authority = crate::source_read::definition(question).policy.authority;
+    let read = SourceReadExecutionScope::<SharedResourceReadScope>::under(authority, context)?;
+    Ok(ReplacedPart::read_context(read.key()?, context))
+}
+
+impl<N: RequestSession, L: ActivityLock, Source, Row> MssqlFact<RequestPoint<N, L>, Source, Row> {
+    /// What names a server, or repeats a request, has a key instead. The saved original is the only whole copy.
+    pub fn replaced_parts(&self) -> Result<Vec<ReplacedPart>>
+    where
+        ActivityRequestFocus<RequestPoint<N, L>>: Serialize,
+    {
+        let invalid = || DeliveryProblem::Integrity.error();
+        match self {
+            Self::ReadableSecondaryRecovery(point) => point.replaced_parts(),
+            Self::MssqlCurrentExecutionProfile(point) => {
+                if !point.is_valid() {
+                    return Err(locate_error!(invalid(), "evidence.mssql_preparation.execution_profile"));
+                }
+                let read = answered_read(MssqlQuestion::CurrentExecutionProfile, &point.context)?;
+                Ok(vec![read, ReplacedPart::request_focus(&point.focus)?])
+            }
+            Self::MssqlWorkerStarvation(point) => {
+                if !point.is_valid() {
+                    return Err(locate_error!(invalid(), "evidence.mssql_preparation.worker_point"));
+                }
+                let read = answered_read(MssqlQuestion::WorkerStarvation, &point.context)?;
+                let server = json!({"key": point.worker_scope.telemetry_id()?});
+                Ok(vec![read, ReplacedPart { place: "worker_scope", instead: server }])
+            }
+            Self::PageWait(page) => match page.target.as_ref().map(|target| &target.scope) {
+                Some(PageTargetScope::SharedResource { context }) => {
+                    Ok(vec![ReplacedPart { place: "target/scope/context", instead: page_target_context(context)? }])
+                }
+                _ => Ok(vec![]),
+            },
+            _ => Ok(vec![]),
+        }
+    }
+}
+
 pub fn partition_reference(partition: &impl Serialize) -> Result<Value> {
     serde_json::to_vec(partition).map(|bytes| json!({"key":digest(&bytes)})).map_err(|_| {
         locate_error!(DeliveryProblem::Integrity.error(), "evidence.page_target_projection.partition_serialize")
@@ -73,4 +144,35 @@ pub fn database_identity_is_valid(identity: &NativeIdentity, local_time: impl Fn
         ]
         .iter()
         .all(|name| identity.qualifiers.contains_key(*name))
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use culprit_model::{DatabaseIdentity, EngineId, SharedResourceIdentity, SharedResourceKind};
+    use culprit_protocol::SourcePartition;
+
+    /// A read of the shop's database on a server that is known.
+    fn asked(engine: EngineId) -> NativeReadContext {
+        let member = SharedResourceIdentity {
+            engine: engine.clone(),
+            kind: SharedResourceKind::Instance,
+            namespace: NativeIdentity::new("servers"),
+            native: NativeIdentity::new("one"),
+        };
+        NativeReadContext {
+            target: DatabaseIdentity::server(engine, "shop", "db.example.test", 1433, None).into(),
+            partition: SourcePartition::InstanceLocal { member: Some(member), epoch: Some("started".into()) },
+            database_writable: Some(true),
+            observed_from: "2026-01-01T00:00:00Z".into(),
+            observed_until: "2026-01-01T00:00:01Z".into(),
+        }
+    }
+
+    #[test]
+    fn only_a_read_of_sql_server_answers_its_questions() {
+        let question = MssqlQuestion::CurrentExecutionProfile;
+        assert!(answered_read(question, &asked(crate::ID)).is_ok());
+        assert!(answered_read(question, &asked(EngineId::from_static("another-engine"))).is_err());
+    }
 }

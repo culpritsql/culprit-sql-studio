@@ -534,6 +534,11 @@ def render_knowledge_cargo(manifest: Manifest) -> str:
 LISTED = ("failures", "failure_files")
 
 
+def variant_of(union: str, variant: str) -> str:
+    """How a generated list gets one engine's own value out of the host's union. The variant also gives it its type."""
+    return f"|fact: &{union}| match fact {{ {union}::{variant}(own) => Some(own), _ => None }}"
+
+
 def render_knowledge_union(manifest: Manifest) -> str:
     """Macros, because a union that names Core's rows has to be declared in Core: no lower package can hold them."""
     owners = manifest.in_presentation_order()
@@ -587,11 +592,9 @@ def render_knowledge_union(manifest: Manifest) -> str:
             "            }",
             "        }",
             "",
-            "        /// The fact, if it is this engine's.",
-            f"        impl<'a> From<&'a $union> for Option<&'a {fact(owner)}> {{",
-            "            fn from(fact: &'a $union) -> Self {",
-            "                #[allow(unreachable_patterns, reason = \"One engine alone may have facts\")]",
-            f"                match fact {{ $union::{owner.variant}(own) => Some(own), _ => None }}",
+            f"        impl ::culprit_protocol::own_rows::Lends<{fact(owner)}> for $union {{",
+            f"            fn lend(&self) -> Option<&{fact(owner)}> {{",
+            f"                if let Self::{owner.variant}(fact) = self {{ Some(fact) }} else {{ None }}",
             "            }",
             "        }",
         ])
@@ -700,7 +703,7 @@ def render_knowledge_union(manifest: Manifest) -> str:
             rows.extend([
                 f"                if *engine == {crate}::ID {{",
                 f"                    steps.extend({contract}::bind_reports(",
-                f"                        |fact: &$facts| match fact {{ $facts::{variant}(own) => Some(own), _ => None }},",
+                f"                        {variant_of('$facts', variant)},",
                 f"                        Self::{variant},",
                 "                    ));",
                 "                }",
@@ -718,7 +721,7 @@ def render_knowledge_union(manifest: Manifest) -> str:
                 "                reports.extend(::culprit_protocol::saved_report::bind_saved_reports(",
                 "                    ::culprit_protocol::saved_report::Place {",
                 f"                        engine: {crate}::ID,",
-                f"                        fact: |fact: &$facts| match fact {{ $facts::{variant}(own) => Some(own), _ => None }},",
+                f"                        fact: {variant_of('$facts', variant)},",
                 f"                        kind: $kinds::{variant},",
                 f"                        report: Self::{variant},",
                 f"                        own_report: |made: &Self| match made {{ Self::{variant}(own) => Some(own), _ => None }},",
@@ -731,9 +734,6 @@ def render_knowledge_union(manifest: Manifest) -> str:
         """What the checks of one engine share, and where its facts stand in the unions of its host."""
         checking = [(owner.variant, owner.tag.replace("-", "_"), owner.knowledge.prepared)
                     for owner in owners if owner.knowledge.prepared]
-
-        def view(union: str, variant: str) -> str:
-            return f"|fact: &{union}| match fact {{ {union}::{variant}(own) => Some(own), _ => None }}"
 
         rows = [
             "",
@@ -756,8 +756,8 @@ def render_knowledge_union(manifest: Manifest) -> str:
             rows.extend([
                 "                    Box::new(Place {",
                 f"                        engine: $crate::{module}::ID,",
-                f"                        fact: {view('$facts', variant)},",
-                f"                        recorded: {view('$recorded', variant)},",
+                f"                        fact: {variant_of('$facts', variant)},",
+                f"                        recorded: {variant_of('$recorded', variant)},",
                 f"                        prepared: |prepared| &prepared.{module},",
                 "                    }),",
             ])
@@ -1136,7 +1136,7 @@ def render_knowledge_union(manifest: Manifest) -> str:
                 return f"|asked: {union}| match asked {{ {union}::{owner.variant}(own) => Some(own), _ => None }}" if owner.knowledge.datasets else "|_| None::<::std::convert::Infallible>"
             rows.extend([
                 f"                ($crate::{owner.tag.replace('-', '_')}::ID, Box::new($place {{",
-                f"                    fact: |fact: &$facts| match fact {{ $facts::{owner.variant}(own) => Some(own), _ => None }},",
+                f"                    fact: {variant_of('$facts', owner.variant)},",
                 f"                    dataset: {own('$datasets')},",
                 f"                    question: {own('$questions')},",
                 "                })),",

@@ -4,7 +4,7 @@ use super::{CollectionDescription, SnapshotCaptureHeader, SnapshotDataset, Sourc
 use crate::retained_synthesis::collected_evidence::{captures_of, every_engine};
 use culprit_protocol::CollectionTarget;
 use culprit_protocol::connection_control::COLLECTOR_CONNECTION_SOURCE;
-use culprit_protocol::source_observation::SampleScope;
+use culprit_protocol::source_observation::{SampleScope, ScopeProof};
 use culprit_protocol::{own_datasets::ReadHeader, own_rows::RowSource};
 
 impl CollectionDescription {

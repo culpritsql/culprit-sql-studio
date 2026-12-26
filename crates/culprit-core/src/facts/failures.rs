@@ -5,7 +5,9 @@ use crate::{
     telemetry::{CollectionDescription, DiagnosticOriginalCondition, SourceObservation, TelemetryRecord},
 };
 use culprit_model::{EngineId, Result};
-use culprit_protocol::{CollectionTarget, own_failures::OwnFailures, source_observation::FailureAcquisition};
+use culprit_protocol::{
+    CollectionTarget, own_failures::OwnFailures, own_rows::Lends, source_observation::FailureAcquisition,
+};
 use std::sync::LazyLock;
 
 /// An engine that records its failures. The generated list names them.
@@ -26,14 +28,13 @@ impl FailureHistory {
 fn failures_of<Own>(engine: EngineId, _: fn(Own) -> EngineFact) -> FailureHistory
 where
     Own: OwnFailures + 'static,
-    EngineFact: From<Own>,
-    for<'a> Option<&'a Own>: From<&'a EngineFact>,
+    EngineFact: From<Own> + Lends<Own>,
 {
     FailureHistory {
         engine,
         recorded_on: Own::recorded_on,
         restore: |acquisition, rows| {
-            let rows = native_failure_rows(acquisition.coverage(), rows, |fact| Option::<&Own>::from(fact)?.event())?;
+            let rows = native_failure_rows(acquisition.coverage(), rows, |fact| Lends::<Own>::lend(fact)?.event())?;
             Ok(Own::of_batch(acquisition.restore(rows)?).into())
         },
     }

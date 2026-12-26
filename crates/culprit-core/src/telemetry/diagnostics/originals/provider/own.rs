@@ -15,7 +15,7 @@ use culprit_check_kit::{
 use culprit_model::{EngineId, MeasurementScope, i18n::Message};
 use culprit_protocol::{
     own_incidents::{IncidentFamily, OwnIncident},
-    own_rows::RowView,
+    own_rows::{Lends, RowView},
 };
 use std::{collections::BTreeMap, marker::PhantomData, sync::LazyLock};
 
@@ -83,7 +83,7 @@ type Family<Own> = <Incident<Own> as OwnIncident>::Family;
 impl<Own> Of<Own>
 where
     Own: OwnIncidents<CollectionDescription, Observation>,
-    for<'a> Option<&'a Own>: From<&'a EngineFact>,
+    EngineFact: Lends<Own>,
     Option<Own::Dataset>: From<NativeDataset>,
 {
     fn read(source: &CollectionDescription) -> Option<IncidentRead<'_, Own, CollectionDescription>> {
@@ -96,7 +96,7 @@ where
                 ..
             } => Recorded::Acquisition,
             SourceObservation::Snapshot { header: None, scope: Some(scope), .. } => {
-                Option::<&Own>::from(scope).map_or(Recorded::Other, Recorded::Scope)
+                Lends::<Own>::lend(scope).map_or(Recorded::Other, Recorded::Scope)
             }
             _ => Recorded::Other,
         };
@@ -104,7 +104,7 @@ where
     }
 
     fn view(row: &Observation) -> RowView<'_, Own, Observation> {
-        RowView { own: row.body.engine_fact().and_then(Option::from), row }
+        RowView { own: row.body.engine_fact().and_then(Lends::lend), row }
     }
 
     fn row(record: &TelemetryRecord) -> Option<IncidentRow<'_, Own, Observation>> {
@@ -114,7 +114,7 @@ where
                 source: &row.source,
                 sample: match &row.fact {
                     ReplicationFact::Native(sample) => ReplicaSample::Shared(sample),
-                    ReplicationFact::Engine(fact) => ReplicaSample::Own(Option::<&Own>::from(fact)?),
+                    ReplicationFact::Engine(fact) => ReplicaSample::Own(Lends::<Own>::lend(fact)?),
                 },
             },
             _ => return None,
@@ -125,7 +125,7 @@ where
 impl<Own> IncidentRules for Of<Own>
 where
     Own: OwnIncidents<CollectionDescription, Observation>,
-    for<'a> Option<&'a Own>: From<&'a EngineFact>,
+    EngineFact: Lends<Own>,
     Option<Own::Dataset>: From<NativeDataset>,
     for<'a> Option<&'a Family<Own>>: From<&'a ProviderIncidentSource>,
     for<'a> Option<&'a Incident<Own>>: From<&'a EngineIncident>,

@@ -1,24 +1,17 @@
 //! PostgreSQL and TimescaleDB native facts (`PostgresFact`).
 
-use crate::facts::required::RequiredAnswers;
 use crate::facts::singleton::{is_maintenance, snapshot_field};
-use crate::redact::SourceLabels;
-use crate::telemetry::publication::PreparedNative;
-use culprit_model::MeasurementScope;
 use culprit_model::Result;
-use culprit_model::{DatabaseIdentity, GrammarProfile, NativeIdentity, redact::HiddenValues};
 use culprit_postgres_knowledge::settings::cohort::PostgresSettingsRead;
 use culprit_postgres_knowledge::{
     maintenance_progress::PostgresMaintenanceProgressObservation, retention::RetentionObservation,
 };
-use culprit_protocol::{DefinitionFields, ObservedSourceId, redact::FactShareDisposition};
 
 use culprit_postgres_knowledge::native_failures::log::PostgresLogFailuresSnapshot;
 
 use culprit_postgres_portable::capture::PostgresLogFormat;
 
 use culprit_model::{native_counters::NativeCounterSet, replication::NativeReplicationSample};
-use culprit_protocol::ActivitySnapshotDescription;
 
 use crate::facts::EngineFact;
 use crate::telemetry::*;
@@ -75,64 +68,11 @@ impl From<RetentionObservation> for EngineFact {
     }
 }
 
-impl RequiredAnswers for PostgresFact {
-    fn snapshot_slot(&self) -> Option<(Option<&'static str>, (&str, MeasurementScope))> {
-        Some((None, self.singleton_envelope()?))
-    }
-
-    fn redact_sample(&mut self, grammar: &GrammarProfile) {
-        self.redact_sample(
-            |actor| actor.redact_for_grammar(grammar),
-            |request| request.original.redact_for_grammar(grammar),
-        );
-    }
-
-    fn record_definitions<'a>(&'a self, fields: &mut DefinitionFields<'a, '_>) {
-        self.record_definitions(fields);
-    }
-
-    fn prepare_publication(&self, row: &mut PreparedNative) -> Result<()> {
-        crate::telemetry::publication::prepare_postgres_publication(self, row)
-    }
-
-    fn withdraw_for_sharing(&mut self, _: &mut HiddenValues) -> FactShareDisposition {
-        self.snapshot_disposition()
-    }
-
-    fn redact_for_sharing(
-        &mut self,
-        _: &GrammarProfile,
-        _: &DatabaseIdentity,
-        source: &mut ObservedSourceId,
-        _: &mut SourceLabels,
-    ) -> FactShareDisposition {
-        self.redact_for_sharing(source)
-    }
-
-    fn redact_maintenance_statement(&mut self, redact: &dyn Fn(&mut NativeIdentity)) {
-        self.redact_maintenance_statement(redact);
-    }
-}
-
 /// Connects the owner's facts to host captures, receipts, and public report envelopes.
 pub(super) trait PostgresRecords {
     fn captured_question(&self) -> Option<crate::telemetry::SourceReadQuestion>;
     fn cleanup_observation(&self) -> Option<crate::facts::CleanupObservation<'_>>;
-    fn is_valid_focused_blocking_scope(
-        &self,
-        snapshot: &ActivitySnapshotDescription,
-        result: &ActivityBlockingFocusResult,
-    ) -> bool;
-    fn matches_selection_scope(&self, source: &CollectionDescription, snapshot: &StateSnapshotDescription) -> bool;
     fn native_schedule(&self) -> Option<(&dyn crate::analysis::jobs::NativeSchedule, bool)>;
-    fn scope_database_writable(&self) -> Option<bool>;
-    fn scope_partition_is_consistent(
-        &self,
-        source: &CollectionDescription,
-        snapshot: &StateSnapshotDescription,
-    ) -> bool;
-    fn snapshot_collection(&self, snapshot: &StateSnapshotDescription) -> TelemetryCollection;
-    fn snapshot_scope_covers_request(&self, snapshot: &StateSnapshotDescription) -> bool;
     fn project_unowned_failures(&mut self, disclosure: culprit_model::AdviceDisclosure) -> bool;
 }
 
@@ -154,74 +94,10 @@ impl PostgresRecords for PostgresFact {
         }
     }
 
-    fn is_valid_focused_blocking_scope(
-        &self,
-        snapshot: &ActivitySnapshotDescription,
-        result: &ActivityBlockingFocusResult,
-    ) -> bool {
-        match self {
-            PostgresFact::BlockingMaintenanceProgress(point) => {
-                result.focus.statement_identity.as_ref().is_some_and(|statement| {
-                    point.matches_focused_blocking_waiter(
-                        &snapshot.at,
-                        &snapshot.observed_until,
-                        result.binding,
-                        result.membership,
-                        result.request_end,
-                        &result.focus.target.engine(),
-                        &result.focus.original.key,
-                        statement,
-                        SessionNativeContext::client_database_oid(&result.focus.original),
-                    )
-                })
-            }
-            _ => false,
-        }
-    }
-
-    fn matches_selection_scope(&self, source: &CollectionDescription, snapshot: &StateSnapshotDescription) -> bool {
-        matches!(self, PostgresFact::TimescaleJobsScope { metadata }
-            if snapshot.dataset == SnapshotDataset::Jobs && timescale_metadata_matches_source(metadata, source, snapshot))
-    }
-
     fn native_schedule(&self) -> Option<(&dyn crate::analysis::jobs::NativeSchedule, bool)> {
         match self {
             PostgresFact::TimescaleJobs { snapshot, read_complete } => Some((snapshot.as_ref(), *read_complete)),
             _ => None,
-        }
-    }
-
-    fn scope_database_writable(&self) -> Option<bool> {
-        match self {
-            PostgresFact::TimescaleJobsScope { metadata } => metadata.database_writable,
-            _ => None,
-        }
-    }
-
-    fn scope_partition_is_consistent(
-        &self,
-        source: &CollectionDescription,
-        snapshot: &StateSnapshotDescription,
-    ) -> bool {
-        match self {
-            PostgresFact::TimescaleJobsScope { metadata } => {
-                timescale_metadata_matches_source(metadata, source, snapshot)
-            }
-            _ => false,
-        }
-    }
-
-    fn snapshot_collection(&self, snapshot: &StateSnapshotDescription) -> TelemetryCollection {
-        match self {
-            PostgresFact::TimescaleJobsScope { .. } => TelemetryCollection::Snapshot(SnapshotDataset::Jobs),
-            _ => TelemetryCollection::Snapshot(snapshot.dataset),
-        }
-    }
-
-    fn snapshot_scope_covers_request(&self, snapshot: &StateSnapshotDescription) -> bool {
-        match self {
-            PostgresFact::TimescaleJobsScope { metadata } => timescale_metadata_matches_snapshot(metadata, snapshot),
-            _ => false,
         }
     }
 

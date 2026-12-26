@@ -6,6 +6,7 @@ use culprit_protocol::recipes::{DeclaredReads, Questions};
 use culprit_protocol::scan_sources::{ArchiveSources, OptionalSources, ScanSources};
 
 pub mod facts;
+mod own_answers;
 mod own_rows;
 mod own_scans;
 

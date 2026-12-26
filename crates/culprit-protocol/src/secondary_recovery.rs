@@ -4,10 +4,15 @@ use crate::activity::{ActivityLock, ActivityRequestFocus, RequestPoint, RequestS
 use crate::own_datasets::OwnQuestions;
 use crate::own_rows::{FactOwner, MemberReads};
 use crate::request_work::NativeRequestOrigin;
-use crate::source_read::{QuestionDefinition, ReadAuthority, ReadPolicy, ReadSource, SnapshotQuestion, SnapshotRows};
+use crate::required_answers::ReplacedPart;
+use crate::source_read::{
+    NoSharedResource, QuestionDefinition, ReadAuthority, ReadPolicy, ReadSource, SnapshotQuestion, SnapshotRows,
+    SourceReadExecutionScope,
+};
 use crate::{DiagnosticCaptureRef, DiagnosticEvidenceRef, NativeReadContext, NativeRecordIdentity, TelemetryStream};
 use culprit_model::{
     ActivityKey, NativeActivityIdentity, NativeIdentity, ObservationBounds, Result,
+    error_detail::DeliveryProblem,
     i18n::{Message, ReportText},
     identity::{BlockingRequestState, FocusedRequestBinding, FocusedRequestMembership},
 };
@@ -148,6 +153,29 @@ impl<Endpoint> SecondaryRecoveryPoint<NativeRequestOrigin, Endpoint> {
             before: self.before,
             after: self.after,
         })
+    }
+}
+
+impl<N: RequestSession, L: ActivityLock, Endpoint: RecoveryEndpoint>
+    SecondaryRecoveryPoint<ActivityRequestFocus<RequestPoint<N, L>>, Endpoint>
+{
+    /// Both endpoints must prove the same request and interval before anything of the row is published.
+    pub fn replaced_parts(&self) -> Result<Vec<ReplacedPart>>
+    where
+        ActivityRequestFocus<RequestPoint<N, L>>: Serialize,
+    {
+        let window = self.verified_window().ok_or_else(|| {
+            culprit_model::locate_error!(
+                DeliveryProblem::Integrity.error(),
+                "evidence.worker_projection.secondary_recovery"
+            )
+        })?;
+        let read =
+            SourceReadExecutionScope::<NoSharedResource>::under(ReadAuthority::ReadableSecondary, window.context())?;
+        Ok(vec![
+            ReplacedPart::read_context(read.key()?, window.context()),
+            ReplacedPart::request_focus(window.focus())?,
+        ])
     }
 }
 

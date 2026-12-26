@@ -3,18 +3,35 @@ use super::MysqlFact;
 use crate::{
     capture_dataset::MysqlCaptureDataset, replication_trends::ReplicationCaptureScope, resource_discovery::InstanceRead,
 };
+use culprit_model::Result;
 use culprit_protocol::{
-    DatasetFields, NativeReadContext, StateSnapshotDescription, TelemetryCollection,
-    source_observation::CollectionSource,
+    ActivitySnapshotDescription, CollectionSubject, DatasetFields, NativeReadContext, StateSnapshotDescription,
+    TelemetryCollection,
+    activity::{
+        ActivityBlockingFocusResult, ActivityFocusSource, ActivityLock, ActivityRequestFocus, RequestPoint,
+        RequestSession,
+    },
+    collection_selection::Selected,
+    source_observation::{ActivityScope, CollectionSource, ScopeProof, SnapshotProof},
 };
 
 type Snapshot<D> = StateSnapshotDescription<DatasetFields<D>>;
 
-impl<Row, Read, Focus> MysqlFact<Row, Read, Focus> {
-    pub fn snapshot_collection<D: From<MysqlCaptureDataset> + Copy>(
-        &self,
-        snapshot: &Snapshot<D>,
-    ) -> TelemetryCollection<DatasetFields<D>> {
+impl<D: From<MysqlCaptureDataset> + Copy + PartialEq, Row, Read, Focus> SnapshotProof<DatasetFields<D>>
+    for MysqlFact<Row, Read, Focus>
+{
+    fn scope_database_writable(&self) -> Option<bool> {
+        match self {
+            Self::MysqlEventsScope { metadata } => Some(metadata.database_writable),
+            _ => None,
+        }
+    }
+
+    fn investigation_database_writable(&self, _: bool) -> Option<Option<bool>> {
+        None
+    }
+
+    fn snapshot_collection(&self, snapshot: &Snapshot<D>) -> TelemetryCollection<DatasetFields<D>> {
         TelemetryCollection::Snapshot(match self {
             Self::MysqlEventsScope { .. } => DatasetFields::Jobs,
             Self::GroupReplicationScope { .. } => InstanceRead::GroupReplication.dataset(),
@@ -23,34 +40,78 @@ impl<Row, Read, Focus> MysqlFact<Row, Read, Focus> {
         })
     }
 
-    pub fn scope_database_writable(&self) -> Option<bool> {
-        match self {
-            Self::MysqlEventsScope { metadata } => Some(metadata.database_writable),
-            _ => None,
-        }
+    fn scope_focus_key(&self) -> Result<Option<String>> {
+        Ok(None)
     }
 
-    pub fn snapshot_scope_covers_request<D: From<MysqlCaptureDataset> + PartialEq>(
-        &self,
-        snapshot: &Snapshot<D>,
-    ) -> bool {
+    fn snapshot_scope_covers_request(&self, snapshot: &Snapshot<D>) -> bool {
         match self {
             Self::MysqlEventsScope { metadata } => metadata.matches_snapshot(snapshot),
             _ => self.replication_scope(snapshot).is_some_and(|scope| scope.covers_snapshot(snapshot)),
         }
     }
+}
 
-    pub fn matches_selection_scope<D: From<MysqlCaptureDataset> + PartialEq>(
-        &self,
-        source: &impl CollectionSource,
-        snapshot: &Snapshot<D>,
-    ) -> bool {
+impl<D, Source, Row, Read, Request> ScopeProof<DatasetFields<D>, Source, Request>
+    for MysqlFact<Row, Read, ActivityBlockingFocusResult<Request>>
+where
+    D: From<MysqlCaptureDataset> + PartialEq,
+    Source: CollectionSource,
+{
+    fn scope_partition_is_consistent(&self, source: &Source, snapshot: &Snapshot<D>) -> bool {
         match self {
             Self::MysqlEventsScope { metadata } => metadata.source_context(source, snapshot).is_some(),
             _ => self.replication_capture(source, snapshot).is_some(),
         }
     }
 
+    fn matches_selection_scope(
+        &self,
+        source: &Source,
+        snapshot: &Snapshot<D>,
+        _: &CollectionSubject,
+        selected: Selected<'_, Request, Self>,
+    ) -> bool {
+        matches!(selected, Selected::Everything) && self.scope_partition_is_consistent(source, snapshot)
+    }
+
+    fn scope_activity_focus(&self) -> Option<&ActivityRequestFocus<Request>> {
+        self.metadata_lock_context().map(|context| &context.request.focus)
+    }
+}
+
+/// Only a read of everybody who waits for the same metadata lock records whom it asked about.
+impl<N: RequestSession, L: ActivityLock, Row, Read> ActivityScope<ActivityBlockingFocusResult<RequestPoint<N, L>>>
+    for MysqlFact<Row, Read, ActivityBlockingFocusResult<RequestPoint<N, L>>>
+{
+    type Row = RequestPoint<N, L>;
+
+    fn accepts_activity_row(&self, row: &Self::Row) -> bool {
+        self.metadata_lock_context().is_some_and(|context| context.accepts_row(row))
+    }
+
+    fn is_valid_activity_source_read_header(&self, snapshot: &ActivitySnapshotDescription) -> bool {
+        self.metadata_lock_context().is_some_and(|context| context.is_valid_header(snapshot))
+    }
+
+    fn accepts_activity_source(
+        &self,
+        source: &impl ActivityFocusSource,
+        snapshot: &ActivitySnapshotDescription,
+    ) -> bool {
+        self.metadata_lock_context().is_some_and(|context| context.is_valid_source(source, snapshot))
+    }
+
+    fn is_valid_focused_blocking_scope(
+        &self,
+        _: &ActivitySnapshotDescription,
+        _: &ActivityBlockingFocusResult<Self::Row>,
+    ) -> bool {
+        false
+    }
+}
+
+impl<Row, Read, Focus> MysqlFact<Row, Read, Focus> {
     fn replication_scope<'a, D>(&'a self, snapshot: &'a Snapshot<D>) -> Option<ReplicationCaptureScope<'a>> {
         Some(match self {
             Self::GroupReplicationScope { metadata } => ReplicationCaptureScope::Group(metadata, &snapshot.sources),
@@ -107,3 +168,6 @@ impl<Row, Read, Focus> MysqlFact<Row, Read, Focus> {
         }
     }
 }
+
+#[cfg(test)]
+mod tests;

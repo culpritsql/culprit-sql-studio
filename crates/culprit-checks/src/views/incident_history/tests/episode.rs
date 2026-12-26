@@ -1,13 +1,12 @@
 //! An episode of an engine that keeps a waiting session as its evidence and asks no follow-up questions of its own.
 use crate::views::incident_history::{Guidance, NativeLinks, ReportedEpisode};
 use culprit_check_kit::test_support::profile::ID;
-use culprit_model::identity::SharedResourceIdentity;
 use culprit_model::{
     ActivityKey, DatabaseIdentity, EngineId, MeasurementScope, NativeActivityIdentity, Result, UtcInstant,
     i18n::Message, message, plan::digest, workload::family::StatementId,
 };
 use culprit_protocol::{
-    ActivityPopulation, CheckpointEpisode, CollectionTarget, DatasetFields, DiagnosticEvidenceRef, NativeReadContext,
+    ActivityPopulation, CheckpointEpisode, CollectionTarget, DatasetFields, DiagnosticEvidenceRef,
     NativeRecordIdentity, REPRESENTATION_VERSION, SourcePartition, TelemetryStream, batch_id,
     diagnostic_revision::{
         DiagnosticInvestigationOutcome, DiagnosticReferences, DiagnosticRevision, EpisodeHistory, FocusIntent,
@@ -17,7 +16,7 @@ use culprit_protocol::{
     diagnostic_scope::{DiagnosticPeriod, DiagnosticPopulation, DiagnosticScope, DiagnosticSource},
     replication_pressure::ReplicationMeasurement,
     source_read::{
-        ObservationOrdinal, QuestionDefinition, ReadAnswer, ReadFocus, ReadQuestion, SelectedRead, SharedReadAuthority,
+        NoSharedResource, ObservationOrdinal, QuestionDefinition, ReadAnswer, ReadFocus, ReadQuestion, SelectedRead,
         SourceReadStages,
     },
 };
@@ -59,26 +58,9 @@ impl ReplicationMeasurement for Never {
         match self {}
     }
 }
-impl SharedReadAuthority for Never {
-    fn accepts_target(_: &SharedResourceIdentity) -> bool {
-        false
-    }
-    fn from_context(_: &NativeReadContext) -> Result<Self> {
-        unreachable!()
-    }
-    fn is_valid(&self) -> bool {
-        match *self {}
-    }
-    fn target(&self) -> &SharedResourceIdentity {
-        match *self {}
-    }
-    fn partition(&self) -> &SourcePartition {
-        match *self {}
-    }
-}
 impl ReadQuestion for Never {
     type Dataset = DatasetFields<Never>;
-    type SharedAuthority = Never;
+    type SharedAuthority = NoSharedResource;
     fn admission_owner(&self) -> Option<EngineId> {
         match *self {}
     }

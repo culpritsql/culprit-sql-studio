@@ -29,6 +29,28 @@ pub trait SharedReadAuthority: Sized + PartialEq {
     }
 }
 
+/// For a read that can only run on one member. No shared resource answers it.
+#[derive(Serialize, PartialEq)]
+pub enum NoSharedResource {}
+
+impl SharedReadAuthority for NoSharedResource {
+    fn accepts_target(_: &SharedResourceIdentity) -> bool {
+        false
+    }
+    fn from_context(_: &NativeReadContext) -> Result<Self> {
+        Err(culprit_model::locate_error!(invalid_page()))
+    }
+    fn is_valid(&self) -> bool {
+        match *self {}
+    }
+    fn target(&self) -> &SharedResourceIdentity {
+        match *self {}
+    }
+    fn partition(&self) -> &SourcePartition {
+        match *self {}
+    }
+}
+
 /// Closed native authority choices. Adding a question never weakens another family's identity requirement.
 #[derive(Serialize, Deserialize, TS, Clone, Debug, PartialEq, Eq)]
 #[serde(tag = "kind", content = "scope", rename_all = "kebab-case", deny_unknown_fields)]
@@ -71,7 +93,12 @@ impl<Shared: SharedReadAuthority> SourceReadExecutionScope<Shared> {
         if !Self::supports_target(question, &context.target) {
             return Err(culprit_model::locate_error!(invalid_page()));
         }
-        match question.policy().authority {
+        Self::under(question.policy().authority, context)
+    }
+
+    /// The scope of a read that ran, for an engine that knows what its own question needs.
+    pub fn under(authority: ReadAuthority, context: &NativeReadContext) -> Result<Self> {
+        match authority {
             ReadAuthority::LocalOrShared if matches!(context.target, CollectionTarget::Shared(_)) => {
                 Shared::from_context(context).map(Self::Shared)
             }
@@ -168,30 +195,11 @@ mod tests {
 
     #[derive(Clone, Copy, PartialEq, Eq)]
     struct Question(ReadAuthority);
-    #[derive(PartialEq)]
-    enum NoPool {}
-    type Scope = SourceReadExecutionScope<NoPool>;
+    type Scope = SourceReadExecutionScope<NoSharedResource>;
 
-    impl SharedReadAuthority for NoPool {
-        fn accepts_target(_: &SharedResourceIdentity) -> bool {
-            false
-        }
-        fn from_context(_: &NativeReadContext) -> Result<Self> {
-            unreachable!()
-        }
-        fn is_valid(&self) -> bool {
-            match *self {}
-        }
-        fn target(&self) -> &SharedResourceIdentity {
-            match *self {}
-        }
-        fn partition(&self) -> &SourcePartition {
-            match *self {}
-        }
-    }
     impl ReadQuestion for Question {
         type Dataset = ();
-        type SharedAuthority = NoPool;
+        type SharedAuthority = NoSharedResource;
         fn admission_owner(&self) -> Option<EngineId> {
             Some(ENGINE)
         }

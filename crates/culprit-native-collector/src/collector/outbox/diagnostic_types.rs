@@ -6,7 +6,7 @@ use culprit_core::telemetry::*;
 use culprit_model::error_detail::OutboxProblem;
 use culprit_model::locate_error;
 use culprit_model::{Error, Result};
-use culprit_protocol::{CollectionTarget, DiagnosticCaptureRef, DiagnosticEvidenceRef};
+use culprit_protocol::{CollectionTarget, DiagnosticCaptureRef, DiagnosticEvidenceRef, source_observation::ScopeProof};
 use std::collections::BTreeMap;
 
 #[derive(Clone, Debug)]

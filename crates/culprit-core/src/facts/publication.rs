@@ -1,7 +1,9 @@
-use super::{EngineFact, ask, required::RequiredAnswers};
+use super::{EngineFact, ask};
+use crate::redact::SourceLabels;
 use crate::telemetry::{ActivityCaptureHeader, SourceObservation, SourceReadExecutionScope, publication};
 use culprit_model::error_detail::DeliveryProblem;
 use culprit_model::{Result, locate_error};
+use culprit_protocol::required_answers::{ReplacedPart, RequiredAnswers};
 use publication::serialize;
 use serde_json::Value;
 
@@ -43,7 +45,7 @@ impl EngineFact {
         }
     }
 
-    pub(crate) fn prepare_publication(&self, row: &mut publication::PreparedNative) -> Result<()> {
-        ask!(every, self, |fact| RequiredAnswers::prepare_publication(fact, row))
+    pub(crate) fn replaced_parts(&self) -> Result<Vec<ReplacedPart>> {
+        ask!(every, self, |fact| RequiredAnswers::<SourceLabels>::replaced_parts(fact))
     }
 }

@@ -2,14 +2,17 @@
 
 use super::{RowSource, SharedBody, StoredRow};
 use crate::{
-    CaptureExport, CollectionTarget, DatasetFields, ExportedRecord, NativeReadContext, NativeRecordIdentity,
-    ObservedSample, ObservedSourceId, RetainedRecord, SourcePartition, StateSnapshotDescription, TelemetryStream,
+    ActivitySnapshotDescription, CaptureExport, CollectionTarget, DatasetFields, ExportedRecord, NativeReadContext,
+    NativeRecordIdentity, ObservedSample, ObservedSourceId, RetainedRecord, SourcePartition, StateSnapshotDescription,
+    TelemetryStream,
+    activity::{ActivityFocusSource, OriginalActivity},
     captured_snapshot::{CapturedPopulation, CapturedSource, CapturedStreamRows, OperationalSource},
+    redact::ShareRows,
     source_observation::CollectionSource,
 };
 use culprit_model::{
     CaptureIdentity, Engine, EngineId, EngineOwners, MeasurementScope, NativeIdentity, OwnerVisitor, OwnerWalkResult,
-    Result, SourceContinuity,
+    Result, SourceContinuity, SourceOutcome,
 };
 use serde::{Serialize, Serializer};
 use std::{convert::Infallible, marker::PhantomData};
@@ -78,6 +81,16 @@ impl<D> CollectionSource for SavedRead<D> {
     }
     fn partition_is_consistent(&self) -> bool {
         true
+    }
+}
+
+/// It followed nobody.
+impl<D> ActivityFocusSource for SavedRead<D> {
+    fn activity_snapshot(&self) -> Option<&ActivitySnapshotDescription> {
+        None
+    }
+    fn original_activity(&self) -> Option<OriginalActivity<'_>> {
+        None
     }
 }
 
@@ -179,4 +192,15 @@ impl<D: Clone + PartialEq> RetainedRecord for NeverExported<D> {
     fn validate_retained(&self, _: &SavedRead<D>) -> Result<()> {
         match self.0 {}
     }
+}
+
+/// A host without rows of its own.
+pub struct NoRows;
+
+impl ShareRows for NoRows {
+    type Row = Infallible;
+    fn observation(&mut self, row: &mut Infallible) {
+        match *row {}
+    }
+    fn outcome(&mut self, _: &mut SourceOutcome) {}
 }

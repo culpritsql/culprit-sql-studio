@@ -12,10 +12,9 @@ use culprit_mssql_portable::reports::{columnstore::MssqlColumnstoreTarget, full_
 use culprit_mssql_portable::capture::MssqlDataset;
 
 use culprit_mssql_portable::plan::MssqlObjectIdentity;
-use culprit_protocol::{CollectionSubject, DiagnosticCaptureRef, NativeReadContext};
+use culprit_protocol::{DiagnosticCaptureRef, NativeReadContext};
 
 use super::MssqlFact;
-use crate::facts::EngineFact;
 use crate::telemetry::*;
 
 impl From<culprit_mssql::query_store::fragment::QueryStoreFragment> for TelemetryRecord {
@@ -24,74 +23,6 @@ impl From<culprit_mssql::query_store::fragment::QueryStoreFragment> for Telemetr
         match fragment {
             QueryStoreFragment::QueryRuntime(row) => Self::QueryRuntime(row),
             QueryStoreFragment::QueryWaits(row) => Self::QueryWaits(row),
-        }
-    }
-}
-
-pub(crate) trait MssqlCaptureFact {
-    fn scope_partition_is_consistent(
-        &self,
-        source: &CollectionDescription,
-        snapshot: &StateSnapshotDescription,
-    ) -> bool;
-    fn matches_selection_scope(
-        &self,
-        source: &CollectionDescription,
-        snapshot: &StateSnapshotDescription,
-        subject: &CollectionSubject,
-        input: Option<&SnapshotInput>,
-    ) -> bool;
-}
-
-impl MssqlCaptureFact for MssqlFact {
-    fn scope_partition_is_consistent(
-        &self,
-        source: &CollectionDescription,
-        snapshot: &StateSnapshotDescription,
-    ) -> bool {
-        match self {
-            Self::MssqlPoolCurrentScope { .. } => {
-                mssql_pool_current_authority(source).is_ok_and(|authority| authority.is_some())
-            }
-            Self::SuspectPagesScope { .. } => suspect_page_context(source).is_ok(),
-            Self::DatabasePerformanceCountersScope { .. } => database_performance_context(source).is_ok(),
-            Self::BackupHistoryScope { .. }
-            | Self::TableMemoryScope { .. }
-            | Self::ColumnstoreRowgroupsScope { .. }
-            | Self::FullTextPopulationsScope { .. } => source.selected_mssql_read().is_ok(),
-            Self::MssqlAgentJobsScope { metadata } => agent_metadata_matches_source(metadata, source, snapshot),
-            Self::MssqlPoolSettingsScope { .. } => {
-                mssql_pool_settings_membership(source).is_ok() && source.is_partition_qualified()
-            }
-            Self::MssqlReplicationScope { .. } => {
-                source.replication_topology_scope().is_ok() && source.is_partition_qualified()
-            }
-            _ => self.focused_partition_is_consistent(source, snapshot),
-        }
-    }
-
-    fn matches_selection_scope(
-        &self,
-        source: &CollectionDescription,
-        snapshot: &StateSnapshotDescription,
-        subject: &CollectionSubject,
-        input: Option<&SnapshotInput>,
-    ) -> bool {
-        if !self.snapshot_scope_covers_request(snapshot) {
-            return false;
-        }
-        match input {
-            Some(SnapshotInput::Focused { focus, partition }) => {
-                self.matches_focused_selection(source, subject, focus, partition.as_ref())
-            }
-            Some(SnapshotInput::Target(target)) => {
-                let EngineFact::Mssql(selected) = target.as_ref() else { return false };
-                self.matches_target_selection(source, snapshot, subject, selected)
-            }
-            Some(SnapshotInput::Source(selected)) => self.matches_source_selection(Some(selected)),
-            None => self.matches_source_selection(None),
-            // Only a catalog is read in parts, and a catalog has no scope of its own.
-            Some(SnapshotInput::After(_)) => false,
         }
     }
 }

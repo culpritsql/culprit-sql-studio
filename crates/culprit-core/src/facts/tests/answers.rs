@@ -6,7 +6,7 @@ use crate::telemetry::SourceReadQuestion;
 use crate::{CommitPipelineFact, Observation, ObservationBody, SnapshotDraft};
 use culprit_model::{FileKind, identity::BlockingRequestState};
 use culprit_portable_roster::engine_ids;
-use culprit_protocol::source_observation::ReadScope;
+use culprit_protocol::source_observation::{ReadScope, ScopeProof};
 use culprit_sqlite_knowledge::evidence::SqliteFact;
 use serde_json::{Value, json};
 

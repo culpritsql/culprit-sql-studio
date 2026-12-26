@@ -4,8 +4,8 @@ use culprit_model::redact::{redact_counter_set, redact_identity, redact_resource
 use culprit_model::resources::{ConnectionOutcomeObservation, ConnectionOutcomeProfile};
 use culprit_model::time::canonical_time;
 use culprit_model::{
-    DatabaseIdentity, GrammarProfile, NativeQueryIdentity, REDACTED_PLACEHOLDER, Result, StateSourceCoverage,
-    error_detail::CollectionStop, hide_secrets,
+    DatabaseIdentity, GrammarProfile, NativeQueryIdentity, REDACTED_PLACEHOLDER, Result, SourceOutcome,
+    StateSourceCoverage, error_detail::CollectionStop, hide_secrets,
 };
 
 use crate::connection_outcomes::ConnectionOutcomeRead;
@@ -138,6 +138,8 @@ fn public_connection_property(
 pub trait ShareRows {
     type Row;
     fn observation(&mut self, row: &mut Self::Row);
+    /// The name of a source, and why it has no answer.
+    fn outcome(&mut self, source: &mut SourceOutcome);
 }
 
 pub fn redact_wait_counters<Authority: crate::wait_semantics::snapshot::WaitCounterAuthority>(

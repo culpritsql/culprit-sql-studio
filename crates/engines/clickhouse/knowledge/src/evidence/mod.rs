@@ -15,6 +15,8 @@ pub use execution_pressure::{
     ClickHousePressureEvent, MIN_PRESSURE_EXECUTION_MS,
 };
 mod fact;
+#[cfg(test)]
+pub(crate) use fact::tests::request_work;
 pub use fact::{CapturedFact, ClickhouseFact};
 mod acquisition;
 pub use acquisition::ClickHouseAcquisition;

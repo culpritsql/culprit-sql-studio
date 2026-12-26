@@ -28,7 +28,7 @@ POLICIES = "crates/engines/{}/portable/src"
 POLICY_FILES = ("advice_fragments.rs", "brief_rules.rs", "dialect.rs", "plan/redaction.rs", "profile.rs", "query_log.rs")
 NAMES = {'id: "sqlite"': 'id: "seventh"', ' label: "SQLite"': ' label: "Seventh"', 'debug_name: "Sqlite"': 'debug_name: "Seventh"'}
 # What a new engine may cost in shared files. A number here only goes down.
-TARGET = {"Core registry line": 1, "roster row": 1, "module line": 2, "dependency line": 2, "feature line": 2}
+TARGET = {"Core registry line": 1, "roster row": 1, "module line": 1, "dependency line": 2, "feature line": 2}
 
 
 class Edit(NamedTuple):
@@ -62,7 +62,6 @@ fact = "facts::SeventhFact"
 over = []
 answers = []
 """),
-    Edit("module line", "crates/culprit-core/src/facts/mod.rs", "\npub mod sqlite;\n", "mod seventh;\n"),
     Edit("module line", "crates/culprit-core/src/engines/mod.rs", "\nmod postgres_family;\n", "mod seventh;\n"),
     Edit("dependency line", "crates/culprit-core/Cargo.toml", "\n[dependencies]\n",
          'culprit-seventh-knowledge = { path = "../engines/seventh/knowledge" }\n'),

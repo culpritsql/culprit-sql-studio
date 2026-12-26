@@ -9,8 +9,9 @@ use crate::telemetry::valid_key;
 
 use culprit_protocol::collector_diagnostics::WholePoll;
 use culprit_protocol::own_recipes::RecipeRules;
-use culprit_protocol::recipes::RecipeSelection;
+use culprit_mssql_portable::capture::MssqlFocusedRecipeKind;
 use culprit_protocol::{CollectionSubject, RecipePurpose};
+use culprit_protocol::{collection_selection::SelectionTarget, recipes::RecipeSelection};
 
 pub type RecipeCostReceipt =
     culprit_protocol::recipes::RecipeCostReceipt<RecipeSelector, RecipeCostScope, ReadWorkMetrics>;

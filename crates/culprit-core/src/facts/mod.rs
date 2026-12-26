@@ -23,30 +23,28 @@ pub mod recorded;
 mod singleton;
 pub mod sqlite;
 
-use culprit_protocol::collection_selection::SelectionTarget;
 use culprit_protocol::source_observation::SampleScope;
 use culprit_protocol::source_read::ReadQuestion;
 pub(crate) use singleton::validate_snapshot_facts;
 pub mod yugabyte;
 
+use crate::redact::SourceLabels;
 use crate::telemetry::MssqlFocusFact;
-use clickhouse::CaptureEnvelope;
 pub(crate) use clickhouse::ClickHouseInvestigationSelection;
 use culprit_check_kit::{
     incident_limit::{Extent, FailureWeight},
     sections::failures::RecordedFailure,
 };
 use culprit_mssql::diagnostic_signal::original::MssqlOriginalCondition;
-use culprit_mssql::resources::history::scope::ScopedHistory;
 use culprit_protocol::redact::FactShareDisposition;
+use culprit_protocol::required_answers::RequiredAnswers;
 use culprit_protocol::{CollectionStop, SampleHistoryHeader};
 pub use mssql::MssqlFact;
-use mssql::{MssqlCaptureFact, MssqlHostFact, MssqlReportFact};
+use mssql::{MssqlHostFact, MssqlReportFact};
 pub use mysql::MysqlFact;
 use mysql::MysqlRecords;
 pub use postgres::PostgresFact;
 use postgres::PostgresRecords;
-use required::RequiredAnswers;
 
 use serde::{Deserialize, Serialize};
 use ts_rs::TS;
@@ -213,12 +211,12 @@ impl EngineFact {
     }
 
     pub(crate) fn redact_sample(&mut self, grammar: &culprit_model::GrammarProfile) {
-        ask!(every, self, |fact| RequiredAnswers::redact_sample(fact, grammar))
+        ask!(every, self, |fact| RequiredAnswers::<SourceLabels>::redact_sample(fact, grammar))
     }
 
     pub(crate) fn definition_fields(&self, prefix: &str) -> Vec<DefinitionReference<'_>> {
         let mut fields = culprit_protocol::DefinitionFields::new(prefix);
-        ask!(every, self, |fact| RequiredAnswers::record_definitions(fact, &mut fields));
+        ask!(every, self, |fact| RequiredAnswers::<SourceLabels>::record_definitions(fact, &mut fields));
         fields.into_references()
     }
 
@@ -282,7 +280,7 @@ impl EngineFact {
     /// engines can supply a schedule, failure log or maintenance read, but the
     /// snapshot has just one place for each of those assessments.
     fn snapshot_binding(&self) -> Option<(NativeSlot, &str, culprit_model::MeasurementScope)> {
-        let (part, (source, scope)) = ask!(every, self, |fact| RequiredAnswers::snapshot_slot(fact))?;
+        let (part, (source, scope)) = ask!(every, self, |fact| RequiredAnswers::<SourceLabels>::snapshot_slot(fact))?;
         let slot = if self.is_jobs_fact() {
             NativeSlot::Jobs
         } else if self.is_native_failures_fact() {
@@ -305,53 +303,14 @@ impl EngineFact {
         header: &SampleHistoryHeader,
         row: &crate::telemetry::ResourceMeasurement,
     ) -> bool {
-        matches!(self.source_history(source, header), Some(ScopedHistory::Readable(reader))
-            if reader.accepts_point(row))
-    }
-
-    pub fn scope_activity_focus(&self) -> Option<&crate::telemetry::ActivityRequestFocus> {
-        match self {
-            Self::Mssql(fact) => fact.scope_activity_focus(),
-            Self::Mysql(fact) => fact.scope_activity_focus(),
-            // Its scopes aren't about one request.
-            _ => None,
-        }
-    }
-
-    pub(crate) fn scope_partition_is_consistent(
-        &self,
-        source: &crate::telemetry::CollectionDescription,
-        snapshot: &crate::telemetry::StateSnapshotDescription,
-    ) -> bool {
-        match self {
-            Self::Mssql(fact) => fact.scope_partition_is_consistent(source, snapshot),
-            Self::Postgres(fact) => fact.scope_partition_is_consistent(source, snapshot),
-            Self::Mysql(fact) => fact.matches_selection_scope(source, snapshot),
-            Self::Clickhouse(fact) => fact.scope_partition_is_consistent(source, snapshot),
-            // A refusal: an engine that doesn't answer has no capture with such a scope.
-            _ => false,
-        }
-    }
-
-    pub(crate) fn selection_recipe_kind(
-        &self,
-        dataset: crate::telemetry::SnapshotDataset,
-    ) -> Option<crate::telemetry::FocusedRecipeKind> {
-        match self {
-            Self::Mssql(fact) => fact
-                .selection_recipe_kind(dataset.try_map_native(crate::telemetry::NativeDataset::mssql)?)
-                .map(crate::telemetry::FocusedRecipeKind::Mssql),
-            Self::Clickhouse(fact) => fact.selection_recipe_kind(dataset),
-            // A refusal: without a recipe the request isn't read.
-            _ => None,
-        }
+        self.source_history(source, header).is_some() && ask!(investigations, self, |own| own.history_holds(row), false)
     }
 
     pub(crate) fn withdraw_for_sharing(
         &mut self,
         hidden: &mut culprit_model::redact::HiddenValues,
     ) -> FactShareDisposition {
-        ask!(every, self, |fact| RequiredAnswers::withdraw_for_sharing(fact, hidden))
+        ask!(every, self, |fact| RequiredAnswers::<SourceLabels>::withdraw_for_sharing(fact, hidden))
     }
 
     pub(crate) fn redact_for_sharing(
@@ -359,9 +318,11 @@ impl EngineFact {
         grammar: &culprit_model::dialect::grammar::GrammarProfile,
         database: &culprit_model::DatabaseIdentity,
         obs_source: &mut culprit_protocol::ObservedSourceId,
-        sources: &mut crate::redact::SourceLabels,
+        sources: &mut SourceLabels,
     ) -> FactShareDisposition {
-        ask!(every, self, |fact| RequiredAnswers::redact_for_sharing(fact, grammar, database, obs_source, sources))
+        ask!(every, self, |fact| RequiredAnswers::<SourceLabels>::redact_for_sharing(
+            fact, grammar, database, obs_source, sources
+        ))
     }
 
     pub(crate) fn redact_replication_for_sharing(&mut self) -> culprit_model::error::Result<()> {
@@ -392,32 +353,26 @@ impl EngineFact {
         profile: Option<crate::telemetry::CurrentRequestWorkProfile>,
         result: &crate::telemetry::FocusedRequestResult,
     ) -> bool {
-        use crate::telemetry::CurrentRequestWorkProfile as Profile;
         if self.engine() != context.target.engine() {
             return false;
         }
-        match (profile, self) {
-            (Some(Profile::MssqlRequest), Self::Mssql(fact)) => {
-                fact.current_request_work().is_some_and(|point| result.matches_work(context, point))
-            }
-            (Some(Profile::PostgresCopy), Self::Postgres(fact)) => {
-                fact.current_request_work().is_some_and(|point| result.matches_work(context, point))
-            }
-            (Some(Profile::MysqlStatementEvent), Self::Mysql(fact)) => {
-                fact.current_request_work().is_some_and(|point| result.matches_work(context, point))
-            }
-            (Some(Profile::ClickHouseProcess), Self::Clickhouse(fact)) => {
-                fact.current_request_work().is_some_and(|point| result.matches_work(context, point))
-            }
-            (None, Self::Postgres(fact)) => fact.maintenance_point().is_some_and(|point| {
-                point.work.matches_source(source)
-                    && result.matches_point(context, &point.actor, point.statement.as_ref(), &point.observed_at)
-            }),
-            (None, Self::Yugabyte(fact)) => fact.maintenance_point().is_some_and(|point| {
-                result.matches_point(context, &point.actor, point.statement.as_ref(), &point.observed_at)
-            }),
-            // A refusal: another engine's profile, or work that nobody follows.
-            _ => false,
+        match profile {
+            // Each engine follows a running request in one way of its own.
+            Some(profile) if profile.engine() == self.engine() => ask!(
+                request_work,
+                self,
+                |own| own.current_request_work().is_some_and(|point| result.matches_work(context, point)),
+                false
+            ),
+            Some(_) => false,
+            None => ask!(
+                maintenance,
+                self,
+                |own| own.maintenance_point_from(source).is_some_and(|point| {
+                    result.matches_point(context, &point.actor, point.statement.as_ref(), &point.observed_at)
+                }),
+                false
+            ),
         }
     }
 
@@ -425,14 +380,14 @@ impl EngineFact {
         &mut self,
         redact_fn: &dyn Fn(&mut culprit_model::identity::NativeIdentity),
     ) {
-        ask!(every, self, |fact| RequiredAnswers::redact_maintenance_statement(fact, redact_fn))
+        ask!(every, self, |fact| RequiredAnswers::<SourceLabels>::redact_maintenance_statement(fact, redact_fn))
     }
 
     pub(crate) fn redact_maintenance_progress_for_sharing(
         &mut self,
         source: &str,
         grammar: &culprit_model::dialect::grammar::GrammarProfile,
-        labels: &mut crate::redact::SourceLabels,
+        labels: &mut SourceLabels,
     ) -> culprit_model::error::Result<()> {
         let Some(read) = self.maintenance_progress_mut() else {
             return Ok(());
@@ -549,7 +504,6 @@ impl crate::telemetry::SourceReadQuestion {
 }
 
 mod report_projection;
-mod required;
 pub(crate) use report_projection::CleanupObservation;
 
 impl EngineFact {
@@ -647,32 +601,6 @@ impl EngineFact {
 }
 
 mod publication;
-
-impl SelectionTarget<crate::telemetry::ActivityObservation> for EngineFact {
-    type Dataset = crate::telemetry::NativeDataset;
-    fn is_valid_snapshot_selection(
-        &self,
-        subject: &culprit_protocol::CollectionSubject,
-        dataset: crate::telemetry::SnapshotDataset,
-    ) -> bool {
-        match self {
-            Self::Mssql(fact) => dataset
-                .try_map_native(crate::telemetry::NativeDataset::mssql)
-                .is_some_and(|dataset| fact.is_valid_snapshot_selection(subject, dataset)),
-            Self::Clickhouse(fact) => fact.is_valid_snapshot_selection(subject, dataset),
-            // A refusal: an engine that doesn't answer has nothing to select.
-            _ => false,
-        }
-    }
-
-    fn selection_activity_focus(&self) -> Option<&crate::telemetry::ActivityRequestFocus> {
-        ask!(investigations, self, |fact| fact.selection_activity_focus(), None)
-    }
-
-    fn selection_requires_authenticated_parent(&self) -> bool {
-        ask!(investigations, self, |fact| fact.selection_requires_authenticated_parent(), false)
-    }
-}
 
 impl EngineFact {
     /// Verify and project an unowned offline native-failures batch (`PostgresLog` or `ExtendedEvents`) for display.

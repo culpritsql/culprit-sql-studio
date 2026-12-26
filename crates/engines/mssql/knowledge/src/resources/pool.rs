@@ -128,6 +128,17 @@ pub struct MssqlPoolCurrentAuthority {
     pub native: Option<Box<MssqlPoolNativeAuthority>>,
 }
 impl MssqlPoolCurrentAuthority {
+    /// Whether the capture is the read of this pool.
+    pub fn fits_capture<D: From<crate::dataset::MssqlDataset> + PartialEq>(
+        &self,
+        source: &impl culprit_protocol::source_observation::CollectionSource,
+        snapshot: &culprit_protocol::StateSnapshotDescription<culprit_protocol::DatasetFields<D>>,
+    ) -> bool {
+        let (target, partition) = source.target_partition();
+        self.matches_original(target, source.source_name(), partition, source.continuity())
+            && self.matches_snapshot(snapshot)
+    }
+
     pub fn matches_snapshot<D: From<crate::dataset::MssqlDataset> + PartialEq>(
         &self,
         snapshot: &culprit_protocol::StateSnapshotDescription<culprit_protocol::DatasetFields<D>>,
@@ -288,6 +299,40 @@ mod tests {
         other.native = NativeIdentity::new("another pool");
         let other = CollectionTarget::Shared(other);
         assert!(!accepted(&other, MSSQL_POOL_CURRENT_SOURCE, &SourcePartition::Target));
+    }
+
+    /// A capture has the waits of this pool only if its target and its snapshot both say so.
+    #[test]
+    fn a_capture_of_another_pool_or_dataset_isnt_the_read_of_this_one() {
+        use crate::dataset::MssqlDataset;
+        use culprit_protocol::{DatasetFields, StateSnapshotDescription, own_rows::test_support::SavedRead};
+
+        let authority = authority();
+        let capture = SavedRead::<MssqlDataset> {
+            target: CollectionTarget::Shared(authority.before.pool.clone()),
+            partition: SourcePartition::Target,
+            source: MSSQL_POOL_CURRENT_SOURCE.into(),
+            snapshot: StateSnapshotDescription {
+                dataset: authority.snapshot_dataset(),
+                observed_from: "2026-01-01T00:00:00.5Z".into(),
+                observed_until: "2026-01-01T00:00:01Z".into(),
+                records: 0,
+                sources: vec![StateSourceCoverage::observed(crate::read_sources::activity::WAITS.id.into(), 0, true)],
+            },
+            continuity: SourceContinuity::Unverified,
+            bare: false,
+        };
+        let fits = |capture: &SavedRead<MssqlDataset>| authority.fits_capture(capture, &capture.snapshot);
+        assert!(fits(&capture));
+        let mut other = capture.clone();
+        other.target = CollectionTarget::Shared(SharedResourceIdentity {
+            native: NativeIdentity::new("another pool"),
+            ..authority.before.pool.clone()
+        });
+        assert!(!fits(&other));
+        let mut other = capture;
+        other.snapshot.dataset = DatasetFields::Jobs;
+        assert!(!fits(&other));
     }
 
     #[test]

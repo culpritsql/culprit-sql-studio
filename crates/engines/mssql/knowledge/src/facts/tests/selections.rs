@@ -1,6 +1,7 @@
 //! A question about one table, plan or page is asked only of the dataset that can answer it.
 use super::{Fact, page_waits, rows, scopes};
 use crate::{
+    activity::MssqlActivityPoint,
     dataset::MssqlDataset,
     facts::pages::PageSelection,
     focused_recipe::MssqlFocusedRecipeKind,
@@ -13,6 +14,8 @@ use culprit_protocol::{
     SourcePartition,
     collection_selection::SelectionTarget,
 };
+
+const OPERATIONAL: DatasetFields<MssqlDataset> = DatasetFields::Operational;
 
 /// The requests of an earlier read whose tasks are looked up now.
 fn tasks(change: impl FnOnce(&mut culprit_protocol::NativeReadContext, &mut AskedRequests)) -> Fact {
@@ -84,7 +87,7 @@ fn a_selection_is_asked_only_of_its_own_dataset() {
             let valid = selection.is_valid_snapshot_selection(&CollectionSubject::Database, Native(*dataset));
             assert_eq!(valid, dataset == own, "{selection:?}");
         }
-        assert_eq!(selection.selection_recipe_kind(DatasetFields::Operational), None);
+        assert_eq!(selection.selection_recipe_kind(OPERATIONAL), None);
         assert!(!selection.is_valid_snapshot_selection(&shared, Native(*own)), "one database answers: {selection:?}");
     }
     let sample = Fact::MssqlStatementGrants(Box::new(rows::grants()));
@@ -97,11 +100,12 @@ fn a_page_follow_up_needs_the_read_it_started_from() {
     for (selection, kind, dataset) in selections() {
         use MssqlFocusedRecipeKind as Kind;
         let page = matches!(kind, Kind::PageWaitTasks | Kind::PageWaitWriters | Kind::PageTaskHolders);
-        assert_eq!(selection.selection_requires_authenticated_parent(), page, "{kind:?}");
+        let target: &dyn SelectionTarget<MssqlDataset, MssqlActivityPoint, Recipe = Kind> = &selection;
+        assert_eq!(target.selection_requires_authenticated_parent(), page, "{kind:?}");
         let participant = matches!(kind, Kind::PageWaitWriters | Kind::PageTaskHolders);
-        assert_eq!(selection.selection_activity_focus().is_some(), participant, "{kind:?}");
+        assert_eq!(target.selection_activity_focus().is_some(), participant, "{kind:?}");
         assert_eq!(selection.selection_diagnostic_focus(Native(dataset)).is_some(), participant, "{kind:?}");
-        assert!(selection.selection_diagnostic_focus(DatasetFields::Operational).is_none());
+        assert!(selection.selection_diagnostic_focus(OPERATIONAL).is_none());
         let target = selection.page_target(dataset);
         assert_eq!(target.is_some(), page, "{kind:?}");
         if let Some(target) = target {

@@ -172,47 +172,6 @@ impl ClickhouseFact {
         if let Self::CurrentRequestWork(point) = self { Some(point) } else { None }
     }
 
-    pub fn validates_operational_scope(&self, is_operational_dataset: bool, snapshot_valid: bool) -> bool {
-        is_operational_dataset && snapshot_valid && self.investigation().is_some_and(ClickHouseInvestigation::is_valid)
-    }
-
-    pub fn matches_operational_partition(
-        &self,
-        is_operational_dataset: bool,
-        source: &str,
-        target: &culprit_protocol::CollectionTarget,
-        partition: &culprit_protocol::SourcePartition,
-    ) -> bool {
-        is_operational_dataset
-            && self.investigation().is_some_and(|focus| focus.matches_capture(source, target, partition))
-    }
-
-    pub fn matches_operational_selection(
-        &self,
-        is_operational_dataset: bool,
-        source: &str,
-        target: &culprit_protocol::CollectionTarget,
-        partition: &culprit_protocol::SourcePartition,
-        covers_request: bool,
-        requested: &Self,
-    ) -> bool {
-        self.investigation().is_some_and(|focus| {
-            is_operational_dataset
-                && requested.investigation() == Some(focus)
-                && focus.matches_capture(source, target, partition)
-        }) && covers_request
-    }
-
-    pub fn is_valid_operational_selection(
-        &self,
-        is_operational_dataset: bool,
-        subject: &culprit_protocol::CollectionSubject,
-    ) -> bool {
-        is_operational_dataset
-            && matches!(subject, culprit_protocol::CollectionSubject::Database)
-            && self.investigation().is_some_and(ClickHouseInvestigation::is_valid)
-    }
-
     pub fn matches_operational_target(
         &self,
         is_operational_dataset: bool,
@@ -245,7 +204,7 @@ impl culprit_protocol::SamplePayload for ClickhouseFact {
 }
 
 #[cfg(test)]
-mod tests {
+pub(crate) mod tests {
     use super::*;
     use crate::evidence::{
         ClickHouseProcessInterval, RequestCounters, RequestWorkScope, clickhouse_running_actor,
@@ -258,7 +217,7 @@ mod tests {
         plan::{DefinitionPayload, PayloadUnavailable},
     };
 
-    fn request_work() -> CurrentRequestWork {
+    pub(crate) fn request_work() -> CurrentRequestWork {
         let actor = clickhouse_running_actor("reader", "client-query", "75000000").unwrap();
         CurrentRequestWork {
             observed_at: "2026-01-02T03:04:05Z".into(),
