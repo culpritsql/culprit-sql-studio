@@ -110,7 +110,8 @@ fn analyze_admitted(
                 catalogs,
                 earlier: None,
             };
-            let analysis = finish_population(history.original(), prepared, &policy, engine, &mut |_| Ok(()))?;
+            let analysis =
+                finish_population(history.original(), history.source(), prepared, &policy, engine, &mut |_| Ok(()))?;
             Ok((analysis, catalogs.issues().to_vec()))
         },
     )

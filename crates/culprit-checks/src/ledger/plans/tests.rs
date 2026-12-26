@@ -265,10 +265,11 @@ fn the_plan_of_now_has_only_the_runs_of_the_day() {
 fn a_page_without_room_keeps_the_plans_of_its_largest_queries() {
     let queries: Vec<_> =
         (1..=20_u32).map(|nth| query(&nth.to_string(), vec![ran("a", 1.0, 10.0 * f64::from(nth), (1, 9))])).collect();
-    let mut page = kept(Covered::whole(), &queries);
+    let ids = (1..=20_u32).map(|nth| nth.to_string()).map(|name| (id(&name), lasting(&name))).collect();
+    let mut page = kept_as(Covered::whole(), &queries, &ids);
     let entries = page.entries.clone();
     thin(&mut page, 8);
-    let has = |nth: u32| page.plans.contains_key(id(&nth.to_string()).as_str());
+    let has = |nth: u32| page.plans.contains_key(&lasting(&nth.to_string()));
     assert_eq!((page.plans.len(), has(4), has(5)), (16, false, true));
     assert_eq!(page.entries, entries);
 }
