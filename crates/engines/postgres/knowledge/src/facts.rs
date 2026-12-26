@@ -72,6 +72,14 @@ impl<Row, Focus, Actor, Original, Conflicts, Replay> PostgresFact<Row, Focus, Ac
         crate::native_failures::incident_weight(row)
     }
 
+    pub fn settings_read(&self) -> Option<&PostgresSettingsRead> {
+        if let Self::SettingsRead(read) = self { Some(read) } else { None }
+    }
+
+    pub fn multixact_age(&self) -> Option<&FreezeAge> {
+        if let Self::MultixactFreezeAge(age) = self { Some(age) } else { None }
+    }
+
     pub fn recorded_failure(&self) -> Option<RecordedFailure<'_>> {
         let Self::PostgresLog(row) = self else { return None };
         Some(crate::native_failures::recorded_failure(row))

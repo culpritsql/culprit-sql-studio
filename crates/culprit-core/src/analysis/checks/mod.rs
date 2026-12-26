@@ -106,6 +106,16 @@ pub(crate) fn test_kit_run(check: &dyn KitCheck, snapshot: &crate::SnapshotDraft
     check.diagnose(&context::CheckContext::new(source, &scan).unwrap()).unwrap()
 }
 
+/// Runs one check of an engine's own list.
+#[cfg(test)]
+pub(crate) fn test_own_run(
+    declaration: &'static culprit_check_kit::CheckDecl,
+    snapshot: &crate::SnapshotDraft,
+) -> Vec<crate::Finding> {
+    let check = builtins().find(|check| std::ptr::eq(check.declaration(), declaration)).unwrap();
+    test_kit_run(check, snapshot)
+}
+
 pub(crate) type BuiltinCheck = &'static dyn KitCheck;
 
 /// Give every entry of the owners' lists the check that Core runs for it. An entry without a row doesn't compile.
@@ -135,6 +145,12 @@ macro_rules! check_table {
                 $($(Listed::$owner($owner::$check) => {})+)+
                 // The engine's own list has them. The last step of the move takes this whole match with it.
                 Listed::Mssql(Mssql::DamagedPages | Mssql::MissingIndex | Mssql::TuningAdvice) => {}
+                Listed::Postgres(
+                    Postgres::HotUpdates
+                    | Postgres::JitOverhead
+                    | Postgres::MultixactAge
+                    | Postgres::ParallelWorkerShortfall,
+                ) => {}
             };
         };
     };
@@ -167,7 +183,6 @@ check_table! {
         Shared::Regression => queries::RegressionCheck,
         Shared::UnstableQuery => queries::UnstableQueryCheck,
         Shared::ParameterSensitive => queries::ParameterSensitiveCheck,
-        Postgres::ParallelWorkerShortfall => queries::ParallelWorkerShortfallCheck,
         Shared::TempSpill => queries::TempSpillCheck,
     }
     MAINTENANCE {
@@ -175,7 +190,6 @@ check_table! {
         Mssql::HeapTable => maintenance::HeapTableCheck,
         Postgres::DeadRows => maintenance::DeadRowsCheck,
         Postgres::XidAge => maintenance::XidAgeCheck,
-        Postgres::MultixactAge => postgres::multixact_age::MultixactAgeCheck,
     }
     CONFIG {
         Shared::Config => config::ConfigCheck,
@@ -215,7 +229,6 @@ check_table! {
         Mysql::ClusterHealth => mysql::cluster_health::ClusterHealthCheck,
         Shared::FailingQuery => signals::FailingQueryCheck,
         Shared::PlanningTime => signals::PlanningTimeCheck,
-        Postgres::JitOverhead => signals::JitOverheadCheck,
         Shared::LogVolume => signals::LogVolumeCheck,
         Shared::LockTime => signals::LockTimeCheck,
         Shared::WorkShare => signals::WorkShareCheck,
@@ -229,7 +242,6 @@ check_table! {
         Mssql::LastPageInsert => signals::LastPageInsertCheck,
         Shared::UntrustedConstraint => signals::UntrustedConstraintCheck,
         Mysql::MissingHistogram => mysql::missing_histogram::MissingHistogramCheck,
-        Postgres::HotUpdates => signals::HotUpdatesCheck,
         Shared::TableBloat => signals::TableBloatCheck,
         Shared::LargeRows => signals::LargeRowsCheck,
         Shared::SlowStorage => signals::SlowStorageCheck,

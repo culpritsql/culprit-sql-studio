@@ -38,8 +38,6 @@ pub(crate) mod work_share;
 pub(crate) use crate::analysis::checks::mssql::hot_rows::HotRowsCheck;
 pub(crate) use crate::analysis::checks::mssql::last_page_insert::LastPageInsertCheck;
 pub(crate) use crate::analysis::checks::mssql::lock_escalations::LockEscalationsCheck;
-pub(crate) use crate::analysis::checks::postgres::hot_updates::HotUpdatesCheck;
-pub(crate) use crate::analysis::checks::postgres::jit_overhead::JitOverheadCheck;
 pub(crate) use crate::analysis::checks::postgres::table_bloat::TableBloatCheck;
 pub(crate) use big_result::BigResultCheck;
 pub(crate) use connection_churn::ConnectionChurnCheck;

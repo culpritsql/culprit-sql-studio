@@ -253,7 +253,7 @@ fn registered_configuration_checks_accept_only_their_own_admitted_source() {
                 assert_eq!(declaration.applies(owner, &[]), engine.id() == owner.id());
             }
         }
-        for other in [MYSQL, POSTGRES].iter().filter(|id| **id != engine.id()) {
+        for other in [MYSQL].iter().filter(|id| **id != engine.id()) {
             let evaluator = crate::native_spec(roster.require(other).unwrap());
             assert!(
                 evaluator.checks().configuration(source).is_err(),

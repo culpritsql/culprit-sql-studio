@@ -217,6 +217,17 @@ impl PostgresSettingsRead {
             }
     }
 
+    /// What the settings of a scan are good for. A scan without the read can't tell, and says so.
+    pub fn advice(read: Option<&Self>, database: Option<&DatabaseIdentity>) -> PostgresConfigurationAdvice {
+        read.map_or_else(
+            || PostgresConfigurationAdvice {
+                settings: vec![],
+                limitations: vec![PostgresSettingsAdviceLimit::MissingAcquisition],
+            },
+            |read| read.configuration(database),
+        )
+    }
+
     pub fn configuration(&self, database: Option<&DatabaseIdentity>) -> PostgresConfigurationAdvice {
         let mut advice = PostgresConfigurationAdvice { settings: vec![], limitations: vec![] };
         if !self.is_valid() {

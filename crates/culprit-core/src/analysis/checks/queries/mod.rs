@@ -25,7 +25,6 @@ pub(crate) mod unstable_query;
 mod words;
 
 pub(crate) use crate::analysis::checks::mssql::plan_regression::PlanRegressionCheck;
-pub(crate) use crate::analysis::checks::postgres::parallel_worker_shortfall::ParallelWorkerShortfallCheck;
 pub(crate) use chatty_query::ChattyQueryCheck;
 #[cfg(test)]
 pub(crate) use heavy_query::heavy_query;

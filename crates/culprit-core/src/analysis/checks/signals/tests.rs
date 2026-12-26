@@ -1,12 +1,13 @@
 use super::{
-    BigResultCheck, ConnectionChurnCheck, FailingQueryCheck, FileIo, FileKind, Finding, HotRowsCheck, HotUpdatesCheck,
-    JitOverheadCheck, LargeRowsCheck, LastPageInsertCheck, LockEscalationsCheck, LockTimeCheck, LogVolumeCheck,
-    PlanningTimeCheck, ReplicaLagCheck, Severity, SlowStorageCheck, TableBloatCheck, UntrustedConstraintCheck,
-    operational_errors, restate_large_rows, sequence_capacity,
+    BigResultCheck, ConnectionChurnCheck, FailingQueryCheck, FileIo, FileKind, Finding, HotRowsCheck, LargeRowsCheck,
+    LastPageInsertCheck, LockEscalationsCheck, LockTimeCheck, LogVolumeCheck, PlanningTimeCheck, ReplicaLagCheck,
+    Severity, SlowStorageCheck, TableBloatCheck, UntrustedConstraintCheck, operational_errors, restate_large_rows,
+    sequence_capacity,
 };
 use crate::QueryStat;
 use crate::SnapshotDraft as Snapshot;
 use crate::analysis::checks::mysql::missing_histogram::MissingHistogramCheck;
+use crate::analysis::checks::test_own_run;
 use crate::analysis::waits::snapshot_with;
 use crate::{Pressure, QueryCosts, WaitStat};
 use culprit_check_kit::{
@@ -21,6 +22,7 @@ use culprit_model::{
 };
 use culprit_mssql::catalog::index_operations::contention::IndexContention;
 use culprit_mssql::catalog::index_operations::contention::history::events::ESCALATIONS_METRIC;
+use culprit_postgres_knowledge::{hot_updates::DECLARATION as HOT_UPDATES, jit_overhead::DECLARATION as JIT_OVERHEAD};
 use std::collections::BTreeMap;
 
 const GB: f64 = 1024.0 * 1024.0 * 1024.0;
@@ -154,7 +156,7 @@ fn jit_longer_than_the_query() {
         },
         ..Default::default()
     });
-    let f = crate::analysis::checks::test_kit_run(&JitOverheadCheck, &s);
+    let f = test_own_run(&JIT_OVERHEAD, &s);
     assert_eq!(f[0].title, "JIT compilation takes longer than running a read from orders");
     assert!(s.setting("jit_above_cost").is_none());
     assert!(f[0].summary.contains("Culprit did not read jit_above_cost."));
@@ -176,7 +178,7 @@ fn unknown_or_zero_jit_time_cannot_recommend_an_engine_setting() {
             base: culprit_model::workload::QueryCosts { jit_ms: time, ..Default::default() },
             ..Default::default()
         });
-        let findings = crate::analysis::checks::test_kit_run(&JitOverheadCheck, &snapshot);
+        let findings = test_own_run(&JIT_OVERHEAD, &snapshot);
         assert_eq!(!findings.is_empty(), expected);
     }
 }
@@ -1252,11 +1254,11 @@ fn hot_updates_say_why() {
         ..Default::default()
     });
     let name = t.name.clone();
-    let f = crate::analysis::checks::test_kit_run(&HotUpdatesCheck, &s);
+    let f = test_own_run(&HOT_UPDATES, &s);
     assert_eq!(f[0].title, format!("Only 10% of updates to {name} are HOT: the rest rewrite every index"));
     assert!(crate::test_support::granted_fix(&s, f[0].fix.as_ref().unwrap()).unwrap().contains("fillfactor = 85"));
     s.tables[0].storage.as_mut().unwrap().new_page_updates = Some(1_000.0);
-    let f = crate::analysis::checks::test_kit_run(&HotUpdatesCheck, &s);
+    let f = test_own_run(&HOT_UPDATES, &s);
     assert!(f[0].fix.as_ref().unwrap().sql.is_none());
     assert!(f[0].summary.contains("changed an indexed column"));
 }
@@ -1884,7 +1886,7 @@ fn postgres_non_hot_updates_on_referenced_parent_escalate_fk_lock_contention() {
     st.hot_updates = Some(10_000.0);
     st.counter_hours = Some(24.0);
 
-    let hot = crate::analysis::checks::test_kit_run(&HotUpdatesCheck, &s);
+    let hot = test_own_run(&HOT_UPDATES, &s);
     let f = hot.iter().find(|f| f.id == "hot-updates:public.orders").expect("orders hot-updates finding");
     assert_eq!(f.severity, Severity::Medium, "referencing FKs lower the non-HOT Medium threshold");
     assert!(f.summary.contains("FOR KEY SHARE"), "{}", f.summary);

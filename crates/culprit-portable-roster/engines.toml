@@ -149,6 +149,7 @@ incidents = { incident = "diagnostic_incident::PostgresDiagnosticIncident", fami
 conditions = { condition = "own_conditions::PostgresOriginalCondition" }
 counted = "synthesis::statement_counters::Statements"
 kept = { table = "timescale::HypertableStorage" }
+prepared = "own_checks::PostgresPrepared"
 
 [[engines]]
 package = "culprit-yugabyte-portable"

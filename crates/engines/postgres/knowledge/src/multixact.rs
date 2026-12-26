@@ -1,6 +1,6 @@
 //! Age of the oldest recorded MultiXact and the risk of refusing row-locking writes.
 
-use crate::PostgresCheck;
+use crate::{PostgresCheck, maintenance::FreezeAge};
 use culprit_check_kit::{
     Applicability, CheckDecl, Contributed, Decision, Diagnosis, MetricEvidence, MetricValue, Scan, Verdict, Wording,
     Words, evidence::requirements::Requirement,
@@ -23,6 +23,18 @@ pub struct AgeReading<'s> {
     pub subject: &'s str,
     pub age: f64,
     pub freeze_max_age: Option<f64>,
+}
+
+impl<'s> From<&'s FreezeAge> for AgeReading<'s> {
+    fn from(read: &'s FreezeAge) -> Self {
+        Self { subject: &read.subject, age: read.age, freeze_max_age: read.freeze_max_age }
+    }
+}
+
+/// An age below the default limit may still be past the server's own, so an unread limit proves nothing.
+pub fn every_limit_is_known<'s>(ages: impl IntoIterator<Item = &'s FreezeAge>) -> bool {
+    let mut ages = ages.into_iter().peekable();
+    ages.peek().is_some() && ages.all(|age| age.freeze_max_age.is_some())
 }
 
 /// The oldest MultiXact age past the point where vacuum should have advanced it, and how close it is to the limit.

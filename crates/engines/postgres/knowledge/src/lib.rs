@@ -39,6 +39,7 @@ pub mod multixact;
 pub mod native_failures;
 mod own_answers;
 pub mod own_catalog;
+pub mod own_checks;
 mod own_cleanup;
 mod own_commits;
 pub mod own_conditions;

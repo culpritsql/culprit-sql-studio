@@ -587,6 +587,7 @@ macro_rules! engine_places {
         #[derive(Default)]
         $vis struct $prepared<'s> {
             mssql: $crate::mssql::own_checks::MssqlPrepared<'s>,
+            postgres: $crate::postgres::own_checks::PostgresPrepared<'s>,
             sqlite: $crate::sqlite::own_checks::SqlitePrepared<'s>,
             clickhouse: $crate::clickhouse::own_checks::ClickhousePrepared<'s>,
         }
@@ -601,6 +602,13 @@ macro_rules! engine_places {
                         recorded: |fact: &$recorded| match fact { $recorded::Mssql(own) => Some(own), _ => None },
                         measured: |fact: &$measured| match fact { $measured::Mssql(own) => Some(own), _ => None },
                         prepared: |prepared| &prepared.mssql,
+                    }),
+                    Box::new(Place {
+                        engine: $crate::postgres::ID,
+                        fact: |fact: &$facts| match fact { $facts::Postgres(own) => Some(own), _ => None },
+                        recorded: |_| None,
+                        measured: |_| None,
+                        prepared: |prepared| &prepared.postgres,
                     }),
                     Box::new(Place {
                         engine: $crate::sqlite::ID,

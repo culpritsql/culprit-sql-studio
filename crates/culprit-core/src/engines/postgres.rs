@@ -112,18 +112,6 @@ impl super::NativeCleanup for Postgres {
 }
 
 impl super::NativeChecks for Postgres {
-    fn configuration<'s>(
-        &self,
-        source: crate::ResolvedSnapshot<'s>,
-    ) -> culprit_model::error::Result<Option<Box<dyn culprit_check_kit::Check + 's>>> {
-        source.access().require_owner(culprit_postgres_knowledge::ID)?;
-        let snapshot = source.wire();
-        let observed =
-            crate::analysis::checks::config::kit::Bound::from_snapshot(snapshot, snapshot.postgres_configuration())?
-                .into_contribution();
-        Ok(Some(Box::new(culprit_postgres_knowledge::checks::config::PostgresConfigDiagnosis::bind(observed))))
-    }
-
     fn invalid_index<'a>(
         &self,
         source: crate::ResolvedSnapshot<'a>,

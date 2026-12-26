@@ -13,6 +13,7 @@ use culprit_model::{native_counters::NativeCounterSet, replication::NativeReplic
 use crate::facts::EngineFact;
 use crate::telemetry::*;
 use crate::{Observation, ObservationBody, SnapshotDraft as Snapshot};
+#[cfg(test)]
 use culprit_postgres_knowledge::maintenance::FreezeAge;
 use culprit_postgres_knowledge::request_work::copy::PostgresCopyWorkObservation;
 use culprit_postgres_knowledge::retention::cleanup::{CleanupRow, RetentionRow};
@@ -91,13 +92,6 @@ snapshot_field!(Postgres, PostgresFact::SettingsRead(PostgresSettingsRead) => se
     edit #[cfg(test)] settings_read_mut,
     set #[cfg(test)] set_settings_read(Box<PostgresSettingsRead>)
 );
-
-pub fn multixacts(snapshot: &Snapshot) -> impl Iterator<Item = &FreezeAge> {
-    snapshot.observations.iter().filter_map(|obs| match &obs.body {
-        ObservationBody::Engine(EngineFact::Postgres(PostgresFact::MultixactFreezeAge(age))) => Some(age),
-        _ => None,
-    })
-}
 
 #[cfg(test)]
 pub fn push_multixact(snapshot: &mut Snapshot, age: FreezeAge) {

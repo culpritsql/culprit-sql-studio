@@ -1,7 +1,7 @@
 //! Bind an admitted snapshot's settings cohort to its recorded database.
 use crate::SnapshotDraft as Snapshot;
 
-use culprit_postgres_knowledge::settings::cohort::{PostgresConfigurationAdvice, PostgresSettingsAdviceLimit};
+use culprit_postgres_knowledge::settings::cohort::{PostgresConfigurationAdvice, PostgresSettingsRead};
 
 impl Snapshot {
     /// Only this provider's explicit cohort can qualify primary-maintenance settings. The display list,
@@ -10,13 +10,7 @@ impl Snapshot {
         if self.server.engine != culprit_portable_roster::engine_ids::POSTGRES {
             return None;
         }
-        Some(match crate::facts::postgres::settings_read(self) {
-            Some(read) => read.configuration(self.identity.as_ref()),
-            None => PostgresConfigurationAdvice {
-                settings: vec![],
-                limitations: vec![PostgresSettingsAdviceLimit::MissingAcquisition],
-            },
-        })
+        Some(PostgresSettingsRead::advice(crate::facts::postgres::settings_read(self), self.identity.as_ref()))
     }
 }
 
