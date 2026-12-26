@@ -109,7 +109,12 @@ impl SavedReports for RiverFact {
                     let RiverFact::Level(level) = rows.fact("north")? else {
                         return Err(DeliveryProblem::Integrity.error());
                     };
-                    Ok(json!({ "gauges": report.1.len(), "north": level, "row": rows.reference("north") }))
+                    let river = match rows.scope()? {
+                        Some(RiverFact::Basin(river)) => Some(river),
+                        _ => None,
+                    };
+                    let row = rows.reference("north");
+                    Ok(json!({ "gauges": report.1.len(), "north": level, "row": row, "river": river }))
                 },
             }),
             window: None,
@@ -507,7 +512,7 @@ fn a_later_scan_keeps_a_capture_beside_its_own_facts_if_the_engine_says_how() {
 
 #[test]
 fn a_local_report_shows_the_original_row_and_only_where_it_is_offered() {
-    struct Originals(HostFact);
+    struct Originals(HostFact, Option<HostFact>);
     impl SavedRows<HostFact> for Originals {
         fn fact(&self, key: &str) -> Result<&HostFact> {
             (key == "north").then_some(&self.0).ok_or_else(|| DeliveryProblem::Integrity.error())
@@ -515,13 +520,22 @@ fn a_local_report_shows_the_original_row_and_only_where_it_is_offered() {
         fn reference(&self, key: &str) -> String {
             format!("hidden {}", key.len())
         }
+        fn scope(&self) -> Result<Option<&HostFact>> {
+            Ok(self.1.as_ref())
+        }
     }
+    let level = || HostFact::River(RiverFact::Level(3));
     let made = Capture::flood().explain(RiverReport::Flood, true).unwrap();
     let local = report(RiverReport::Flood).local.unwrap();
     assert_eq!(local.without_query_grant, WithoutQueryGrant::Refused);
-    let shown = local.json(&made, &Originals(HostFact::River(RiverFact::Level(3))), None).unwrap();
-    assert_eq!(shown, json!({ "gauges": 2, "north": 3, "row": "hidden 5" }));
-    assert_refused(local.json(&made, &Originals(HostFact::Well), None), DeliveryProblem::Integrity);
+    let shown = |rows: Originals| local.json(&made, &rows, None);
+    let alone = json!({ "gauges": 2, "north": 3, "row": "hidden 5", "river": null });
+    assert_eq!(shown(Originals(level(), None)).unwrap(), alone);
+    let whole = shown(Originals(level(), Some(HostFact::River(RiverFact::Basin("whole river"))))).unwrap();
+    assert_eq!(whole["river"], "whole river");
+    assert_refused(shown(Originals(HostFact::Well, None)), DeliveryProblem::Integrity);
+    // What another engine recorded about its read doesn't pass for the river's.
+    assert_refused(shown(Originals(level(), Some(HostFact::Well))), DeliveryProblem::Integrity);
     assert!(report(RiverReport::Basin).local.is_none());
 }
 

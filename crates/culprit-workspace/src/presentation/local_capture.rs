@@ -4,14 +4,8 @@ use crate::{LocalCapturedAnalysis, LocalSnapshotAnalysis, LocalSnapshotReport};
 use culprit_check_kit::presentation::participant::participant_for;
 use culprit_core::telemetry::CollectionDescription;
 use culprit_model::disclosure::SqlDisclosure;
-use culprit_model::{
-    error::Result,
-    error_detail::DeliveryProblem,
-    identity::FocusedRequestBinding,
-    plan::digest,
-};
+use culprit_model::{error::Result, error_detail::DeliveryProblem, identity::FocusedRequestBinding, plan::digest};
 use culprit_model::{hide_secrets, without_secrets};
-use culprit_mssql_portable::reports::focus::FocusSourceState;
 use serde_json::{Value, json};
 
 mod blocking;
@@ -156,11 +150,6 @@ pub fn focused_original(source: &CollectionDescription) -> Option<Value> {
             return None;
         }
         result.focus.as_deref()?
-    } else if let Some((_, result)) = source.focused_request_memory_result() {
-        if result.source != FocusSourceState::Matched {
-            return None;
-        }
-        &result.focus
     } else {
         return None;
     };

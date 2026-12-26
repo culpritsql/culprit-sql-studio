@@ -9,7 +9,6 @@ use crate::engines::{owns_generic_section, permits_generic_section};
 use culprit_check_kit::own_reports::OwnReport;
 use culprit_check_kit::sections::DetailSection;
 use culprit_checks::views::sections as checks;
-use culprit_model::reports::memory_participants::MemoryParticipantsReport;
 use culprit_model::{GenericSection, JobEntryRow, JobsSection, Result, SectionHeader, SectionProvenance, UtcInstant};
 use culprit_mssql::report_sections as sql_server;
 use serde::{Deserialize, Serialize};
@@ -303,7 +302,6 @@ details! {
         completed_spills => CompletedSpills(Box<culprit_mssql::plan_cache::runtime::spills_report::CompletedSpillReport>) via sql_server,
         page_server_reads => PageServerReads(Box<crate::page_server_read_report::PageServerReadReport>) via sql_server,
         memory_failures => MemoryFailures(Box<crate::retained_failure_report::RetainedFailureReport>) via sql_server,
-        request_memory => RequestMemory(Box<MemoryParticipantsReport>) via sql_server,
         page_waits => PageWaits(Box<culprit_mssql::request_work::page_waits::report::PageWaitReport>) via sql_server,
         query_compilation => QueryCompilation(Box<culprit_mssql::query_store::compilation::report::CompilationReport>) via sql_server,
     }

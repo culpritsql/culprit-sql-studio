@@ -1050,6 +1050,12 @@ mod tests {
         };
         use culprit_mssql_portable::reports::admission::GrantStatementRelationship;
         use culprit_protocol::{NativeReadContext, SourcePartition};
+        let has_memory = |report: &Report| {
+            let of_memory = |own: &crate::EngineReport| {
+                matches!(own, crate::EngineReport::Mssql(culprit_mssql::own_reports::MssqlReport::RequestMemory(_)))
+            };
+            report.sections.engine_reports().any(of_memory)
+        };
         let mut snapshot: Snapshot =
             serde_json::from_str(include_str!("../../../../fixtures/mssql-demo.json")).unwrap();
         let mut grant: crate::telemetry::ExecutionGrantObservation =
@@ -1103,7 +1109,7 @@ mod tests {
             let owner = roster.require(&snapshot.server.engine).unwrap();
             crate::analysis::analyze_admitted(snapshot, &[], &roster, owner).unwrap()
         };
-        assert!(valid.sections.request_memory().is_some() && valid.sections.page_waits().is_some());
+        assert!(has_memory(&valid) && valid.sections.page_waits().is_some());
 
         let mut foreign = snapshot.clone();
         culprit_mssql::facts::scan::request_memory_mut(&mut foreign).unwrap().observations[0]
@@ -1120,7 +1126,7 @@ mod tests {
             let owner = roster.require(&snapshot.server.engine).unwrap();
             crate::analysis::analyze_admitted(snapshot, &[], &roster, owner).unwrap()
         };
-        assert!(rejected.sections.request_memory().is_none() && rejected.sections.page_waits().is_none());
+        assert!(!has_memory(&rejected) && rejected.sections.page_waits().is_none());
         for source in [&grant.source, &page.source] {
             assert_eq!(
                 rejected.snapshot.sources.iter().find(|outcome| *outcome.source == **source).unwrap().state,
@@ -1154,7 +1160,7 @@ mod tests {
             let owner = roster.require(&snapshot.server.engine).unwrap();
             crate::analysis::analyze_admitted(snapshot, &[], &roster, owner).unwrap()
         };
-        assert!(unowned.sections.request_memory().is_some() && unowned.sections.page_waits().is_some());
+        assert!(has_memory(&unowned) && unowned.sections.page_waits().is_some());
         assert_eq!(unowned.sections.page_waits().unwrap().entries.len(), 1);
     }
 }

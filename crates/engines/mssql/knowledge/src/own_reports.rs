@@ -18,7 +18,7 @@ pub mod page_server_reads;
 pub mod page_waits;
 mod performance_counters;
 pub mod query_compilation;
-pub mod request_memory;
+mod request_memory;
 pub mod storage;
 mod table_catalog;
 pub mod table_full_text;
@@ -51,24 +51,29 @@ use crate::{
         performance::report::PerformanceCounterReport,
     },
 };
-use culprit_check_kit::own_reports::{OwnReports, Refused, ReportDecl};
+use culprit_check_kit::{
+    own_reports::{OwnReports, Refused, ReportDecl},
+    presentation::memory_participants::participants,
+};
 use culprit_model::{
     Result, SharedResourceKind,
     i18n::{Message, MessageValue},
+    reports::memory_participants::MemoryParticipantsReport,
 };
 use culprit_mssql_portable::{
     capture::MssqlDataset,
     reports::{admission::CompilerAdmissionReport, performance::CounterRatioReport, task_space::TaskSpaceReport},
 };
 use culprit_protocol::{
-    DatasetFields,
+    DatasetFields, WindowMemoryGrantKind,
     activity::{ActivityLock, RequestPoint, RequestSession},
     capture_history::{self, OperationalReceipt, RecordedRead},
     captured_snapshot::CapturedSnapshotRead,
     own_rows::HostRow,
     own_scan::{RowOf, ScanFacts},
     saved_report::{
-        Archive, Keep, LocalReport, ReadSources, ReportPlace, SavedReportDecl, SavedReports, WithoutQueryGrant,
+        Archive, Keep, LocalReport, ReadSources, ReportPlace, SavedReportDecl, SavedReports, WindowMemory,
+        WithoutQueryGrant,
     },
 };
 
@@ -155,6 +160,12 @@ culprit_check_kit::own_reports! {
             text: performance_counters::text,
             shown: performance_counters::shown,
         },
+        request_memory => RequestMemory(Box<MemoryParticipantsReport>) {
+            own_screen: "each entry is joined to its recorded request",
+            header: report_sections::request_memory,
+            text: participants,
+            shown: request_memory::shown,
+        },
         table_full_text => TableFullText(Box<TableFullTextReport>) {
             own_screen: "each entry is a tag on its table",
             header: report_sections::table_full_text,
@@ -197,6 +208,7 @@ impl<Scan: OwnScan + 'static> OwnReports<Scan> for FactIn<RowOf<Scan>> {
         ReportDecl { slot: slot::INSTANCE_RESOURCES, explain: instance_resources::scanned },
         ReportDecl { slot: slot::NUMA_NODES, explain: instance_resources::scanned_nodes },
         ReportDecl { slot: slot::PERFORMANCE_COUNTERS, explain: performance_counters::scanned },
+        ReportDecl { slot: slot::REQUEST_MEMORY, explain: request_memory::scanned },
         ReportDecl { slot: slot::TABLE_FULL_TEXT, explain: table_full_text::scanned },
         ReportDecl { slot: slot::TABLE_MEMORY, explain: table_memory::scanned },
         ReportDecl { slot: slot::TABLE_TEMPORAL, explain: table_temporal::scanned },
@@ -378,6 +390,19 @@ where
             explain: performance_counters::saved,
         },
         SavedReportDecl {
+            kind: MssqlReportKind::RequestMemory,
+            datasets: &[DatasetFields::Native(MssqlDataset::CurrentRequestMemory)],
+            place: ReportPlace::Database,
+            sources: ReadSources::One,
+            archive: Archive::Original("request-memory"),
+            local: Some(LocalReport { without_query_grant: WithoutQueryGrant::Refused, json: request_memory::local }),
+            window: Some(WindowMemory {
+                kind: WindowMemoryGrantKind::RequestGrants,
+                participants: request_memory::in_window,
+            }),
+            explain: request_memory::saved,
+        },
+        SavedReportDecl {
             kind: MssqlReportKind::TableFullText,
             datasets: &[DatasetFields::Tables],
             place: ReportPlace::Database,
@@ -451,6 +476,7 @@ where
             | MssqlReportKind::CounterRatios
             | MssqlReportKind::DatabaseProperties
             | MssqlReportKind::ColumnstoreRowgroups
+            | MssqlReportKind::RequestMemory
             | MssqlReportKind::TaskSpace => None,
         }
     }

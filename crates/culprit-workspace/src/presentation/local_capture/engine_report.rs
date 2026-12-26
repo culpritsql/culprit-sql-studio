@@ -32,4 +32,8 @@ impl SavedRows<EngineFact> for LocalSnapshotAnalysis {
     fn reference(&self, key: &str) -> String {
         entry_reference(self, key)
     }
+
+    fn scope(&self) -> Result<Option<&EngineFact>> {
+        Ok(self.original().read().description.recorded_scope())
+    }
 }

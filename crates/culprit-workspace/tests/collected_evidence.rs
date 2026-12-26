@@ -65,7 +65,7 @@ mod performance_counters;
 mod plan_groups;
 mod populations;
 mod replication;
-mod request_memory;
+pub(crate) mod request_memory;
 mod resource_io;
 mod runtime_distributions;
 mod runtime_fragments;

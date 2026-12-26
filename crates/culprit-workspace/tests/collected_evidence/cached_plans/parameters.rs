@@ -1,3 +1,4 @@
+use super::super::request_memory::request_memory;
 use super::*;
 use crate::capture_fixtures::object_definitions::parameters::ParameterEvidenceCase as Case;
 use crate::capture_fixtures::object_definitions::parameters::parameter_evidence;
@@ -360,7 +361,7 @@ async fn original_grant_queue_and_completed_scalar_work_recover_independently_wi
     let memory_owner = Fixture::new(memory_source.clone(), grants.clone()).await;
     let captured = memory_owner.read_families(&[EvidenceFamily::OperationalSamples]).await;
     assert_memory_participants_capture(&captured, &memory_source, &grants);
-    let memory = collected_resources::request_memory_in(&captured, &culprit_portable_roster::builtin_roster()).unwrap();
+    let memory = request_memory(&captured);
     assert_eq!(memory.report.admission_resources.len(), 1);
     assert_eq!(memory.report.admission_resources[0].participants.len(), 2);
     assert!(memory.report.entries.iter().any(|entry| entry.mechanism
@@ -396,13 +397,7 @@ async fn original_grant_queue_and_completed_scalar_work_recover_independently_wi
     let expected_plan = serde_json::to_value(&completed).unwrap();
     memory_owner.unpublish();
     plan_owner.unpublish();
-    assert_eq!(
-        serde_json::to_value(
-            collected_resources::request_memory_in(&captured, &culprit_portable_roster::builtin_roster()).unwrap()
-        )
-        .unwrap(),
-        expected_memory
-    );
+    assert_eq!(serde_json::to_value(request_memory(&captured)).unwrap(), expected_memory);
     assert_eq!(
         serde_json::to_value(
             collected_resources::cached_plans_in(&retained, crate::fixture_admission::fixture_roster()).unwrap()
@@ -430,8 +425,7 @@ async fn a_missing_original_grant_member_is_partial_history_and_cannot_be_repair
     owner.remove_first_row(TelemetryStream::OperationalSamples);
     let original = owner.read_families(&[EvidenceFamily::OperationalSamples]).await;
     assert!(!original.is_read_complete());
-    let report =
-        collected_resources::request_memory_in(&original, &culprit_portable_roster::builtin_roster()).unwrap().report;
+    let report = request_memory(&original).report;
     assert_eq!(report.source_state, Some(SourceState::Partial));
     assert_eq!(report.entries.len(), 1);
     assert!(report.entries.iter().all(|entry| entry.mechanism.is_none()));
@@ -447,7 +441,7 @@ async fn a_missing_original_grant_member_is_partial_history_and_cannot_be_repair
             .is_empty()
     );
     assert_eq!(
-        collected_resources::request_memory_in(&original, &culprit_portable_roster::builtin_roster()).unwrap().report,
+        request_memory(&original).report,
         report,
         "a later completed plan cannot fill an original participant population"
     );
@@ -485,9 +479,7 @@ async fn original_grant_unknown_owner_and_unavailable_statement_do_not_borrow_la
         let owner = Fixture::new(source, rows).await;
         let original = owner.read_families(&[EvidenceFamily::OperationalSamples]).await;
         assert!(original.is_read_complete());
-        let report = collected_resources::request_memory_in(&original, &culprit_portable_roster::builtin_roster())
-            .unwrap()
-            .report;
+        let report = request_memory(&original).report;
         if unknown_owner {
             assert_eq!(report.source_state, Some(SourceState::Partial));
             assert!(report.entries.iter().all(|entry| entry.qualified_request.is_none() && entry.mechanism.is_none()));

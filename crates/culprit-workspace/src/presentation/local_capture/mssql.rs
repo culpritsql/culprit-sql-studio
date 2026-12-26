@@ -1,6 +1,4 @@
-use super::{
-    ENTRY_LIMIT, entry_reference as reference, focused_original, single_source_fact, snapshots::SavedRead, summary,
-};
+use super::{ENTRY_LIMIT, entry_reference as reference, snapshots::SavedRead, summary};
 use crate::{
     LocalCaptureAnalysisKind, LocalSnapshotAnalysis,
     presentation::{
@@ -9,10 +7,7 @@ use crate::{
     },
 };
 use culprit_core::analysis::labelled::{AgentView, labelled};
-use culprit_model::reports::memory_participants::{MemoryParticipantExplanation, MemoryParticipantsReport};
-use culprit_model::{GenericSection, disclosure::SqlDisclosure};
-use culprit_model::{error::Result, error_detail::DeliveryProblem};
-use culprit_mssql_portable::reports::admission::GrantStatementRelationship;
+use culprit_model::{GenericSection, Result, disclosure::SqlDisclosure};
 use serde_json::{Value, json};
 
 use culprit_core::local_capture_analysis::{MssqlCaptureAnalysis, MssqlSnapshotReport};
@@ -23,7 +18,6 @@ pub(super) fn allows_analysis(kind: MssqlCaptureAnalysis) -> bool {
         MssqlCaptureAnalysis::PageServerReads | MssqlCaptureAnalysis::ManagedInstanceResources => true,
         MssqlCaptureAnalysis::WaitCounters
         | MssqlCaptureAnalysis::Compilation
-        | MssqlCaptureAnalysis::RequestMemory
         | MssqlCaptureAnalysis::CompletedSpills => false,
     }
 }
@@ -43,10 +37,6 @@ pub(super) fn snapshot_with(
         MssqlSnapshotReport::Compilation(report) => {
             super::requires_query_grant(policy)?;
             compilation(analysis, report)
-        }
-        MssqlSnapshotReport::RequestMemory(report) => {
-            super::requires_query_grant(policy)?;
-            request_memory(analysis, report)?
         }
         MssqlSnapshotReport::CompletedSpills(report) => {
             super::requires_query_grant(policy)?;
@@ -96,87 +86,6 @@ fn statement(statement: &crate::reports::mssql::QueryStoreStatementExplanation) 
     })
 }
 
-fn request_memory(analysis: &LocalSnapshotAnalysis, report: &MemoryParticipantsReport) -> Result<Value> {
-    let entries = report.entries.iter().take(ENTRY_LIMIT).map(|entry| {
-        let culprit_core::ObservationBody::Engine(culprit_core::facts::EngineFact::Mssql(
-            culprit_core::facts::MssqlFact::ExecutionGrant(grant),
-        )) = single_source_fact(analysis, &entry.observation_key)? else {
-            return Err(DeliveryProblem::Integrity.error());
-        };
-        let request = qualified_grant_request(entry, grant)?;
-        let participant = request.map(|request| {
-            culprit_check_kit::presentation::participant::participant_for(
-                request,
-                &grant.observed_at,
-                (grant.statement_relationship == GrantStatementRelationship::ObservedCurrentStatement)
-                    .then_some(&request.statement),
-                &culprit_portable_roster::engine_ids::MSSQL,
-            )
-        });
-        Ok(json!({
-            "reference":reference(analysis,&entry.observation_key),"title":entry.title,"explanation":entry.explanation,
-            "investigation":entry.investigation,"verify":entry.verify,
-            "mechanism":entry.mechanism,"qualified_request":entry.qualified_request,
-            "native_observation":{
-                "observed_at":grant.observed_at,"state":grant.state,"scope":grant.scope,
-                "request_wait":grant.request.as_ref().and_then(|request| request.wait.as_ref()).map(|wait|json!({
-                    "native_type":wait.native_type,"elapsed_ms":wait.elapsed_ms,
-                })),
-                "request_association":grant.request_association,"statement_relationship":grant.statement_relationship,
-                "requested_kibibytes":grant.requested_kibibytes,"required_kibibytes":grant.required_kibibytes,
-                "granted_kibibytes":grant.granted_kibibytes,"used_kibibytes":grant.used_kibibytes,
-                "maximum_used_kibibytes":grant.maximum_used_kibibytes,"ideal_kibibytes":grant.ideal_kibibytes,
-                "wait_ms":grant.wait_ms,
-                "resource_observation":native_grant_resource(grant),
-                "workload_group_tempdb":native_workload_group_tempdb(grant),
-            },
-            "participant_context":participant,
-        }))
-    }).collect::<Result<Vec<_>>>()?;
-    let mut value = summary(
-        &report.title,
-        &report.summary,
-        report.source_state,
-        report.source_reason.as_deref(),
-        &report.limitations,
-        report.entries.len(),
-        entries,
-    );
-    let source = &analysis.original().read().description;
-    if let Some((_, result)) = source.focused_request_memory_result() {
-        value["focus_source"] = json!(result.source);
-        value["focus_membership"] = json!(result.membership);
-    }
-    value["original_participant_context"] = json!(focused_original(source));
-    Ok(value)
-}
-
-fn native_grant_resource(grant: &culprit_core::telemetry::ExecutionGrantObservation) -> Value {
-    grant.resource_observation.as_ref().map_or(Value::Null, |resource| {
-        json!({
-            "qualification":culprit_model::t!("view.request_memory.resource.limit"),
-            "available_kibibytes":resource.available_kibibytes,
-            "granted_kibibytes":resource.granted_kibibytes,
-            "grantee_count":resource.grantee_count,"waiter_count":resource.waiter_count,
-        })
-    })
-}
-
-fn native_workload_group_tempdb(grant: &culprit_core::telemetry::ExecutionGrantObservation) -> Value {
-    grant.workload_group_tempdb.as_ref().map_or(Value::Null, |group| {
-        json!({
-            "qualification":culprit_model::t!("view.request_memory.tempdb.limit"),
-            "group_id":group.group_id,"pool_id":group.pool_id,
-            "statistics_started_without_offset":group.statistics_started_without_offset,
-            "current_kibibytes":group.current_kibibytes,"peak_kibibytes":group.peak_kibibytes,
-            "limit_violations":group.limit_violations,
-            "stored_limits":group.stored_limits.as_ref().map(|limits|json!({
-                "fixed_mebibytes":limits.fixed_mebibytes,"percent":limits.percent,
-            })),
-        })
-    })
-}
-
 fn completed_spills(
     analysis: &LocalSnapshotAnalysis,
     report: &crate::reports::mssql::CompletedSpillReport,
@@ -192,24 +101,6 @@ fn completed_spills(
         })
         .collect::<Result<Vec<_>>>()?;
     Ok(summary(&report.title, &report.summary, None, None, &report.limitations, report.entries.len(), entries))
-}
-
-fn qualified_grant_request<'a>(
-    entry: &MemoryParticipantExplanation,
-    grant: &'a culprit_core::telemetry::ExecutionGrantObservation,
-) -> Result<Option<&'a culprit_core::telemetry::ActivityObservation>> {
-    if entry.observation_identity != grant.identity {
-        return Err(DeliveryProblem::Integrity.error());
-    }
-    match &entry.qualified_request {
-        None => Ok(None),
-        Some(key) => grant
-            .request
-            .as_ref()
-            .filter(|request| &request.key == key)
-            .map(Some)
-            .ok_or_else(|| DeliveryProblem::Integrity.error()),
-    }
 }
 
 pub(super) fn captured_with(analysis: crate::MssqlCapturedAnalysis, policy: Option<SqlDisclosure>) -> Result<Value> {

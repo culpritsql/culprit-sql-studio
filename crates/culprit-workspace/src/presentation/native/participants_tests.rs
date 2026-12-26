@@ -44,7 +44,7 @@ fn request_report(source: &CollectionDescription, rows: &[TelemetryRecord]) -> M
             grant.as_ref()
         })
         .collect::<Vec<_>>();
-    culprit_core::analysis::request_memory::RequestMemoryEvidence {
+    culprit_mssql::request_work::memory::report::RequestMemoryEvidence {
         context: &source.snapshot_read_context().unwrap(),
         observations: &observations,
     }

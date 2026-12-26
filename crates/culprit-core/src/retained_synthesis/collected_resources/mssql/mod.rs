@@ -7,7 +7,6 @@ pub(super) mod memory_failures;
 pub(super) mod page_followup;
 pub mod page_server_reads;
 pub(super) mod page_waits;
-pub(super) mod request_memory;
 pub(super) mod statement_grants;
 pub(super) mod tuning;
 pub(super) mod wait_counters;

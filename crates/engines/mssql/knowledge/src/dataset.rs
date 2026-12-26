@@ -93,7 +93,6 @@ impl<Request, Source, Row> OwnDatasets for MssqlFact<Request, Source, Row> {
 
     fn window_read(dataset: MssqlDataset) -> Option<OperationalWindowRead> {
         match dataset {
-            MssqlDataset::CurrentRequestMemory => Some(OperationalWindowRead::RequestGrants),
             MssqlDataset::CachedRuntime => Some(OperationalWindowRead::CompletedSpills),
             _ => None,
         }
@@ -268,7 +267,8 @@ mod tests {
     #[test]
     fn the_window_of_a_warehouse_takes_memory_and_spills_and_the_definitions_that_name_them() {
         for (dataset, read) in [
-            (MssqlDataset::CurrentRequestMemory, Some(OperationalWindowRead::RequestGrants)),
+            // `own_reports::SAVED` says what a window lists of who holds memory.
+            (MssqlDataset::CurrentRequestMemory, None),
             (MssqlDataset::CachedRuntime, Some(OperationalWindowRead::CompletedSpills)),
             (MssqlDataset::CachedDefinitions, None),
             (MssqlDataset::QueryCompilation, None),

@@ -442,7 +442,7 @@ fn project_memory(original: CompletedSnapshot) -> Result<MemoryPoint> {
     let roster = culprit_portable_roster::builtin_roster();
     let owner = roster.require(&source.target.engine())?;
     let observations = grants.iter().collect::<Vec<_>>();
-    let report = culprit_core::analysis::request_memory::RequestMemoryEvidence {
+    let report = culprit_mssql::request_work::memory::report::RequestMemoryEvidence {
         context: &context,
         observations: &observations,
     }

@@ -4,6 +4,7 @@ use culprit_evidence::analytical::evidence::EvidenceGapReason;
 use culprit_evidence::analytical::evidence::RecoveryPayloadBudget;
 use culprit_model::error_detail::{CollectionStop, DeliveryProblem};
 use culprit_model::{coverage::SourceState, error::ErrorDetail};
+use culprit_mssql::own_reports::{MssqlReport, MssqlReportKind};
 use culprit_mysql_knowledge::own_reports::{MysqlReport, MysqlReportKind};
 use std::sync::atomic::Ordering;
 
@@ -18,13 +19,16 @@ async fn committed_request_memory_investigation_keeps_participants_and_native_so
         let before = fixture.objects.snapshot();
         let capture = fixture.service.read(&fixture.request, &CancellationToken::new()).await.unwrap();
         assert!(capture.is_read_complete(), "{:?}", capture.gaps());
-        let analysis =
-            crate::collected_resources::request_memory_in(&capture, &culprit_portable_roster::builtin_roster())
-                .unwrap();
+        let kind = EngineReportKind::Mssql(MssqlReportKind::RequestMemory);
+        let roster = culprit_portable_roster::builtin_roster();
+        let analysis = crate::collected_resources::engine_report_in(&capture, &roster, kind).unwrap();
+        let EngineReport::Mssql(MssqlReport::RequestMemory(report)) = &analysis.report else {
+            panic!("another report")
+        };
         assert_eq!(analysis.context.source, source);
         assert_eq!(analysis.context.records.len(), records.len());
-        assert_eq!(analysis.report.entries.len(), records.len());
-        assert_eq!(analysis.report.source_state, Some(expected_state));
+        assert_eq!(report.entries.len(), records.len());
+        assert_eq!(report.source_state, Some(expected_state));
         assert_eq!(fixture.objects.snapshot(), before, "investigation does not acquire a writer or change history");
         assert!(fixture.objects.reads.lock().unwrap().iter().all(|key| !key.starts_with("payloads/")));
     }

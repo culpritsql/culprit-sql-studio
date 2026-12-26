@@ -127,7 +127,10 @@ export const health = Object.freeze<HealthReader>({
       s.pageServerIssue,
     ].some(Boolean);
   },
-  extractRequestMemory: requestMemory,
+  requestMemory: (report) => {
+    const evidence = requestMemory(report.snapshot);
+    return evidence && { evidence, report: ownReport(report, "mssql", "request_memory") };
+  },
   extractCleanupReads: cleanupReads,
   matchCleanupFact: (body?: ObservationBody) => {
     if (body?.kind !== "engine" || body.data.engine !== "mssql") return null;

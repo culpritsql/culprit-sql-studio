@@ -4,13 +4,13 @@ use crate::{
     collected_resource_analysis::{CollectedCompletedSpillAnalysis, CollectedResourceAnalysis},
     evidence::EvidenceCapture,
     facts::{EngineFact, MssqlFact},
-    retained_synthesis::collected_resources::{completed_spills_in, labelled_section_in, request_memory_in},
+    retained_synthesis::collected_resources::{completed_spills_in, labelled_section_in},
     telemetry::{CollectionDescription, ObjectDefinitionFact, SnapshotDataset, SourceObservation, TelemetryRecord},
 };
 use culprit_model::{GenericSection, Result};
 use culprit_mssql::{labelled::labelled, warehouse_replay::PrimaryObservation};
 use culprit_mssql_portable::capture::LabelledSection;
-use culprit_protocol::{OperationalWindowRead, WarehouseWindowGap, WindowMemoryGrantKind};
+use culprit_protocol::{OperationalWindowRead, WarehouseWindowGap};
 
 impl CollectionDescription {
     pub(super) fn mssql_companion_primary(&self) -> Option<culprit_protocol::WarehousePrimary> {
@@ -82,7 +82,7 @@ impl super::operational::WindowCapture<'_> {
         holds_clerks.then(|| labelled_section_in(self.capture, self.roster, clerks))
     }
 
-    /// Its two reads that a window explains by themselves.
+    /// Its read that a window explains by itself.
     pub(super) fn append_native(
         &self,
         read: OperationalWindowRead,
@@ -92,10 +92,6 @@ impl super::operational::WindowCapture<'_> {
         gaps: &mut Vec<WarehouseWindowGap>,
     ) -> Result<()> {
         match read {
-            OperationalWindowRead::RequestGrants => {
-                let report = request_memory_in(self.capture, self.roster).map(|analysis| analysis.report);
-                self.append_memory(WindowMemoryGrantKind::RequestGrants, report, telemetry, gaps)?;
-            }
             OperationalWindowRead::CompletedSpills => {
                 if let Some(analysis) = self.explained(Some(self.completed_spills(captures, projection)), gaps)? {
                     telemetry.spills.push(WindowSpillPoint {

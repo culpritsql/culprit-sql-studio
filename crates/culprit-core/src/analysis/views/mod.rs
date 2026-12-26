@@ -32,5 +32,5 @@ pub(crate) mod waits;
 
 pub use mssql::{
     cache_entry_memory, compilation, labelled, output_grant_retention, page_waits, query_runtime_fragments,
-    query_wait_fragments, request_memory, statement_grants, table_catalog, tuning,
+    query_wait_fragments, statement_grants, table_catalog, tuning,
 };

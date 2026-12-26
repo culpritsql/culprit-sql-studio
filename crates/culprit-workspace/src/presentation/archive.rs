@@ -64,7 +64,6 @@ fn present_selected(
         None => view.original(),
         Some(Analysis::SourceOverhead) => Err(DeliveryProblem::InvalidContract.error()),
         Some(Analysis::Blocking) => view.blocking(),
-        Some(Analysis::RequestMemory) => view.request_memory(),
         Some(Analysis::PageWaits) => view.page_waits(captures.activity.as_ref()),
         Some(Analysis::PageWaitWriters) => view.page_wait_writers(),
         Some(Analysis::PageTaskHolders) => view.page_task_holders(),

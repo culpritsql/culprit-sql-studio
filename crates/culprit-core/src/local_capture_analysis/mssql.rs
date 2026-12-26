@@ -1,7 +1,6 @@
 use super::LocalCaptureReadPlan as Plan;
 use crate::telemetry::NativeDataset;
 use crate::telemetry::SnapshotDataset as Dataset;
-use culprit_model::reports::memory_participants::MemoryParticipantsReport;
 use culprit_mssql::labelled::labelled;
 use culprit_mssql::plan_cache::runtime::spills_report::CompletedSpillReport;
 use culprit_mssql::query_store::compilation::report::CompilationReport;
@@ -28,7 +27,6 @@ native_analyses!(
     },
     snapshots {
         Compilation(CompilationReport) => &[Dataset::Native(NativeDataset::Mssql(MssqlDataset::QueryCompilation))],
-        RequestMemory(MemoryParticipantsReport) => &[Dataset::Native(NativeDataset::Mssql(MssqlDataset::CurrentRequestMemory))],
         CompletedSpills(CompletedSpillReport) => &[Dataset::Native(NativeDataset::Mssql(MssqlDataset::CachedRuntime))],
     }
 );

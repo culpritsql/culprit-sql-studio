@@ -19,7 +19,6 @@ const OWN_SCREENS: &[(&str, &str)] = &[
     ("completed_spills", "the statement of each entry"),
     ("page_server_reads", "the statement of each entry, and several measures per entry"),
     ("memory_failures", "the engine's own documents of each failure"),
-    ("request_memory", "each entry is joined to its recorded request"),
     ("page_waits", "each entry is joined to its recorded request and page"),
     ("query_compilation", "the statement of each entry, and what changed since the read before"),
 ];

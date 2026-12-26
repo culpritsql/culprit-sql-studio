@@ -2,8 +2,8 @@ import { sectionBody } from "../lib/report-sections";
 import { HealthTab as HealthFrame, type HealthTabProps } from "../components/Health";
 import { extractNativeFailures } from "./failure-evidence";
 import {
-  healthReader, extractNativeCleanupReads, extractNativeRequestMemory, extractNativeRetention, hasNativeHealthEvidence,
-  hasNativeHealthReadIssue, hasNativeInstanceResourceOriginals, nativeSessionMemory,
+  healthReader, extractNativeCleanupReads, extractNativeRetention, hasNativeHealthEvidence,
+  hasNativeHealthReadIssue, hasNativeInstanceResourceOriginals, nativeRequestMemory, nativeSessionMemory,
 } from "./health-evidence";
 import { enginePanels, healthLeadPanelFor, NativeHealthPanels } from "./engine-panels";
 import { CleanupEvidence, operationalHealthPanels, RetainedNativeFailures } from "./report-evidence";
@@ -27,7 +27,7 @@ export function HealthTab(props: HealthTabProps) {
     failurePanel: failures && nativeReport && <RetainedNativeFailures
       key={`retained-native-failures:${failures.observed_until}`} evidence={failures} report={nativeReport}
     />,
-    requests: extractNativeRequestMemory(snapshot),
+    requests: nativeRequestMemory(report),
     sessions: nativeSessionMemory(report),
     cleanupReads,
     retention: extractNativeRetention(snapshot),

@@ -77,7 +77,10 @@ mod query_store_definitions {
 pub mod query_wait_fragments;
 #[cfg(test)]
 mod replication;
-pub mod request_memory;
+#[cfg(test)]
+mod request_memory {
+    mod tests;
+}
 pub mod statement_grants;
 #[cfg(test)]
 pub(crate) mod storage {

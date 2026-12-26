@@ -37,16 +37,12 @@ pub struct RequestMemoryEvidence<'a, Request> {
 
 impl<N: NativeSessionDetails, L: ActivityLock> RequestMemoryEvidence<'_, RequestPoint<N, L>> {
     /// Archived headers have a declared native source independently of the
-    /// acquisition's label, including unavailable and genuinely empty populations.
-    pub fn explain_capture(
-        self,
-        source: &SourceOutcome,
-        engine: culprit_model::engine_access::EngineAccess,
-    ) -> culprit_model::Result<MemoryParticipantsReport> {
+    /// acquisition's label, including unavailable and genuinely empty populations. The host has checked whose they are.
+    pub fn explain_capture(self, source: &SourceOutcome) -> culprit_model::Result<MemoryParticipantsReport> {
         if source.source.as_str() != crate::sources::CURRENT_REQUEST_MEMORY.name {
             return Err(culprit_model::locate_error!(culprit_protocol::CollectionStop::InvalidPage.error()));
         }
-        self.explain_in(Some(source), engine)
+        self.explained(Some(source))
     }
 
     pub fn explain_in(
@@ -55,6 +51,10 @@ impl<N: NativeSessionDetails, L: ActivityLock> RequestMemoryEvidence<'_, Request
         engine: culprit_model::engine_access::EngineAccess,
     ) -> culprit_model::Result<MemoryParticipantsReport> {
         engine.require_owner(self.context.target.engine())?;
+        self.explained(source)
+    }
+
+    fn explained(self, source: Option<&SourceOutcome>) -> culprit_model::Result<MemoryParticipantsReport> {
         let cases = qualified_participants(self.context, self.observations, source)?;
         Ok(render_participants(self.context, self.observations, cases, source))
     }

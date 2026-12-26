@@ -1,6 +1,5 @@
 import type { ReactNode } from "react";
 import type { CleanupRead } from "../components/CleanupEvidence";
-import type { RequestMemoryEvidence } from "../components/MemoryParticipants";
 import type { Engine } from "../gen/Engine";
 import type { ObservationBody } from "../gen/ObservationBody";
 import type { Report } from "../gen/Report";
@@ -8,7 +7,7 @@ import type { RetentionSnapshot } from "../gen/RetentionSnapshot";
 import type { Snapshot } from "../gen/Snapshot";
 import { ENGINES } from "../lib/engines";
 import type { HealthTabProps } from "../components/Health";
-import type { HealthSection, SessionMemoryRead } from "../components/HealthEvidence";
+import type { HealthSection, RequestMemoryRead, SessionMemoryRead } from "../components/HealthEvidence";
 import { adapterFor, firstAvailable } from "../lib/engine-adapters";
 import * as readers from "./health-readers";
 
@@ -24,7 +23,7 @@ export type HealthReader = {
   extractCleanupReads?: (snapshot: Pick<Snapshot, "observations">) => CleanupRead[];
   matchCleanupFact?: (body?: ObservationBody) => { detail: ReactNode } | null;
   extractRetention?: (snapshot: Pick<Snapshot, "observations">) => RetentionSnapshot | null;
-  extractRequestMemory?: (snapshot: Pick<Snapshot, "observations">) => RequestMemoryEvidence | null;
+  requestMemory?: (report: Report) => RequestMemoryRead | null;
   sessionMemory?: (report: Report) => SessionMemoryRead | null;
   hasTerminationHistory?: (snapshot: Pick<Snapshot, "server" | "observations" | "sources">) => boolean;
   resolveNodeHealthSummary?: (snapshot: Pick<Snapshot, "server" | "observations" | "sources">) => "available" | "unavailable" | null;
@@ -62,8 +61,8 @@ export function extractNativeRetention(snapshot: Pick<Snapshot, "observations">)
   return firstAvailable(readers, (reader) => reader.extractRetention?.(snapshot));
 }
 
-export function extractNativeRequestMemory(snapshot: Pick<Snapshot, "observations">): RequestMemoryEvidence | null {
-  return firstAvailable(readers, (reader) => reader.extractRequestMemory?.(snapshot));
+export function nativeRequestMemory(report: Report): RequestMemoryRead | null {
+  return firstAvailable(readers, (reader) => reader.requestMemory?.(report));
 }
 
 export function nativeSessionMemory(report: Report): SessionMemoryRead | null {

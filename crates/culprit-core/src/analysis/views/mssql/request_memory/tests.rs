@@ -1,7 +1,6 @@
-use super::RequestMemoryEvidence;
 use crate::telemetry::ExecutionGrantObservation;
 use culprit_mssql::{
-    request_work::memory::ExecutionGrantState,
+    request_work::memory::{ExecutionGrantState, report::RequestMemoryEvidence},
     test_support::request_memory::{associated, context, observation},
 };
 use culprit_protocol::{CollectionTarget, SourcePartition};

@@ -112,7 +112,7 @@ where
 
 impl CollectionDescription {
     /// What the read recorded about itself, unless it answered a question of its own.
-    pub(crate) fn recorded_scope(&self) -> Option<&EngineFact> {
+    pub fn recorded_scope(&self) -> Option<&EngineFact> {
         match &self.observation {
             SourceObservation::Snapshot { header: None, scope: Some(scope), .. }
             | SourceObservation::SampleHistory {

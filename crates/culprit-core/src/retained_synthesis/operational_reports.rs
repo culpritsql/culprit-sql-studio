@@ -91,23 +91,20 @@ pub fn explain_in(
 /// One native acquisition. Its outer capture label can differ from the
 /// declared source whose coverage and rows are used for interpretation.
 pub(super) struct SingleSource<'a> {
-    description: &'a CollectionDescription,
     pub(super) input: CapturedRows<'a, crate::Observation>,
-    access: EngineAccess,
 }
 
 impl<'a> SingleSource<'a> {
     /// The local dispatcher has already authenticated the captured read and its owner.
-    fn local(read: &'a VerifiedOperationalRead, access: EngineAccess) -> Result<Self> {
-        let input = CapturedRows::from_single_read(read)?;
-        Ok(Self { description: &read.as_read().description, input, access })
+    fn local(read: &'a VerifiedOperationalRead) -> Result<Self> {
+        CapturedRows::from_single_read(read).map(|input| Self { input })
     }
 
     pub(super) fn original(original: &'a NativeProjection<'a>, owner: Engine, roster: &Roster) -> Result<Self> {
         let input = CapturedRows::from_single_original(original)
             .map_err(|cause| super::remap_integrity(&cause, |error| locate_error!(error)))?;
-        let access = Self::admit_original(original, owner, roster)?;
-        Ok(Self { description: original.source(), input, access })
+        Self::admit_original(original, owner, roster)?;
+        Ok(Self { input })
     }
 
     pub(super) fn admit_original(

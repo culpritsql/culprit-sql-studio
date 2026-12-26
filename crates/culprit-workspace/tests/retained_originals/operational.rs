@@ -154,21 +154,17 @@ async fn original_observation_checks_native_dataset_and_siblings_before_admissio
 
 #[tokio::test]
 async fn request_and_task_replay_match_across_the_original_and_operational_views() {
-    use culprit_core::local_capture_analysis::{MssqlCaptureAnalysis, MssqlSnapshotReport as Report};
+    use culprit_core::retained_synthesis::collected_resources::{engine_report_in, explain_operational_in};
     use culprit_core::{EngineReportKind, LocalCaptureAnalysisKind as Kind, LocalSnapshotReport};
     use culprit_mssql::own_reports::MssqlReportKind;
-    let task_space = EngineReportKind::Mssql(MssqlReportKind::TaskSpace);
-    use culprit_core::retained_synthesis::collected_resources::{
-        engine_report_in, explain_operational_in, request_memory_in,
-    };
     let roster = culprit_portable_roster::builtin_roster();
     let cases = crate::capture_fixtures::task_space::task_space_evidence_cases()
         .into_iter()
-        .map(|point| (Kind::Engine(task_space), point))
+        .map(|point| (MssqlReportKind::TaskSpace, point))
         .chain(
             crate::capture_fixtures::request_memory::request_memory_evidence_cases()
                 .into_iter()
-                .map(|point| (Kind::Mssql(MssqlCaptureAnalysis::RequestMemory), point)),
+                .map(|point| (MssqlReportKind::RequestMemory, point)),
         );
     for (index, (kind, (source, rows))) in cases.enumerate() {
         let captured = ReadOnlyFixture::capture_selected(
@@ -179,20 +175,13 @@ async fn request_and_task_replay_match_across_the_original_and_operational_views
             &[EvidenceFamily::OperationalSamples],
         )
         .await;
-        let (context, report) = explain_operational_in(&captured, kind, &roster).unwrap();
+        let kind = EngineReportKind::Mssql(kind);
+        let (context, report) = explain_operational_in(&captured, Kind::Engine(kind), &roster).unwrap();
         assert_eq!(context.capture_manifest_sha256, captured.capture_manifest_sha256());
         assert_eq!(context.records.len(), captured.records().len());
-        match (kind, report) {
-            (Kind::Engine(kind), LocalSnapshotReport::Engine(report)) => {
-                let archived = engine_report_in(&captured, &roster, kind).unwrap();
-                assert_eq!(serde_json::to_value(archived.report).unwrap(), serde_json::to_value(report).unwrap());
-            }
-            (_, LocalSnapshotReport::Mssql(Report::RequestMemory(report))) => {
-                let archived = request_memory_in(&captured, &roster).unwrap();
-                assert_eq!(archived.report, *report);
-            }
-            _ => panic!("unexpected retained report"),
-        }
+        let LocalSnapshotReport::Engine(report) = report else { panic!("unexpected retained report") };
+        let archived = engine_report_in(&captured, &roster, kind).unwrap();
+        assert_eq!(serde_json::to_value(archived.report).unwrap(), serde_json::to_value(report).unwrap());
     }
 }
 
@@ -208,26 +197,24 @@ fn empty_request_memory() -> CollectionDescription {
 
 #[tokio::test]
 async fn empty_task_and_grant_snapshots_cannot_exchange_native_coverage_sources() {
-    use culprit_core::local_capture_analysis::MssqlCaptureAnalysis;
-    use culprit_core::retained_synthesis::collected_resources::{
-        engine_report_in, explain_operational_in, request_memory_in,
-    };
+    use culprit_core::retained_synthesis::collected_resources::{engine_report_in, explain_operational_in};
     use culprit_core::{EngineReportKind, LocalCaptureAnalysisKind as Kind};
     use culprit_mssql::own_reports::MssqlReportKind;
     let roster = culprit_portable_roster::builtin_roster();
     let mut accepted = Vec::new();
     for (kind, cases, foreign) in [
         (
-            Kind::Engine(EngineReportKind::Mssql(MssqlReportKind::TaskSpace)),
+            MssqlReportKind::TaskSpace,
             crate::capture_fixtures::task_space::task_space_evidence_cases(),
             source_id::CURRENT_REQUEST_MEMORY,
         ),
         (
-            Kind::Mssql(MssqlCaptureAnalysis::RequestMemory),
+            MssqlReportKind::RequestMemory,
             crate::capture_fixtures::request_memory::request_memory_evidence_cases(),
             culprit_mssql::read_sources::activity::TASK_SPACE.id,
         ),
     ] {
+        let kind = EngineReportKind::Mssql(kind);
         for (mut source, rows) in cases.into_iter().filter(|(_, rows)| rows.is_empty()) {
             let SourceObservation::Snapshot { snapshot, .. } = &mut source.observation else { panic!() };
             assert_ne!(snapshot.sources[0].source, foreign);
@@ -241,12 +228,8 @@ async fn empty_task_and_grant_snapshots_cannot_exchange_native_coverage_sources(
                 &[EvidenceFamily::OperationalSamples],
             )
             .await;
-            let operational = explain_operational_in(&capture, kind, &roster).is_ok();
-            let archive = match kind {
-                Kind::Engine(kind) => engine_report_in(&capture, &roster, kind).is_ok(),
-                Kind::Mssql(_) => request_memory_in(&capture, &roster).is_ok(),
-                _ => unreachable!(),
-            };
+            let operational = explain_operational_in(&capture, Kind::Engine(kind), &roster).is_ok();
+            let archive = engine_report_in(&capture, &roster, kind).is_ok();
             if operational || archive {
                 accepted.push((kind, state, operational, archive));
             }
@@ -342,10 +325,8 @@ async fn a_mismatched_empty_header_is_refused_before_any_warehouse_row_is_reques
 
 #[tokio::test]
 async fn standalone_empty_failure_and_memory_reports_are_bound_to_the_original_source() {
-    use culprit_core::local_capture_analysis::MssqlCaptureAnalysis;
-    use culprit_core::retained_synthesis::collected_resources::{
-        memory_failures_in, native_failures_in, request_memory_in,
-    };
+    use crate::collected_evidence::request_memory::request_memory_in;
+    use culprit_core::retained_synthesis::collected_resources::{memory_failures_in, native_failures_in};
 
     let full = culprit_portable_roster::builtin_roster();
     let excluding = culprit_portable_roster::builtin_subset(&[culprit_portable_roster::engine_ids::SQLITE]).unwrap();
@@ -369,14 +350,17 @@ async fn standalone_empty_failure_and_memory_reports_are_bound_to_the_original_s
         culprit_portable_roster::engine_ids::MSSQL,
     );
 
-    let kind = culprit_core::LocalCaptureAnalysisKind::Mssql(MssqlCaptureAnalysis::RequestMemory);
+    let kind = culprit_core::LocalCaptureAnalysisKind::Engine(culprit_core::EngineReportKind::Mssql(
+        culprit_mssql::own_reports::MssqlReportKind::RequestMemory,
+    ));
     let local = CapturedRows::<culprit_core::Observation>::reconstruct(&empty.verified_original().unwrap()).unwrap();
     let owner = full.require(&local.as_read().description.target.engine()).unwrap();
     assert!(matches!(
         culprit_core::retained_synthesis::operational_reports::explain_in(kind, &local, owner, &full)
             .unwrap(),
-        culprit_core::LocalSnapshotReport::Mssql(culprit_core::local_capture_analysis::MssqlSnapshotReport::RequestMemory(report))
-            if report.entries.is_empty()
+        culprit_core::LocalSnapshotReport::Engine(culprit_core::EngineReport::Mssql(
+            culprit_mssql::own_reports::MssqlReport::RequestMemory(report)
+        )) if report.entries.is_empty()
     ));
     let refused =
         culprit_core::retained_synthesis::operational_reports::explain_in(kind, &local, owner, &excluding).unwrap_err();

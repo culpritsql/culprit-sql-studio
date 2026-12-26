@@ -107,7 +107,7 @@ impl WindowCapture<'_> {
         }
     }
 
-    pub(super) fn append_memory(
+    fn append_memory(
         &self,
         kind: WindowMemoryGrantKind,
         report: Result<MemoryParticipantsReport>,

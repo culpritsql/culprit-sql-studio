@@ -20,7 +20,6 @@ pub(super) fn originals(analysis: Analysis) -> (Original, Option<Original>) {
         Analysis::MemoryFailures => memory_failure_evidence(),
         Analysis::NativeFailures => native_failure_evidence_cases().remove(0),
         Analysis::Jobs => jobs_evidence(JobsCase::Failed),
-        Analysis::RequestMemory => request_memory_evidence_cases().remove(0),
         Analysis::PageWaits => page_wait_evidence_cases().remove(0),
         Analysis::PageWaitWriters => {
             cases::page_writers::page_writer_evidence(cases::page_writers::PageWriterCase::TargetWriter)
@@ -88,6 +87,7 @@ pub(super) fn originals(analysis: Analysis) -> (Original, Option<Original>) {
                 cases::yugabyte_nodes::node_reading(["2020-01-01T12:00:00Z", "2020-01-01T12:00:01Z"], Ok(&[node]))
             }
             "session-memory" => session_memory_original(),
+            "request-memory" => request_memory_evidence_cases().remove(0),
             "runtime-distributions" => {
                 crate::common::runtime_distributions::runtime_distribution_evidence_cases().remove(0)
             }

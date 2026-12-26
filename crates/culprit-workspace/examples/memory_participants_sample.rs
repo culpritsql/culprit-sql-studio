@@ -46,16 +46,16 @@ fn generate() -> Result<(), Box<dyn std::error::Error>> {
             reason: None,
         };
         let rows = observations.iter().collect::<Vec<_>>();
-        let report =
-            culprit_core::analysis::request_memory::RequestMemoryEvidence { context: &context, observations: &rows }
-                .explain_in(
-                    Some(&outcome),
-                    culprit_model::engine_access::EngineAccess::admitted(
-                        culprit_portable_roster::builtin_roster()
-                            .require(&culprit_portable_roster::engine_ids::MSSQL)
-                            .unwrap(),
-                    ),
-                )?;
+        let report = culprit_mssql::request_work::memory::report::RequestMemoryEvidence {
+            context: &context,
+            observations: &rows,
+        }
+        .explain_in(
+            Some(&outcome),
+            culprit_model::engine_access::EngineAccess::admitted(
+                culprit_portable_roster::builtin_roster().require(&culprit_portable_roster::engine_ids::MSSQL).unwrap(),
+            ),
+        )?;
         let evidence = RequestMemorySnapshot {
             context,
             source: coverage.source.clone(),

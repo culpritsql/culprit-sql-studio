@@ -21,7 +21,6 @@ pub(in crate::analysis::pipeline) static LABELLED: LazyLock<Vec<PreparationStep<
 
 pub(in crate::analysis::pipeline) const STEPS: &[Step] = &[
     slot::MEMORY_FAILURES.bind(|report| report.scanned(own::memory_failures::scanned, NativeDetail::MemoryFailures)),
-    slot::REQUEST_MEMORY.bind(|report| report.scanned(own::request_memory::scanned, NativeDetail::RequestMemory)),
     slot::PAGE_WAITS.bind(|report| report.scanned(own::page_waits::scanned, NativeDetail::PageWaits)),
     slot::QUERY_COMPILATION
         .bind(|report| report.scanned(own::query_compilation::scanned, NativeDetail::QueryCompilation)),

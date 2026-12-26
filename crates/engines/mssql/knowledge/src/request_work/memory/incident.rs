@@ -33,9 +33,10 @@ pub(crate) fn report<N: NativeSessionDetails, L: ActivityLock>(
     rows: &[RecordedGrant<'_, RequestPoint<N, L>>],
     engine: EngineAccess,
 ) -> Result<MemoryParticipantsReport> {
+    engine.require_owner(context.target.engine())?;
     let source = read_outcome(coverage, rows.len(), complete)?;
     let observations = rows.iter().map(|(_, grant)| *grant).collect::<Vec<_>>();
-    let mut report = RequestMemoryEvidence { context, observations: &observations }.explain_capture(&source, engine)?;
+    let mut report = RequestMemoryEvidence { context, observations: &observations }.explain_capture(&source)?;
     report.limitations.splice(..0, choice::left_out(coverage).map(ReportText::from));
     Ok(report)
 }
