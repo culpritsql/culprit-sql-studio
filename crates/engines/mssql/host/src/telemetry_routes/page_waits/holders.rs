@@ -3,8 +3,8 @@ use culprit_core::facts::{EngineFact, MssqlFact};
 use culprit_core::telemetry::NativeDataset;
 use culprit_model::plan::{DefinitionPayload, PayloadUnavailable};
 use culprit_model::{
-    CaptureIdentity, CaptureRevision, coverage::SourceState, error::ErrorCode, error_detail::CollectionStop,
-    plan::digest,
+    CaptureIdentity, CaptureRevision, SourceFailure, coverage::SourceState, error::ErrorCode,
+    error_detail::CollectionStop, plan::digest,
 };
 use culprit_mssql::request_work::page_waits::{
     PageWaitRelation, holders::PageTaskHolderRelation, writers::PageWriterTargetState,
@@ -281,7 +281,8 @@ async fn denied_task_visibility_is_unavailable_not_disappearance_and_performs_no
     let description = source.describe().await.unwrap();
     let snapshot = description.observation.snapshot().unwrap();
     assert_eq!(snapshot.sources[0].stopped, Some(CollectionStop::SourceUnavailable));
-    assert_eq!(snapshot.sources[0].error_code, None);
+    let hidden = SourceFailure::missing(culprit_mssql::rights::SERVER_STATE);
+    assert_eq!(snapshot.sources[0].failure(), Some(hidden), "it names the right that would show the task");
     assert_eq!(snapshot.records, 1);
     assert_eq!(source.query_count(), 6);
     let CollectionRead::Page { records, .. } =
