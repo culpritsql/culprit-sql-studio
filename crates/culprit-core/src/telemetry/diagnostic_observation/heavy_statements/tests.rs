@@ -35,6 +35,7 @@ use culprit_protocol::{
 };
 use std::collections::BTreeMap;
 
+mod counters;
 mod failures;
 
 const NOW: &str = "2020-01-02T00:00:00Z";

@@ -6,7 +6,7 @@ use super::{
     Result, TelemetryRecord, invalid,
 };
 use crate::engines::native_spec_for_id;
-use crate::telemetry::{DiagnosticOriginalCondition, DiagnosticPopulation, DiagnosticReport, DiagnosticScope};
+use crate::telemetry::{DiagnosticOriginalCondition, DiagnosticReport, DiagnosticScope};
 use culprit_checks::ledger::{
     AfterHour, Ledger, OpenIncident, after_hour, comes_back, is_known_beside, opening, whole_hour,
 };
@@ -291,8 +291,7 @@ fn counted(record: &TelemetryRecord) -> Vec<StatementPoint<'_>> {
 pub fn can_change_incidents(previous: Option<&DiagnosticCheckpoint>, recorded: &RecordedHour, ledger: &Ledger) -> bool {
     let mut open = previous.into_iter().flat_map(|checkpoint| &checkpoint.episodes);
     let is_of_history = |episode: &DiagnosticEpisode| {
-        !episode.lifecycle.has_ended()
-            && matches!(&episode.scope.population, DiagnosticPopulation::QueryHistory { history } if *history == recorded.history)
+        !episode.lifecycle.has_ended() && episode.scope.population.history() == Some(&recorded.history)
     };
     open.any(is_of_history) || recorded.heavy.iter().any(|heavy| opening(heavy, ledger).is_some())
 }

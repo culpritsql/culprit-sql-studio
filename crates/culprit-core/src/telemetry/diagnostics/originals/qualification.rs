@@ -93,14 +93,20 @@ fn qualify_snapshot(source: &CollectionDescription) -> QualifiedDiagnosticInput 
 fn qualify_hours(scope: &DiagnosticScope) -> Result<(), DiagnosticInputIneligibility> {
     let DiagnosticScope { target, partition, source, .. } = scope;
     let query_ids = QueryIdGeneration::of_scope(scope);
-    if counted_source(target, source).is_none() {
-        return <dyn NativeDiagnosticInputs>::for_target(target, |owner| {
-            owner.query_history_namespace(source, target, partition, &query_ids)
-        });
+    match (&scope.population, counted_source(target, source)) {
+        (DiagnosticPopulation::QueryHistory { .. }, None) => {
+            <dyn NativeDiagnosticInputs>::for_target(target, |owner| {
+                owner.query_history_namespace(source, target, partition, &query_ids)
+            })
+        }
+        // The history itself names the server that counts.
+        (DiagnosticPopulation::CountedHistory { .. }, Some(_))
+            if *partition == SourcePartition::Target && query_ids.owner(target).is_some() =>
+        {
+            Ok(())
+        }
+        _ => Err(DiagnosticInputIneligibility::HistoricalNamespaceUnavailable),
     }
-    // The history itself names the server that counts.
-    let is_known = *partition == SourcePartition::Target && query_ids.owner(target).is_some();
-    is_known.then_some(()).ok_or(DiagnosticInputIneligibility::HistoricalNamespaceUnavailable)
 }
 
 fn deadlock_scope(target: &CollectionTarget, partition: &SourcePartition) -> QualifiedDiagnosticInput {
@@ -136,7 +142,7 @@ impl DiagnosticOriginalCondition {
         let target = &scope.target;
         let partition = &scope.partition;
         let engine = target.engine();
-        let is_history = matches!(scope.population, DiagnosticPopulation::QueryHistory { .. });
+        let is_history = scope.population.history().is_some();
         // The hours of a history aren't tied to a run of the server, but to the IDs of its queries.
         if (!is_history && scope.native_epoch.as_deref() != partition.native_epoch())
             || self.admission_owner().is_some_and(|owner| owner != engine)
@@ -145,7 +151,7 @@ impl DiagnosticOriginalCondition {
             return false;
         }
         let source = match (&scope.population, self) {
-            (DiagnosticPopulation::QueryHistory { .. }, Self::HeavyStatement { .. }) => {
+            (_, Self::HeavyStatement { .. }) if is_history => {
                 return qualify_hours(scope).is_ok() && scope.measurement_scope == MeasurementScope::Database;
             }
             (DiagnosticPopulation::Source { source, .. }, _) => source,

@@ -32,13 +32,18 @@ pub enum DiagnosticPopulation<Source> {
     QueryHistory {
         history: CollectedQueryPopulation,
     },
+    /// Every hour of the counters that a server keeps itself. Each capture names the run of the server that it read, and
+    /// an incident of these hours outlives that run.
+    CountedHistory {
+        history: CollectedQueryPopulation,
+    },
 }
 
 impl<Source: DiagnosticSource> DiagnosticPopulation<Source> {
     pub fn is_valid(&self) -> bool {
         let (source, range) = match self {
             Self::Activity { .. } => return true,
-            Self::QueryHistory { history } => return history.is_known(),
+            Self::QueryHistory { history } | Self::CountedHistory { history } => return history.is_known(),
             Self::Source { source, range } => (source, range),
         };
         match (source.period(), range) {
@@ -50,6 +55,16 @@ impl<Source: DiagnosticSource> DiagnosticPopulation<Source> {
                 ObservationBounds::new(from, until).is_some()
             }
             _ => false,
+        }
+    }
+}
+
+impl<Source> DiagnosticPopulation<Source> {
+    /// Whose hours these are. `None` if the incident isn't about the hours of a history.
+    pub fn history(&self) -> Option<&CollectedQueryPopulation> {
+        match self {
+            Self::QueryHistory { history } | Self::CountedHistory { history } => Some(history),
+            Self::Activity { .. } | Self::Source { .. } => None,
         }
     }
 }
@@ -111,7 +126,23 @@ impl<Source: DiagnosticSource> DiagnosticScope<Source> {
             partition => capture_digest(&(partition, native)),
         }
     }
-    /// Recreate the plain capture namespace from the original question. Focused results are independent inputs.
+    /// Whether the question can come from a capture with this scope ID. Where the scope outlives a run of the server, the
+    /// ID can't show it: whoever opens the capture compares its description with this scope.
+    pub fn accepts_receipt(&self, id: &str) -> bool {
+        self.is_valid() && (self.outlives_a_run() || self.receipt_scope_id().is_ok_and(|own| own == id))
+    }
+
+    /// Whether one incident can have been seen in captures with these two scope IDs.
+    pub fn spans_receipts(&self, first: &str, other: &str) -> bool {
+        first == other || self.outlives_a_run()
+    }
+
+    fn outlives_a_run(&self) -> bool {
+        matches!(self.population, DiagnosticPopulation::CountedHistory { .. })
+    }
+
+    /// Recreate the plain capture namespace from the original question. Focused results are independent inputs. The
+    /// captures of counters have no namespace in common.
     pub fn receipt_scope_id(&self) -> Result<String> {
         if !self.is_valid() {
             return Err(culprit_model::locate_error!(invalid_page()));
@@ -126,6 +157,7 @@ impl<Source: DiagnosticSource> DiagnosticScope<Source> {
             DiagnosticPopulation::Source { .. } | DiagnosticPopulation::QueryHistory { .. } => {
                 self.partition.scoped_id(crate::CAPTURE_SCOPE_DOMAIN, &self.target, &self.source, &())
             }
+            DiagnosticPopulation::CountedHistory { .. } => Err(culprit_model::locate_error!(invalid_page())),
         }
     }
 
@@ -139,7 +171,7 @@ impl<Source: DiagnosticSource> DiagnosticScope<Source> {
     /// The same history of the same database, which was restored or made anew since the other one. What belongs to the
     /// other one can't go on here. Without an ID on both sides, nobody knows that.
     pub fn replaces(&self, other: &Self) -> bool {
-        matches!(self.population, DiagnosticPopulation::QueryHistory { .. })
+        self.population.history().is_some()
             && self.native_epoch.is_some()
             && other.native_epoch.is_some()
             && self.native_epoch != other.native_epoch
@@ -155,9 +187,8 @@ impl<Source: DiagnosticSource> DiagnosticScope<Source> {
     /// Another history of the same database, for example the one of another server that counts only its own work. The IDs of
     /// their queries mean the same.
     pub fn is_beside(&self, other: &Self) -> bool {
-        let is_history = |scope: &Self| matches!(scope.population, DiagnosticPopulation::QueryHistory { .. });
-        is_history(self)
-            && is_history(other)
+        self.population.history().is_some()
+            && other.population.history().is_some()
             && self.population != other.population
             && self.native_epoch == other.native_epoch
             && self.same_read(other)
@@ -256,6 +287,24 @@ mod tests {
         assert!(!history("primary").is_beside(&restored), "its queries can have other IDs");
         assert!(!history("primary").is_beside(&database_scope()), "that one isn't a history");
         assert_eq!(history("primary").receipt_scope_id().unwrap(), database_scope().receipt_scope_id().unwrap());
+    }
+
+    #[test]
+    fn only_the_hours_of_counters_outlive_the_run_that_a_capture_names() {
+        let history = CollectedQueryPopulation::Population { identity: NativeIdentity::new("primary") };
+        let of = |population| DiagnosticScope { population, ..database_scope() };
+        let recorded = of(DiagnosticPopulation::QueryHistory { history: history.clone() });
+        let own = recorded.receipt_scope_id().unwrap();
+        assert!(recorded.accepts_receipt(&own) && recorded.spans_receipts(&own, &own));
+        assert!(!recorded.accepts_receipt("another run") && !recorded.spans_receipts(&own, "another run"));
+
+        let counted = of(DiagnosticPopulation::CountedHistory { history: history.clone() });
+        assert!(counted.receipt_scope_id().is_err(), "each run has its own");
+        assert!(counted.accepts_receipt(&own) && counted.accepts_receipt("another run"));
+        assert!(counted.spans_receipts(&own, "another run"));
+        assert_eq!((counted.population.history(), recorded.population.history()), (Some(&history), Some(&history)));
+        let unknown = of(DiagnosticPopulation::CountedHistory { history: CollectedQueryPopulation::Unknown });
+        assert!(!unknown.accepts_receipt(&own));
     }
 
     #[test]

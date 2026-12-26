@@ -2,7 +2,7 @@
 use crate::evidence::NativeProjection;
 use crate::facts::EngineFact;
 use crate::retained_synthesis::{LaterHistory, activity, operational_reports::SingleSource};
-use crate::telemetry::{ActivityObservation, DiagnosticPopulation, EngineDiagnosis, NativeDataset, ProviderIncident};
+use crate::telemetry::{ActivityObservation, EngineDiagnosis, NativeDataset, ProviderIncident};
 use culprit_check_kit::{incident_limit::Trouble, sections::failures::RecordedFailure};
 use culprit_checks::{
     blocking::SeenAt,
@@ -501,13 +501,11 @@ fn from_report<'a>(
         ReportInput::Original(observation) => {
             observation.explain(original, position, engine, Some((episode.signal.responsible(), others)))
         }
-        ReportInput::Statement(opened) => match &episode.scope.population {
-            DiagnosticPopulation::QueryHistory { history } => {
-                let recorded = queries::Recorded { original, definitions, history };
-                queries::of_hour(&recorded, opened, engine, episode.signal.responsible(), hour)
-            }
-            _ => Err(locate_error!(invalid())),
-        },
+        ReportInput::Statement(opened) => {
+            let history = episode.scope.population.history().ok_or_else(|| locate_error!(invalid()))?;
+            let recorded = queries::Recorded { original, definitions, history };
+            queries::of_hour(&recorded, opened, engine, episode.signal.responsible(), hour)
+        }
         ReportInput::Provider(incident) => {
             let native = incident.native();
             let mut explanation = Explanation::from_messages(

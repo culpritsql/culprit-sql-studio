@@ -62,19 +62,22 @@ impl CollectionDescription {
         let invalid = || locate_error!(CollectionStop::InvalidPage.error());
         let RecordedIn { query_ids, .. } = self.recorded_in(&history).ok_or_else(invalid)?;
         let DiagnosticScope { target, partition, source, measurement_scope, .. } = qualified_scope(self)?;
-        // The history already names the server that counts, and the incident goes on when that server is restarted.
-        let partition = if self.query_history().is_some() { partition } else { SourcePartition::Target };
+        let (partition, population) = if self.query_history().is_some() {
+            (partition, DiagnosticPopulation::QueryHistory { history })
+        } else {
+            // The history already names the server that counts, and the incident goes on when that server is restarted.
+            (SourcePartition::Target, DiagnosticPopulation::CountedHistory { history })
+        };
         let native_epoch = query_ids.id().map(str::to_owned);
-        let population = DiagnosticPopulation::QueryHistory { history };
         let scope = DiagnosticScope { target, partition, source, population, measurement_scope, native_epoch };
         scope.is_valid().then_some(scope).ok_or_else(invalid)
     }
 
     /// The scope of this capture for an incident of the given one.
     pub(crate) fn scope_like(&self, scope: &DiagnosticScope) -> Result<DiagnosticScope> {
-        match &scope.population {
-            DiagnosticPopulation::QueryHistory { history } => self.history_scope(history.clone()),
-            DiagnosticPopulation::Activity { .. } | DiagnosticPopulation::Source { .. } => self.diagnostic_scope(),
+        match scope.population.history() {
+            Some(history) => self.history_scope(history.clone()),
+            None => self.diagnostic_scope(),
         }
     }
 

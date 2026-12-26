@@ -189,3 +189,26 @@ async fn an_hour_in_which_nothing_ran_is_known_to_be_quiet() {
     assert!(hour.page.measured.contains(&LedgerMeasure::Work(WorkMeasure::Elapsed)) && hour.page.left_out.is_empty());
     assert!(hour.recorded.is_some_and(|recorded| recorded.heavy.is_empty()));
 }
+
+/// What a server counted before a restart can't be compared with what it counts now, so nobody makes up a share. The
+/// incident waits for the next read, which is compared with this one.
+#[tokio::test]
+async fn the_first_read_of_a_server_that_started_again_has_no_hour() {
+    use culprit_core::{Observation, ObservationBody};
+    let (source, mut rows) = counted(1_100, BUSY);
+    let [
+        TelemetryRecord::Operational(Observation { body: ObservationBody::StatementCounterBlock(listed), .. }),
+        TelemetryRecord::Operational(Observation { body: ObservationBody::StatementPopulation(all), .. }),
+    ] = rows.as_mut_slice()
+    else {
+        panic!("its statements and their sum")
+    };
+    all.since = None;
+    let listed = one_record(StatementCounterBlock::pack(listed.samples.clone()));
+    rows[0] = listed;
+    let first = seal_counters((source, rows)).await;
+    let texts = texts(&first).await;
+    let (read, texts_read) = (first.verified_original().unwrap(), texts.verified_original().unwrap());
+    let replayed = policy().replay(&[&read, &texts_read], NOW, &display(), vec![], EarlierAnalyses::default()).unwrap();
+    assert!(replayed.hours.is_empty(), "{:?}", replayed.hours);
+}

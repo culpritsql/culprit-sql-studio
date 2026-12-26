@@ -292,11 +292,13 @@ impl<Source: DiagnosticSource, Signal: Serialize, Report, Stages> EpisodeHistory
             && kept_answers::are_valid(&self.answers)
             && self.first_seen_at <= self.last_seen_at
             && (self.first != self.latest || self.first_seen_at == self.last_seen_at)
-            && self.scope.receipt_scope_id().is_ok_and(|id| id == origin.source_scope_id)
+            && self.scope.accepts_receipt(&origin.source_scope_id)
             && self.expected_id().is_ok_and(|expected| expected == self.id)
             && matches_signal(&self.first)
             && [Some(&self.latest), self.peak.as_ref()].into_iter().flatten().all(|other| {
-                other.source_scope_id == self.first.source_scope_id && other.is_valid() && matches_signal(other)
+                self.scope.spans_receipts(&self.first.source_scope_id, &other.source_scope_id)
+                    && other.is_valid()
+                    && matches_signal(other)
             })
     }
 }

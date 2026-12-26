@@ -538,10 +538,7 @@ impl Files {
             return Err(conflict());
         }
         let hours = self.journal.with_conn(|conn| stored::hours_of(conn, &input.parent.capture.observation_id))?;
-        let is_same = |hour: &RecordedHour| {
-            matches!(&revision.episode.scope.population, DiagnosticPopulation::QueryHistory { history }
-                if *history == hour.history)
-        };
+        let is_same = |hour: &RecordedHour| revision.episode.scope.population.history() == Some(&hour.history);
         hours.into_iter().find(is_same).map(Some).ok_or_else(conflict)
     }
 
