@@ -2,7 +2,7 @@ use super::*;
 use crate::capture_fixtures::object_definitions::memory_feedback::{MemoryFeedbackCase, memory_feedback_evidence};
 use culprit_core::evidence::EvidenceCapture;
 use culprit_core::evidence::NativeRange;
-use culprit_model::{error_detail::DeliveryProblem, plan::digest};
+use culprit_model::plan::digest;
 use culprit_protocol::TelemetryStream;
 use std::sync::atomic::Ordering;
 
@@ -66,7 +66,6 @@ pub async fn changed_retained_feedback_identity_version_or_native_payload_digest
     let fixture = Fixture::new::<H>(source, records).await;
     let schema = fixture.catalog.get(TelemetryStream::ObjectDefinitions).unwrap();
     let details = schema.columns().iter().position(|column| column.name == "Details").unwrap();
-    let opens = fixture.recovery.object_reads.load(Ordering::SeqCst);
     *fixture.recovery.fault.lock().unwrap() = Fault::None;
     for (column, pointer, value) in [
         ("Details", "/context/identity/sql_handle", json!("0x09090909")),
@@ -83,27 +82,14 @@ pub async fn changed_retained_feedback_identity_version_or_native_payload_digest
             let index = schema.columns().iter().position(|field| field.name == column).unwrap();
             rows[0][index] = value;
         }
-        fixture.replies(vec![rows]);
-        let error = read(&fixture, true).await.unwrap_err();
-        assert_eq!(
-            error.detail,
-            Some(culprit_model::ErrorDetail::Delivery(DeliveryProblem::Integrity)),
-            "{column}{pointer}"
-        );
-        assert_eq!(fixture.recovery.object_reads.load(Ordering::SeqCst), opens);
+        assert_changes_cost_only_themselves(&fixture, FAMILY, &rows).await;
     }
 }
 
 pub async fn feedback_native_tail_must_verify_through_eof_before_any_record_is_returned<H: StoreEvidenceHarness>() {
     let (source, records) = memory_feedback_evidence(MemoryFeedbackCase::DisabledUnstable);
     let fixture = Fixture::new::<H>(source, records).await;
-    let opens = fixture.recovery.object_reads.load(Ordering::SeqCst);
-    for fault in [Fault::Corrupt, Fault::Truncate, Fault::LateError] {
-        *fixture.recovery.fault.lock().unwrap() = fault;
-        fixture.reply_families(FAMILY, 1);
-        assert!(read(&fixture, true).await.is_err());
-    }
-    assert_eq!(fixture.recovery.object_reads.load(Ordering::SeqCst) - opens, 3);
+    assert_broken_originals_give_nothing(&fixture, FAMILY).await;
 }
 
 async fn read(fixture: &Fixture, recovery: bool) -> culprit_model::Result<EvidenceCapture> {

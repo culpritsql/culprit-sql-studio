@@ -74,7 +74,7 @@ async fn suspect_pages_with_an_unrecognized_preparation_header_refuses_before_cl
 }
 
 #[tokio::test]
-async fn suspect_pages_rejects_forged_details_under_original_custody() {
+async fn suspect_pages_leaves_out_forged_details_under_original_custody() {
     let fixture = active_fixture().await;
     for (field, forged) in [
         ("/sample/row/retained_rows", json!("9007199254740994")),
@@ -90,15 +90,13 @@ async fn suspect_pages_rejects_forged_details_under_original_custody() {
         let mut changed = original.clone();
         changed[details_column] = json!(serde_json::to_string(&details).unwrap());
 
-        for rows in [vec![changed.clone()], vec![original.clone(), changed.clone()], vec![changed, original]] {
-            fixture.replies(vec![rows]);
-            assert_integrity(replay(&fixture, &fixture.reader).await);
-        }
+        assert_one_good_copy_is_enough(&fixture, FAMILY, &changed).await;
+        assert_changes_cost_only_themselves(&fixture, FAMILY, &[changed]).await;
     }
 }
 
 #[tokio::test]
-async fn suspect_pages_rejects_foreign_scope_tag_and_out_of_range_ordinal() {
+async fn suspect_pages_leaves_out_a_foreign_scope_tag_or_an_out_of_range_ordinal() {
     let fixture = active_fixture().await;
     let schema = fixture.catalog.get(STREAM).unwrap();
     for (name, value) in [
@@ -113,13 +111,15 @@ async fn suspect_pages_rejects_foreign_scope_tag_and_out_of_range_ordinal() {
         let column = column(schema, name);
         assert_ne!(row[column], value);
         row[column] = value;
-        fixture.replies(vec![vec![row]]);
-        assert_integrity(replay(&fixture, &fixture.reader).await);
+        assert_changes_cost_only_themselves(&fixture, FAMILY, &[row]).await;
     }
 
-    // A row outside the requested page still fails the range membership audit.
-    fixture.query.replies.lock().unwrap().extend([vec![fixture.publication.clone()], vec![vec![json!(1)]]]);
-    assert_integrity(replay(&fixture, &fixture.reader).await);
+    // A row outside the requested page is damage of the capture. The audit finds it, and the known rows are there.
+    let audit = vec![vec![json!(1)]];
+    fixture.query.replies.lock().unwrap().extend([vec![fixture.publication.clone()], audit, fixture.rows.clone()]);
+    let uncertain = replay(&fixture, &fixture.reader).await.unwrap();
+    assert_eq!(uncertain.gaps(), [damaged_capture()]);
+    assert_eq!(uncertain.records().len(), 1);
 }
 
 #[tokio::test]
@@ -131,10 +131,10 @@ async fn suspect_pages_missing_custody_does_not_create_a_zero_point() {
     let unpublished = replay(&fixture, &fixture.reader).await.unwrap();
     assert_gap(&unpublished, EvidenceGapReason::NotPublished, None, None, None, 1);
 
-    let mut publication = fixture.publication.clone();
-    publication[column(fixture.catalog.publication(), "ReceiptsSha256")] = json!(digest(b"uncommitted-receipts"));
-    fixture.query.replies.lock().unwrap().push_back(vec![publication]);
-    assert_integrity(replay(&fixture, &fixture.reader).await);
+    let mut uncommitted = active_fixture().await;
+    let receipts = column(uncommitted.catalog.publication(), "ReceiptsSha256");
+    uncommitted.publication[receipts] = json!(digest(b"uncommitted-receipts"));
+    assert_changes_cost_only_themselves(&uncommitted, FAMILY, &uncommitted.rows).await;
 
     let reader = culprit_store_clickhouse::evidence::new(
         fixture.query.clone(),
@@ -172,13 +172,6 @@ async fn replay(fixture: &Fixture, reader: &EvidenceReader) -> Result<EvidenceCa
 
 fn column(schema: &Schema, name: &str) -> usize {
     schema.columns().iter().position(|column| column.name == name).unwrap()
-}
-
-fn assert_integrity(result: Result<EvidenceCapture>) {
-    assert_eq!(
-        result.unwrap_err().detail,
-        Some(culprit_model::error::ErrorDetail::Delivery(DeliveryProblem::Integrity))
-    );
 }
 
 fn assert_gap(

@@ -1,5 +1,5 @@
 use super::*;
-use culprit_model::{error_detail::DeliveryProblem, plan::digest};
+use culprit_model::plan::digest;
 use culprit_protocol::TelemetryStream;
 use std::sync::atomic::Ordering;
 
@@ -61,7 +61,6 @@ pub async fn changed_definition_incarnation_origin_or_sql_cannot_borrow_the_orig
         let (source, records) = case.definitions.unwrap();
         let family = EvidenceFamily::QueryDefinitions;
         let fixture = Fixture::new::<H>(source.clone(), records.clone()).await;
-        let opens = fixture.recovery.object_reads.load(Ordering::SeqCst);
         *fixture.recovery.fault.lock().unwrap() = Fault::None;
         let schema = fixture.catalog.get(TelemetryStream::QueryDefinitions).unwrap();
         let mut rows = fixture.rows_for(EvidenceFamily::QueryDefinitions);
@@ -88,15 +87,7 @@ pub async fn changed_definition_incarnation_origin_or_sql_cannot_borrow_the_orig
             }
             rows[0][column] = json!(value.to_string());
         }
-        fixture.replies(vec![rows]);
-        let options = EvidenceReadBudget { recovery_payloads: Some(RecoveryPayloadBudget::default()), ..budget() };
-        let error = fixture
-            .reader()
-            .read_capture(&fixture.range, &[family], options, Some(fixture.recovery.as_ref()))
-            .await
-            .unwrap_err();
-        assert_eq!(error.detail, Some(culprit_model::ErrorDetail::Delivery(DeliveryProblem::Integrity)), "{field}");
-        assert_eq!(fixture.recovery.object_reads.load(Ordering::SeqCst), opens, "{field}");
+        assert_changes_cost_only_themselves(&fixture, &[family], &rows).await;
     }
 }
 

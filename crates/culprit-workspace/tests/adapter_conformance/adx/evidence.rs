@@ -9,6 +9,13 @@ use culprit_model::{
 };
 use culprit_protocol::TelemetryStream;
 
+use crate::adapter_conformance::store_conformance::{
+    StoreMockReplies,
+    damaged::{
+        Archive, Written, assert_broken_originals_give_nothing, assert_changes_cost_only_themselves,
+        assert_one_good_copy_is_enough, damaged_capture,
+    },
+};
 use crate::capture_fixtures::Recovery;
 use culprit_core::telemetry::*;
 use culprit_evidence::analytical::evidence::*;
@@ -46,7 +53,9 @@ struct Fixture {
     range: CommittedRange,
     indexes: Arc<ProjectionIndexes>,
     rows: Vec<Vec<Value>>,
+    /// The row of completion that the archive serves. A test may change it.
     publication: Vec<Value>,
+    written_publication: Vec<Value>,
 }
 impl Fixture {
     async fn new(source: CollectionDescription, records: Vec<TelemetryRecord>) -> Self {
@@ -97,6 +106,7 @@ impl Fixture {
             range,
             indexes: indexes.reader(),
             rows,
+            written_publication: publication.clone(),
             publication,
         }
     }
@@ -104,10 +114,7 @@ impl Fixture {
         culprit_store_adx::evidence::new(self.query.clone(), self.indexes.clone()).unwrap()
     }
     fn replies(&self, pages: Vec<Vec<Vec<Value>>>) {
-        let mut replies = self.query.replies.lock().unwrap();
-        replies.push_back(Reply::Rows(vec![self.publication.clone()]));
-        replies.push_back(Reply::Audit(0));
-        replies.extend(pages.into_iter().map(Reply::Rows));
+        self.serve(&self.publication, pages);
     }
     fn rows_for(&self, family: EvidenceFamily) -> Vec<Vec<Value>> {
         self.batch_rows(family).map(|(_, rows)| rows).unwrap_or_default()
@@ -132,6 +139,26 @@ impl Fixture {
                 replies.push_back(Reply::Batch { id: id.into(), after: 0, page_rows, remaining: rows.into() });
             }
         }
+    }
+}
+impl Archive for Fixture {
+    fn written(&self) -> Written<'_> {
+        Written {
+            range: &self.range,
+            recovery: &self.recovery,
+            catalog: self.catalog.as_ref(),
+            rows: &self.rows,
+            completion: &self.written_publication,
+        }
+    }
+    fn completion(&self) -> &[Value] {
+        &self.publication
+    }
+    fn serve(&self, completion: &[Value], pages: Vec<Vec<Vec<Value>>>) {
+        AdxMockReplies(self.query.clone()).push(completion.to_vec(), pages);
+    }
+    fn reader(&self) -> impl std::ops::Deref<Target = EvidenceReader> {
+        Box::new(Fixture::reader(self))
     }
 }
 fn budget() -> EvidenceReadBudget {
@@ -292,18 +319,12 @@ async fn corrupt_operational_shapes_or_counter_units_cannot_hide_behind_the_nati
         }
         rows[counter][details] = json!(serde_json::to_string(&value).unwrap());
         assert_eq!(rows[counter][native_digest], fixture.rows[counter][native_digest]);
-        fixture.replies(vec![rows]);
-        let error = fixture
-            .reader()
-            .read_capture(&fixture.range, &[EvidenceFamily::OperationalSamples], budget(), None)
-            .await
-            .unwrap_err();
-        assert_eq!(error.detail, Some(culprit_model::error::ErrorDetail::Delivery(DeliveryProblem::Integrity)));
+        assert_changes_cost_only_themselves(&fixture, &[EvidenceFamily::OperationalSamples], &rows).await;
     }
 }
 
 #[tokio::test]
-async fn conflicting_rows_or_completion_heads_are_rejected_but_identical_retries_collapse() {
+async fn a_conflicting_row_is_left_out_and_conflicting_completion_heads_are_told_but_identical_retries_collapse() {
     let (source, record) = crate::common::collector::pool_history();
     let fixture = Fixture::new(source, vec![record]).await;
     fixture.replies(vec![vec![fixture.rows[0].clone(), fixture.rows[0].clone()]]);
@@ -318,25 +339,21 @@ async fn conflicting_rows_or_completion_heads_are_rejected_but_identical_retries
     let schema = fixture.catalog.get(TelemetryStream::ResourceSamples).unwrap();
     let column = schema.columns().iter().position(|column| column.name == "Metrics").unwrap();
     wrong[column] = json!("[]");
-    fixture.replies(vec![vec![fixture.rows[0].clone(), wrong]]);
-    let error = fixture
-        .reader()
-        .read_capture(&fixture.range, &[EvidenceFamily::ResourceSamples], budget(), None)
-        .await
-        .unwrap_err();
-    assert_eq!(error.detail, Some(culprit_model::error::ErrorDetail::Delivery(DeliveryProblem::Integrity)));
+    assert_one_good_copy_is_enough(&fixture, &[EvidenceFamily::ResourceSamples], &wrong).await;
     let mut wrong = fixture.publication.clone();
     let sequence =
         fixture.catalog.publication().columns().iter().position(|column| column.name == "CaptureSequence").unwrap();
     wrong[sequence] = json!(99);
-    fixture.query.replies.lock().unwrap().push_back(Reply::Rows(vec![fixture.publication.clone(), wrong]));
-    assert!(
-        fixture
-            .reader()
-            .read_capture(&fixture.range, &[EvidenceFamily::ResourceSamples], budget(), None)
-            .await
-            .is_err()
-    );
+    let heads = vec![fixture.publication.clone(), wrong];
+    let rows = Reply::Rows(fixture.rows.clone());
+    fixture.query.replies.lock().unwrap().extend([Reply::Rows(heads), Reply::Audit(0), rows]);
+    let uncertain = fixture
+        .reader()
+        .read_capture(&fixture.range, &[EvidenceFamily::ResourceSamples], budget(), None)
+        .await
+        .unwrap();
+    assert_eq!(uncertain.gaps(), [damaged_capture()]);
+    assert_eq!(uncertain.records().len(), 1);
 }
 
 #[tokio::test]
@@ -537,7 +554,7 @@ mod query_store_statements;
 mod resource_discovery;
 
 struct AdxMockReplies(Arc<Queries>);
-impl crate::adapter_conformance::store_conformance::StoreMockReplies for AdxMockReplies {
+impl StoreMockReplies for AdxMockReplies {
     fn push(&self, publication: Vec<Value>, pages: Vec<Vec<Vec<Value>>>) {
         let mut replies = self.0.replies.lock().unwrap();
         replies.push_back(Reply::Rows(vec![publication]));
@@ -578,9 +595,7 @@ impl crate::adapter_conformance::store_conformance::StoreEvidenceHarness for Sto
         json!(rfc3339)
     }
 
-    fn new_reader(
-        indexes: Arc<ProjectionIndexes>,
-    ) -> (Box<dyn crate::adapter_conformance::store_conformance::StoreMockReplies>, EvidenceReader) {
+    fn new_reader(indexes: Arc<ProjectionIndexes>) -> (Box<dyn StoreMockReplies>, EvidenceReader) {
         let query = Arc::new(Queries::default());
         let reader = culprit_store_adx::evidence::new(query.clone(), indexes).unwrap();
         (Box::new(AdxMockReplies(query)), reader)

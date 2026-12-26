@@ -1,5 +1,5 @@
 use super::*;
-use culprit_model::{error_detail::DeliveryProblem, plan::digest};
+use culprit_model::plan::digest;
 use culprit_protocol::TelemetryStream;
 use std::sync::atomic::Ordering;
 
@@ -44,22 +44,7 @@ async fn presence_coverage_counter_and_position_substitution_fail_original_proje
         let mut rows = fixture.rows_for(EvidenceFamily::QueryRuntime);
         let column = schema.columns().iter().position(|column| column.name == field).unwrap();
         rows[0][column] = value;
-        fixture.replies(vec![vec![rows.remove(0)]]);
-        let error = fixture
-            .reader()
-            .read_capture(
-                &fixture.range,
-                &[EvidenceFamily::QueryRuntime],
-                EvidenceReadBudget { page_rows: 1, ..budget() },
-                None,
-            )
-            .await
-            .unwrap_err();
-        assert_eq!(
-            error.detail,
-            Some(culprit_model::error::ErrorDetail::Delivery(DeliveryProblem::Integrity)),
-            "{field}"
-        );
+        assert_changes_cost_only_themselves(&fixture, &[EvidenceFamily::QueryRuntime], &[rows.remove(0)]).await;
     }
 }
 

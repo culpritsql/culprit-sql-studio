@@ -1,5 +1,5 @@
 use super::*;
-use culprit_model::{error_detail::DeliveryProblem, plan::digest};
+use culprit_model::plan::digest;
 use culprit_protocol::{CollectionSubject, TelemetryStream};
 use std::sync::atomic::Ordering;
 
@@ -37,13 +37,7 @@ pub async fn diagnostic_revisions_keep_private_targets_out_of_warehouse_rows_and
                 _ => unreachable!(),
             };
             injected[details] = json!(serde_json::to_string(&changed).unwrap());
-            fixture.replies(vec![vec![injected]]);
-            let error = fixture
-                .reader()
-                .read_capture(&fixture.range, &[EvidenceFamily::OperationalSamples], budget(), None)
-                .await
-                .unwrap_err();
-            assert_eq!(error.detail, Some(culprit_model::ErrorDetail::Delivery(DeliveryProblem::Integrity)), "{field}");
+            assert_changes_cost_only_themselves(&fixture, &[EvidenceFamily::OperationalSamples], &[injected]).await;
             assert!(matches!(*fixture.recovery.fault.lock().unwrap(), Fault::Stall));
         }
     }

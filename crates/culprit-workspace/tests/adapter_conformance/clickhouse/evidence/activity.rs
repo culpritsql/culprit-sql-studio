@@ -1,5 +1,4 @@
 use super::*;
-use culprit_model::error_detail::DeliveryProblem;
 use culprit_protocol::TelemetryStream;
 
 #[tokio::test]
@@ -38,18 +37,8 @@ async fn activity_readback_preserves_exact_originals_unknowns_empty_populations_
                 let mut facts: Value = serde_json::from_str(changed[column].as_str().unwrap()).unwrap();
                 *facts.pointer_mut(pointer).unwrap() = value;
                 changed[column] = json!(serde_json::to_string(&facts).unwrap());
-                fixture.replies(vec![vec![changed]]);
-                let error = fixture
-                    .reader
-                    .read_capture(
-                        &fixture.range,
-                        &[EvidenceFamily::ActivityObservations],
-                        EvidenceReadBudget::default(),
-                        None,
-                    )
-                    .await
-                    .unwrap_err();
-                assert_eq!(error.detail, Some(culprit_model::error::ErrorDetail::Delivery(DeliveryProblem::Integrity)));
+                assert_changes_cost_only_themselves(&fixture, &[EvidenceFamily::ActivityObservations], &[changed])
+                    .await;
                 assert!(matches!(*fixture.recovery.fault.lock().unwrap(), Fault::Stall));
             }
         }

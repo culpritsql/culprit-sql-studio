@@ -560,20 +560,19 @@ impl EvidenceReader {
                 .checked_add(page.rows.len() as u32)
                 .ok_or_else(|| locate_error!(capacity()))?;
             // The archive can hold a row twice. One good copy of it is enough.
-            let (mut seen, mut damaged) = (BTreeSet::new(), BTreeSet::new());
+            let (mut seen, mut damaged, mut has_lost_its_place) = (BTreeSet::new(), BTreeSet::new(), false);
             for row in page.rows {
                 let position = row.get(ordinal_column).and_then(Value::as_u64);
                 let position = position.and_then(|value| usize::try_from(value).ok());
                 let Some(ordinal) = position.filter(|ordinal| *ordinal > after && *ordinal <= until) else {
-                    // It can be any of those that nothing else shows.
-                    damaged.extend(after + 1..=until);
+                    has_lost_its_place = true;
                     continue;
                 };
-                if seen.contains(&ordinal) {
-                    continue;
-                }
                 if schema.returned_digest(&row).ok() != Some(expected[ordinal - 1].digest) {
                     damaged.insert(ordinal);
+                    continue;
+                }
+                if seen.contains(&ordinal) {
                     continue;
                 }
                 let receipt = &batch.rows[ordinal - 1];
@@ -592,8 +591,10 @@ impl EvidenceReader {
                 }
                 seen.insert(ordinal);
             }
+            // A damaged row can also name the place of another one. Then it can be any that nothing else shows.
+            has_lost_its_place |= !damaged.is_disjoint(&seen);
             for ordinal in (after + 1..=until).filter(|ordinal| !seen.contains(ordinal)) {
-                let reason = match damaged.contains(&ordinal) {
+                let reason = match has_lost_its_place || damaged.contains(&ordinal) {
                     true => EvidenceGapReason::Damaged,
                     false => EvidenceGapReason::MissingRows,
                 };

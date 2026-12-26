@@ -1,6 +1,5 @@
 use super::*;
 use culprit_model::Counter;
-use culprit_model::error_detail::DeliveryProblem;
 use culprit_postgres_knowledge::transaction_metadata::{
     MAX_TRANSACTION_METADATA_OBSERVATIONS, TransactionMetadataWait,
 };
@@ -70,18 +69,7 @@ pub async fn edited_cache_status_database_scope_or_native_xmin_cannot_borrow_the
         let mut details: Value = serde_json::from_str(rows[0][details_column].as_str().unwrap()).unwrap();
         *details.pointer_mut(path).unwrap() = value;
         rows[0][details_column] = json!(details.to_string());
-        fixture.replies(vec![rows]);
-        let error = fixture
-            .reader()
-            .read_capture(
-                &fixture.range,
-                &[EvidenceFamily::OperationalSamples],
-                EvidenceReadBudget { page_rows: 1, ..Default::default() },
-                None,
-            )
-            .await
-            .unwrap_err();
-        assert_eq!(error.detail, Some(culprit_model::ErrorDetail::Delivery(DeliveryProblem::Integrity)));
+        assert_changes_cost_only_themselves(&fixture, &[EvidenceFamily::OperationalSamples], &rows).await;
     }
 }
 

@@ -1,5 +1,4 @@
 use super::*;
-use culprit_model::error_detail::DeliveryProblem;
 use culprit_protocol::{
     TelemetryStream,
     wait_semantics::{WaitCaptureCoverage, WaitCaptureState},
@@ -73,8 +72,6 @@ async fn a_changed_published_dictionary_cannot_supply_another_meaning_for_the_co
                 json!({"kind":"analyze","class":"lock"});
         }
         fixture.publication[column] = json!(serde_json::to_string(&description).unwrap());
-        fixture.reply_families(FAMILIES, 250);
-        let error = fixture.reader().read_capture(&fixture.range, FAMILIES, budget(), None).await.unwrap_err();
-        assert_eq!(error.detail, Some(culprit_model::error::ErrorDetail::Delivery(DeliveryProblem::Integrity)));
+        assert_changes_cost_only_themselves(&fixture, FAMILIES, &fixture.rows).await;
     }
 }

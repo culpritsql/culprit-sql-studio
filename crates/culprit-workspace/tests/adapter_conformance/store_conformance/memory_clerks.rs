@@ -2,7 +2,7 @@
 
 use super::*;
 use crate::capture_fixtures::memory_clerks::MemoryClerkCase;
-use culprit_model::{error_detail::DeliveryProblem, identity::SharedResourceKind, native_counters::CounterNature};
+use culprit_model::{identity::SharedResourceKind, native_counters::CounterNature};
 use culprit_protocol::{CollectionTarget, TelemetryStream};
 use std::sync::atomic::Ordering;
 
@@ -143,20 +143,7 @@ pub async fn changed_allocation_node_scope_reset_or_missing_details_cannot_borro
         let mut details: Value = serde_json::from_str(rows[0][column].as_str().unwrap()).unwrap();
         *details.pointer_mut(pointer).unwrap() = value;
         rows[0][column] = json!(serde_json::to_string(&details).unwrap());
-        fixture.replies(vec![rows]);
-        let opened = fixture.recovery.object_reads.load(Ordering::SeqCst);
-        let error = fixture
-            .reader()
-            .read_capture(
-                &fixture.range,
-                &[EvidenceFamily::OperationalSamples],
-                EvidenceReadBudget::default(),
-                Some(fixture.recovery.as_ref()),
-            )
-            .await
-            .unwrap_err();
-        assert_eq!(error.detail, Some(culprit_model::ErrorDetail::Delivery(DeliveryProblem::Integrity)), "{pointer}");
-        assert_eq!(fixture.recovery.object_reads.load(Ordering::SeqCst), opened);
+        assert_changes_cost_only_themselves(&fixture, &[EvidenceFamily::OperationalSamples], &rows).await;
     }
     let (fixture, _, _) = collected::<H>(MemoryClerkCase::Exact).await;
     let column = fixture
@@ -169,14 +156,5 @@ pub async fn changed_allocation_node_scope_reset_or_missing_details_cannot_borro
         .unwrap();
     let mut rows = fixture.rows.clone();
     rows[0][column] = Value::Null;
-    fixture.replies(vec![rows]);
-    let opened = fixture.recovery.object_reads.load(Ordering::SeqCst);
-    assert!(
-        fixture
-            .reader()
-            .read_capture(&fixture.range, &[EvidenceFamily::OperationalSamples], EvidenceReadBudget::default(), None)
-            .await
-            .is_err()
-    );
-    assert_eq!(fixture.recovery.object_reads.load(Ordering::SeqCst), opened);
+    assert_changes_cost_only_themselves(&fixture, &[EvidenceFamily::OperationalSamples], &rows).await;
 }

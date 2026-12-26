@@ -1,6 +1,5 @@
 use super::*;
 use culprit_model::{
-    error_detail::DeliveryProblem,
     identity::SharedResourceKind,
     plan::{DefinitionPayload, PayloadUnavailable, digest},
 };
@@ -42,13 +41,7 @@ async fn runtime_distributions_preserve_native_bounds_independent_clocks_and_per
                 let Some(field) = details.pointer_mut(pointer) else { continue };
                 *field = value;
                 tampered[column] = json!(serde_json::to_string(&details).unwrap());
-                fixture.replies(vec![vec![tampered]]);
-                let error = fixture
-                    .reader()
-                    .read_capture(&fixture.range, &[EvidenceFamily::OperationalSamples], budget(), None)
-                    .await
-                    .unwrap_err();
-                assert_eq!(error.detail, Some(culprit_model::error::ErrorDetail::Delivery(DeliveryProblem::Integrity)));
+                assert_changes_cost_only_themselves(&fixture, &[EvidenceFamily::OperationalSamples], &[tampered]).await;
                 assert!(matches!(*fixture.recovery.fault.lock().unwrap(), Fault::Stall));
             }
         }
@@ -84,13 +77,7 @@ async fn task_space_reads_preserve_exact_counters_context_checks_and_empty_sourc
                 let mut details: Value = serde_json::from_str(tampered[column].as_str().unwrap()).unwrap();
                 *details.pointer_mut(pointer).unwrap() = value;
                 tampered[column] = json!(serde_json::to_string(&details).unwrap());
-                fixture.replies(vec![vec![tampered]]);
-                let error = fixture
-                    .reader()
-                    .read_capture(&fixture.range, &[EvidenceFamily::OperationalSamples], budget(), None)
-                    .await
-                    .unwrap_err();
-                assert_eq!(error.detail, Some(culprit_model::error::ErrorDetail::Delivery(DeliveryProblem::Integrity)));
+                assert_changes_cost_only_themselves(&fixture, &[EvidenceFamily::OperationalSamples], &[tampered]).await;
                 assert!(matches!(*fixture.recovery.fault.lock().unwrap(), Fault::Stall));
             }
         }
@@ -122,13 +109,7 @@ async fn statement_work_points_preserve_typed_native_counts_zeros_and_read_cover
             let mut details: Value = serde_json::from_str(tampered[column].as_str().unwrap()).unwrap();
             details["totals"][0]["total"]["value"] = json!("1");
             tampered[column] = json!(serde_json::to_string(&details).unwrap());
-            fixture.replies(vec![vec![tampered]]);
-            let error = fixture
-                .reader()
-                .read_capture(&fixture.range, &[EvidenceFamily::OperationalSamples], budget(), None)
-                .await
-                .unwrap_err();
-            assert_eq!(error.detail, Some(culprit_model::error::ErrorDetail::Delivery(DeliveryProblem::Integrity)));
+            assert_changes_cost_only_themselves(&fixture, &[EvidenceFamily::OperationalSamples], &[tampered]).await;
         }
     }
 }
@@ -163,13 +144,7 @@ async fn page_wait_reads_preserve_original_requests_mapping_failures_and_exact_n
             for details in crate::capture_fixtures::page_waits::page_wait_tamper_cases(&original) {
                 let mut tampered = first.clone();
                 tampered[column] = json!(serde_json::to_string(&details).unwrap());
-                fixture.replies(vec![vec![tampered]]);
-                let error = fixture
-                    .reader()
-                    .read_capture(&fixture.range, &[EvidenceFamily::OperationalSamples], budget(), None)
-                    .await
-                    .unwrap_err();
-                assert_eq!(error.detail, Some(culprit_model::error::ErrorDetail::Delivery(DeliveryProblem::Integrity)));
+                assert_changes_cost_only_themselves(&fixture, &[EvidenceFamily::OperationalSamples], &[tampered]).await;
             }
         }
     }
@@ -203,13 +178,7 @@ async fn memory_participants_preserve_scope_exact_values_unknowns_and_zero_row_c
             let column = schema.columns().iter().position(|column| column.name == "FactKind").unwrap();
             let mut tampered = first.clone();
             tampered[column] = json!("unproven-request-owner");
-            fixture.replies(vec![vec![tampered]]);
-            let error = fixture
-                .reader()
-                .read_capture(&fixture.range, &[EvidenceFamily::OperationalSamples], budget(), None)
-                .await
-                .unwrap_err();
-            assert_eq!(error.detail, Some(culprit_model::error::ErrorDetail::Delivery(DeliveryProblem::Integrity)));
+            assert_changes_cost_only_themselves(&fixture, &[EvidenceFamily::OperationalSamples], &[tampered]).await;
         }
     }
 }
@@ -250,13 +219,7 @@ async fn native_failure_formats_keep_exact_context_partial_coverage_and_proof_me
         let column = schema.columns().iter().position(|column| column.name == "FactKind").unwrap();
         let mut tampered = fixture.rows[0].clone();
         tampered[column] = json!("unproven-native-format");
-        fixture.replies(vec![vec![tampered]]);
-        let error = fixture
-            .reader()
-            .read_capture(&fixture.range, &[EvidenceFamily::OperationalSamples], budget(), None)
-            .await
-            .unwrap_err();
-        assert_eq!(error.detail, Some(culprit_model::error::ErrorDetail::Delivery(DeliveryProblem::Integrity)));
+        assert_changes_cost_only_themselves(&fixture, &[EvidenceFamily::OperationalSamples], &[tampered]).await;
     }
 }
 
@@ -318,13 +281,7 @@ async fn retained_memory_failures_keep_duplicate_native_rows_signed_values_and_u
     let mut details: Value = serde_json::from_str(tampered[details_column].as_str().unwrap()).unwrap();
     details["possible_leaked_memory_clerks"]["qualification"] = json!("parsed");
     tampered[details_column] = json!(serde_json::to_string(&details).unwrap());
-    fixture.replies(vec![vec![tampered]]);
-    let error = fixture
-        .reader()
-        .read_capture(&fixture.range, &[EvidenceFamily::OperationalSamples], budget(), None)
-        .await
-        .unwrap_err();
-    assert_eq!(error.detail, Some(culprit_model::error::ErrorDetail::Delivery(DeliveryProblem::Integrity)));
+    assert_changes_cost_only_themselves(&fixture, &[EvidenceFamily::OperationalSamples], &[tampered]).await;
 }
 
 #[tokio::test]
@@ -470,12 +427,6 @@ async fn changed_payload_inventory_pointer_type_or_digest_cannot_hide_behind_a_n
             _ => references[0]["sha256"] = json!(digest(b"another-payload")),
         }
         rows[0][column] = json!(serde_json::to_string(&references).unwrap());
-        fixture.replies(vec![rows]);
-        let error = fixture
-            .reader()
-            .read_capture(&fixture.range, &[EvidenceFamily::OperationalSamples], budget(), None)
-            .await
-            .unwrap_err();
-        assert_eq!(error.detail, Some(culprit_model::error::ErrorDetail::Delivery(DeliveryProblem::Integrity)));
+        assert_changes_cost_only_themselves(&fixture, &[EvidenceFamily::OperationalSamples], &rows).await;
     }
 }

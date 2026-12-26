@@ -4,7 +4,6 @@ use culprit_mssql::resources::tempdb_metadata_memory::TempdbMetadataConsumer;
 
 use super::*;
 use crate::capture_fixtures::tempdb_metadata_memory::TempdbMetadataMemoryCase;
-use culprit_model::error_detail::DeliveryProblem;
 use culprit_protocol::TelemetryStream;
 use std::sync::atomic::Ordering;
 
@@ -92,14 +91,6 @@ pub async fn rewritten_feature_bytes_scope_or_native_clock_cannot_borrow_the_ori
         let mut details: Value = serde_json::from_str(rows[index][column].as_str().unwrap()).unwrap();
         *details.pointer_mut(pointer).unwrap() = value;
         rows[index][column] = json!(serde_json::to_string(&details).unwrap());
-        fixture.replies(vec![rows]);
-        let opened = fixture.recovery.object_reads.load(Ordering::SeqCst);
-        let error = fixture
-            .reader()
-            .read_capture(&fixture.range, &[EvidenceFamily::OperationalSamples], EvidenceReadBudget::default(), None)
-            .await
-            .unwrap_err();
-        assert_eq!(error.detail, Some(culprit_model::ErrorDetail::Delivery(DeliveryProblem::Integrity)), "{pointer}");
-        assert_eq!(fixture.recovery.object_reads.load(Ordering::SeqCst), opened);
+        assert_changes_cost_only_themselves(&fixture, &[EvidenceFamily::OperationalSamples], &rows).await;
     }
 }

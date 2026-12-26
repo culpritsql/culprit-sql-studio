@@ -82,20 +82,6 @@ pub async fn changed_integer_population_file_state_or_unit_cannot_borrow_origina
         let mut detail: Value = serde_json::from_str(rows[row_index][column].as_str().unwrap()).unwrap();
         *detail.pointer_mut(pointer).unwrap() = value;
         rows[row_index][column] = json!(serde_json::to_string(&detail).unwrap());
-        fixture.replies(vec![rows]);
-        let opened = fixture.recovery.object_reads.load(Ordering::SeqCst);
-        assert!(
-            fixture
-                .reader()
-                .read_capture(
-                    &fixture.range,
-                    &[EvidenceFamily::OperationalSamples],
-                    EvidenceReadBudget::default(),
-                    Some(fixture.recovery.as_ref())
-                )
-                .await
-                .is_err()
-        );
-        assert_eq!(fixture.recovery.object_reads.load(Ordering::SeqCst), opened);
+        assert_changes_cost_only_themselves(&fixture, &[EvidenceFamily::OperationalSamples], &rows).await;
     }
 }

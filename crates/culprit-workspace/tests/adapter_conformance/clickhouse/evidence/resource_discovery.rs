@@ -245,7 +245,7 @@ async fn how_much_of_a_window_has_arrived_is_one_query_with_every_value_as_a_par
     let database = culprit_protocol::IncidentDatabaseSelector::from_key(&digest(b"database")).unwrap();
     request.database = Some(database);
     let hour = serde_json::json!(["2026-11-22T10:00:00Z", "2026-11-22T11:00:00Z", "2026-11-22T11:05:20Z"]).to_string();
-    let answer = serde_json::json!([3, 7, 0, "2026-11-22T11:58:00Z", serde_json::json!([hour]).to_string()]);
+    let answer = serde_json::json!([3, 7, "2026-11-22T11:58:00Z", serde_json::json!([hour]).to_string()]);
     let answer = answer.as_array().unwrap().clone();
     query.replies.lock().unwrap().push_back(vec![answer]);
     let (arrival, metrics) = reader.window_arrival(&contract, &request, EvidenceReadBudget::default()).await.unwrap();

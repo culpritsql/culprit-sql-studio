@@ -87,33 +87,11 @@ async fn changed_pair_type_scope_clock_value_identity_and_null_projection_cannot
         let mut details: Value = serde_json::from_str(rows[0][column].as_str().unwrap()).unwrap();
         *details.pointer_mut(pointer).unwrap() = value;
         rows[0][column] = json!(serde_json::to_string(&details).unwrap());
-        fixture.replies(vec![rows]);
-        let opened = fixture.recovery.object_reads.load(Ordering::SeqCst);
-        assert!(
-            fixture
-                .reader
-                .read_capture(
-                    &fixture.range,
-                    &[EvidenceFamily::OperationalSamples],
-                    EvidenceReadBudget::default(),
-                    Some(fixture.recovery.as_ref())
-                )
-                .await
-                .is_err(),
-            "{pointer}"
-        );
-        assert_eq!(fixture.recovery.object_reads.load(Ordering::SeqCst), opened);
+        assert_changes_cost_only_themselves(&fixture, &[EvidenceFamily::OperationalSamples], &rows).await;
     }
     let mut rows = fixture.rows.clone();
     rows[0][column] = Value::Null;
-    fixture.replies(vec![rows]);
-    assert!(
-        fixture
-            .reader
-            .read_capture(&fixture.range, &[EvidenceFamily::OperationalSamples], EvidenceReadBudget::default(), None)
-            .await
-            .is_err()
-    );
+    assert_changes_cost_only_themselves(&fixture, &[EvidenceFamily::OperationalSamples], &rows).await;
 }
 
 #[tokio::test]

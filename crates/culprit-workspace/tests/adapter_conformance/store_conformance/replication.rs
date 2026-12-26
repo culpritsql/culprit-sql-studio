@@ -2,7 +2,6 @@ use super::*;
 use crate::capture_fixtures::replication::{
     ReplicationCase, assert_replication_capture, replication_evidence, replication_evidence_cases,
 };
-use culprit_model::error_detail::DeliveryProblem;
 use culprit_protocol::TelemetryStream;
 use std::sync::atomic::Ordering;
 
@@ -102,33 +101,13 @@ pub async fn changed_native_counter_position_generation_scope_or_context_fails_p
         let (source, records) = replication_evidence(case);
         let fixture = Fixture::new::<H>(source, records).await;
         *fixture.recovery.fault.lock().unwrap() = Fault::None;
-        let opened = fixture.recovery.object_reads.load(Ordering::SeqCst);
         let details_column = column(&fixture, "Details");
         for (pointer, value) in changes {
             let mut rows = fixture.rows.clone();
             let mut details: Value = serde_json::from_str(rows[0][details_column].as_str().unwrap()).unwrap();
             *details.pointer_mut(pointer).expect("authentic native field") = value;
             rows[0][details_column] = json!(serde_json::to_string(&details).unwrap());
-            fixture.replies(vec![rows]);
-            let error = fixture
-                .reader()
-                .read_capture(
-                    &fixture.range,
-                    FAMILY,
-                    EvidenceReadBudget {
-                        recovery_payloads: Some(RecoveryPayloadBudget::default()),
-                        ..Default::default()
-                    },
-                    Some(fixture.recovery.as_ref()),
-                )
-                .await
-                .unwrap_err();
-            assert_eq!(
-                error.detail,
-                Some(culprit_model::ErrorDetail::Delivery(DeliveryProblem::Integrity)),
-                "{case:?}: {pointer}"
-            );
-            assert_eq!(fixture.recovery.object_reads.load(Ordering::SeqCst), opened);
+            assert_changes_cost_only_themselves(&fixture, FAMILY, &rows).await;
         }
         for (name, value) in [
             ("FactKey", json!("another-native-reference")),
@@ -137,17 +116,7 @@ pub async fn changed_native_counter_position_generation_scope_or_context_fails_p
         ] {
             let mut rows = fixture.rows.clone();
             rows[0][column(&fixture, name)] = value;
-            fixture.replies(vec![rows]);
-            let error = fixture
-                .reader()
-                .read_capture(&fixture.range, FAMILY, EvidenceReadBudget::default(), None)
-                .await
-                .unwrap_err();
-            assert_eq!(
-                error.detail,
-                Some(culprit_model::ErrorDetail::Delivery(DeliveryProblem::Integrity)),
-                "{case:?}: {name}"
-            );
+            assert_changes_cost_only_themselves(&fixture, FAMILY, &rows).await;
         }
     }
 }

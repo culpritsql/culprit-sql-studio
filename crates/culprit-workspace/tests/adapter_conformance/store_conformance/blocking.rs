@@ -1,5 +1,5 @@
 use super::*;
-use culprit_model::{error_detail::DeliveryProblem, plan::digest};
+use culprit_model::plan::digest;
 use culprit_protocol::TelemetryStream;
 use std::sync::atomic::Ordering;
 
@@ -51,7 +51,6 @@ pub async fn changed_request_owner_generation_statement_or_exact_counter_fails_t
     let (source, records) =
         crate::capture_fixtures::blocking::blocking_evidence(crate::capture_fixtures::blocking::BlockingCase::Matched);
     let fixture = Fixture::new::<H>(source.clone(), records.clone()).await;
-    let opened = fixture.recovery.object_reads.load(Ordering::SeqCst);
     let schema = fixture.catalog.get(TelemetryStream::ActivityObservations).unwrap();
     let facts_column = schema.columns().iter().position(|column| column.name == "ActivityFacts").unwrap();
     for (pointer, value) in [
@@ -66,14 +65,7 @@ pub async fn changed_request_owner_generation_statement_or_exact_counter_fails_t
         let mut facts: Value = serde_json::from_str(changed[0][facts_column].as_str().unwrap()).unwrap();
         *facts.pointer_mut(pointer).expect("canonical native fixture field") = value;
         changed[0][facts_column] = json!(serde_json::to_string(&facts).unwrap());
-        fixture.replies(vec![changed]);
-        let error = fixture
-            .reader()
-            .read_capture(&fixture.range, FAMILY, EvidenceReadBudget::default(), None)
-            .await
-            .unwrap_err();
-        assert_eq!(error.detail, Some(culprit_model::ErrorDetail::Delivery(DeliveryProblem::Integrity)), "{pointer}");
-        assert_eq!(fixture.recovery.object_reads.load(Ordering::SeqCst), opened);
+        assert_changes_cost_only_themselves(&fixture, FAMILY, &changed).await;
     }
 }
 
@@ -92,7 +84,6 @@ pub async fn changed_public_focus_binding_closure_or_process_scope_is_not_accept
             crate::capture_fixtures::blocking::BlockingCase::Matched,
         );
         let mut fixture = Fixture::new::<H>(source.clone(), records.clone()).await;
-        let opened = fixture.recovery.object_reads.load(Ordering::SeqCst);
         let column = fixture
             .catalog
             .publication()
@@ -103,14 +94,7 @@ pub async fn changed_public_focus_binding_closure_or_process_scope_is_not_accept
         let mut public: Value = serde_json::from_str(fixture.publication[column].as_str().unwrap()).unwrap();
         *public.pointer_mut(pointer).expect("public closure boundary field") = value;
         fixture.publication[column] = json!(serde_json::to_string(&public).unwrap());
-        fixture.replies(vec![fixture.rows.clone()]);
-        let error = fixture
-            .reader()
-            .read_capture(&fixture.range, FAMILY, EvidenceReadBudget::default(), None)
-            .await
-            .unwrap_err();
-        assert_eq!(error.detail, Some(culprit_model::ErrorDetail::Delivery(DeliveryProblem::Integrity)), "{pointer}");
-        assert_eq!(fixture.recovery.object_reads.load(Ordering::SeqCst), opened);
+        assert_changes_cost_only_themselves(&fixture, FAMILY, &fixture.rows).await;
     }
 }
 
@@ -121,28 +105,20 @@ pub async fn original_schema_resource_transaction_and_wait_pointer_cannot_be_cha
         crate::capture_fixtures::mssql_metadata_queue::MssqlMetadataQueueCase::Observed,
     );
     let fixture = Fixture::new::<H>(source, records).await;
-    let opened = fixture.recovery.object_reads.load(Ordering::SeqCst);
     let schema = fixture.catalog.get(TelemetryStream::ActivityObservations).unwrap();
     let column = schema.columns().iter().position(|column| column.name == "ActivityFacts").unwrap();
     for (pointer, value) in [
-        ("/wait/resources/0/native/data/resource/lock_partition", json!(1)),
-        ("/wait/resources/0/native/data/blockers/0/transaction/id", json!("9999")),
-        ("/wait/resources/0/native/data/blockers/0/native_wait_edges/0/owner_address", json!("0000000000009999")),
-        ("/wait/resources/0/native/data/settled_at", json!("2020-01-01T12:00:01.9Z")),
-        ("/wait/resources/0/native/data/waiter_settled", json!(false)),
+        ("/wait/resources/0/native/data/data/resource/lock_partition", json!(1)),
+        ("/wait/resources/0/native/data/data/blockers/0/transaction/id", json!("9999")),
+        ("/wait/resources/0/native/data/data/blockers/0/native_wait_edges/0/owner_address", json!("0000000000009999")),
+        ("/wait/resources/0/native/data/data/settled_at", json!("2020-01-01T12:00:01.9Z")),
+        ("/wait/resources/0/native/data/data/waiter_settled", json!(false)),
     ] {
         let mut rows = fixture.rows.clone();
         let mut facts: Value = serde_json::from_str(rows[0][column].as_str().unwrap()).unwrap();
         *facts.pointer_mut(pointer).expect("actual original native schema-lock fact") = value;
         rows[0][column] = json!(serde_json::to_string(&facts).unwrap());
-        fixture.replies(vec![rows]);
-        let error = fixture
-            .reader()
-            .read_capture(&fixture.range, FAMILY, EvidenceReadBudget::default(), None)
-            .await
-            .unwrap_err();
-        assert_eq!(error.detail, Some(culprit_model::ErrorDetail::Delivery(DeliveryProblem::Integrity)), "{pointer}");
-        assert_eq!(fixture.recovery.object_reads.load(Ordering::SeqCst), opened);
+        assert_changes_cost_only_themselves(&fixture, FAMILY, &rows).await;
     }
 }
 
@@ -172,7 +148,6 @@ pub async fn ticket_requesting_event_pointer_generation_or_transaction_change_ca
         crate::capture_fixtures::mysql_metadata_context::MetadataLockContextCase::Mysql,
     );
     let fixture = Fixture::new::<H>(source.clone(), records.clone()).await;
-    let opened = fixture.recovery.object_reads.load(Ordering::SeqCst);
     let schema = fixture.catalog.get(TelemetryStream::ActivityObservations).unwrap();
     let column = schema.columns().iter().position(|column| column.name == "ActivityFacts").unwrap();
     for (pointer, value) in [
@@ -186,13 +161,6 @@ pub async fn ticket_requesting_event_pointer_generation_or_transaction_change_ca
         let mut facts: Value = serde_json::from_str(rows[0][column].as_str().unwrap()).unwrap();
         *facts.pointer_mut(pointer).expect("original native ticket field") = value;
         rows[0][column] = json!(serde_json::to_string(&facts).unwrap());
-        fixture.replies(vec![rows]);
-        let error = fixture
-            .reader()
-            .read_capture(&fixture.range, FAMILY, EvidenceReadBudget::default(), None)
-            .await
-            .unwrap_err();
-        assert_eq!(error.detail, Some(culprit_model::ErrorDetail::Delivery(DeliveryProblem::Integrity)), "{pointer}");
-        assert_eq!(fixture.recovery.object_reads.load(Ordering::SeqCst), opened);
+        assert_changes_cost_only_themselves(&fixture, FAMILY, &rows).await;
     }
 }

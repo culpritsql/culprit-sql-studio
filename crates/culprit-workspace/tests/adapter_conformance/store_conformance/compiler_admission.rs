@@ -1,7 +1,7 @@
 use super::*;
 use culprit_core::evidence::EvidenceCapture;
 use culprit_core::telemetry::NativeDataset;
-use culprit_model::{error_detail::DeliveryProblem, plan::digest};
+use culprit_model::plan::digest;
 use culprit_mssql::request_work::compiler::focus::CompilerEvidence;
 use culprit_mssql_portable::capture::MssqlDataset;
 use culprit_mssql_portable::reports::focus::CompilationAdmissionMembership;
@@ -105,7 +105,6 @@ pub async fn changed_focus_request_generation_gateway_identity_or_counter_fails_
 >() {
     let (source, records) = crate::capture_fixtures::investigations::compiler_admission::compiler_admission_evidence();
     let fixture = Fixture::new::<H>(source, records).await;
-    let before = fixture.recovery.object_reads.load(Ordering::SeqCst);
     *fixture.recovery.fault.lock().unwrap() = Fault::None;
     let schema = fixture.catalog.get(TelemetryStream::OperationalSamples).unwrap();
     let details = schema.columns().iter().position(|column| column.name == "Details").unwrap();
@@ -125,19 +124,7 @@ pub async fn changed_focus_request_generation_gateway_identity_or_counter_fails_
         } else {
             rows[row][focus] = replacement;
         }
-        fixture.replies(vec![rows]);
-        let error = fixture
-            .reader()
-            .read_capture(
-                &fixture.range,
-                FAMILY,
-                EvidenceReadBudget { recovery_payloads: Some(RecoveryPayloadBudget::default()), ..budget() },
-                Some(fixture.recovery.as_ref()),
-            )
-            .await
-            .unwrap_err();
-        assert_eq!(error.detail, Some(culprit_model::ErrorDetail::Delivery(DeliveryProblem::Integrity)), "{pointer:?}");
-        assert_eq!(fixture.recovery.object_reads.load(Ordering::SeqCst), before, "{pointer:?}");
+        assert_changes_cost_only_themselves(&fixture, FAMILY, &rows).await;
     }
 }
 

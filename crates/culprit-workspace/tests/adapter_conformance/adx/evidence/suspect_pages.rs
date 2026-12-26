@@ -53,10 +53,6 @@ fn assert_requests_consumed(fixture: &Fixture, expected: usize) {
     assert!(fixture.query.replies.lock().unwrap().is_empty());
 }
 
-fn assert_integrity(error: culprit_model::error::Error) {
-    assert_eq!(error.detail, Some(culprit_model::error::ErrorDetail::Delivery(DeliveryProblem::Integrity)));
-}
-
 #[tokio::test]
 async fn suspect_page_states_return_the_admitted_original_through_adx() {
     for case in crate::capture_fixtures::suspect_pages::SuspectPageHistoryCase::ALL {
@@ -206,7 +202,7 @@ async fn suspect_pages_prepared_row_refuses_an_unsupported_header_before_native_
 }
 
 #[tokio::test]
-async fn suspect_page_proof_budget_and_audit_refuse_before_fetching_rows() {
+async fn suspect_page_proof_budget_refuses_before_fetching_rows_and_a_failed_audit_is_told() {
     let fixture = active_fixture().await;
     fixture.replies(vec![]);
     let error = read(
@@ -220,9 +216,16 @@ async fn suspect_page_proof_budget_and_audit_refuse_before_fetching_rows() {
     assert_requests_consumed(&fixture, 2);
 
     let fixture = active_fixture().await;
-    fixture.query.replies.lock().unwrap().extend([Reply::Rows(vec![fixture.publication.clone()]), Reply::Audit(1)]);
-    assert_integrity(read(&fixture, fixture.reader(), one_row_budget()).await.unwrap_err());
-    assert_requests_consumed(&fixture, 2);
+    let page = Reply::Rows(fixture.rows.clone());
+    fixture.query.replies.lock().unwrap().extend([
+        Reply::Rows(vec![fixture.publication.clone()]),
+        Reply::Audit(1),
+        page,
+    ]);
+    let uncertain = read(&fixture, fixture.reader(), one_row_budget()).await.unwrap();
+    assert_eq!(uncertain.gaps(), [damaged_capture()]);
+    assert_eq!(uncertain.records().len(), 1);
+    assert_requests_consumed(&fixture, 3);
 }
 
 #[tokio::test]
@@ -257,44 +260,28 @@ async fn suspect_page_publication_must_keep_its_scope_dataset_and_receipt() {
         ("Dataset", json!("mssql.database-performance-counters")),
         ("ReceiptsSha256", json!("b".repeat(64))),
     ] {
-        let fixture = active_fixture().await;
-        let mut publication = fixture.publication.clone();
+        let mut fixture = active_fixture().await;
         let index = column(fixture.catalog.publication(), name);
-        assert_ne!(publication[index], value, "{name}");
-        publication[index] = value;
-        fixture.query.replies.lock().unwrap().push_back(Reply::Rows(vec![publication]));
-        assert_integrity(read(&fixture, fixture.reader(), one_row_budget()).await.unwrap_err());
-        assert_requests_consumed(&fixture, 1);
+        fixture.publication[index] = value;
+        assert_changes_cost_only_themselves(&fixture, FAMILY, &fixture.rows).await;
     }
 }
 
 #[tokio::test]
-async fn suspect_page_fact_tags_and_conflicting_ordinals_fail_integrity() {
+async fn a_foreign_suspect_page_tag_is_left_out_and_one_good_copy_of_a_row_is_enough() {
     let fixture = active_fixture().await;
     let [original] = fixture.rows.as_slice() else { panic!("one operational row") };
     let schema = fixture.catalog.get(OPERATIONS).unwrap();
     let mut wrong_tag = original.clone();
     wrong_tag[column(schema, "FactKind")] = json!("mssql:page-wait");
-    fixture.replies(vec![vec![wrong_tag]]);
-    assert_integrity(read(&fixture, fixture.reader(), one_row_budget()).await.unwrap_err());
-    assert_requests_consumed(&fixture, 3);
+    assert_changes_cost_only_themselves(&fixture, FAMILY, &[wrong_tag]).await;
 
-    for original_first in [true, false] {
-        let fixture = active_fixture().await;
-        let [original] = fixture.rows.as_slice() else { panic!("one operational row") };
-        let details = column(fixture.catalog.get(OPERATIONS).unwrap(), "Details");
-        let mut changed = original.clone();
-        let mut body: Value = serde_json::from_str(changed[details].as_str().unwrap()).unwrap();
-        body["sample"]["row"]["retained_rows"] = json!("5");
-        changed[details] = json!(serde_json::to_string(&body).unwrap());
-        let mut variants = vec![original.clone(), changed];
-        if !original_first {
-            variants.reverse();
-        }
-        fixture.replies(vec![variants]);
-        assert_integrity(read(&fixture, fixture.reader(), one_row_budget()).await.unwrap_err());
-        assert_requests_consumed(&fixture, 3);
-    }
+    let details = column(schema, "Details");
+    let mut changed = original.clone();
+    let mut body: Value = serde_json::from_str(changed[details].as_str().unwrap()).unwrap();
+    body["sample"]["row"]["retained_rows"] = json!("5");
+    changed[details] = json!(serde_json::to_string(&body).unwrap());
+    assert_one_good_copy_is_enough(&fixture, FAMILY, &changed).await;
 }
 
 #[tokio::test]

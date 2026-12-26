@@ -39,6 +39,5 @@ pub async fn edited_pool_wait_total_cannot_borrow_the_original_native_row_receip
         .unwrap();
     let mut rows = fixture.rows.clone();
     rows[0][column] = json!("9007199254740994");
-    fixture.replies(vec![rows]);
-    assert!(fixture.reader().read_capture(&fixture.range, FAMILY, EvidenceReadBudget::default(), None).await.is_err());
+    assert_changes_cost_only_themselves(&fixture, FAMILY, &rows).await;
 }

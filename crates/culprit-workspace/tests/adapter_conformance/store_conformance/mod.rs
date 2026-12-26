@@ -20,6 +20,7 @@ use culprit_evidence::analytical::ranked_answers::AnalysisRules;
 use culprit_evidence::analytical::test_support::Blobs;
 use culprit_evidence::analytical::test_support::retained::Fault;
 use culprit_evidence::delivery::recovery::{RangeProof, reopen};
+use damaged::{assert_broken_originals_give_nothing, assert_changes_cost_only_themselves};
 use serde_json::{Value, json};
 use std::sync::Arc;
 
@@ -134,7 +135,9 @@ pub struct ConformanceFixture {
     pub recovery: Arc<Recovery>,
     pub range: CommittedRange,
     pub rows: Vec<Vec<Value>>,
+    /// The row of completion that the archive serves. A test may change it.
     pub publication: Vec<Value>,
+    written_publication: Vec<Value>,
     reader: EvidenceReader,
     replies: Box<dyn StoreMockReplies>,
 }
@@ -175,7 +178,7 @@ impl ConformanceFixture {
         let publication = H::returned(pub_schema, &encoded_pub);
         *recovery.fault.lock().unwrap() = Fault::Stall;
         let (replies, reader) = H::new_reader(indexes.reader());
-        Self { catalog, recovery, range, rows, publication, reader, replies }
+        Self { catalog, recovery, range, rows, written_publication: publication.clone(), publication, reader, replies }
     }
 
     pub fn reader(&self) -> &EvidenceReader {
@@ -205,6 +208,27 @@ impl ConformanceFixture {
     }
 }
 
+impl damaged::Archive for ConformanceFixture {
+    fn written(&self) -> damaged::Written<'_> {
+        damaged::Written {
+            range: &self.range,
+            recovery: &self.recovery,
+            catalog: self.catalog.inner().as_ref(),
+            rows: &self.rows,
+            completion: &self.written_publication,
+        }
+    }
+    fn completion(&self) -> &[Value] {
+        &self.publication
+    }
+    fn serve(&self, completion: &[Value], pages: Vec<Vec<Vec<Value>>>) {
+        self.replies.push(completion.to_vec(), pages);
+    }
+    fn reader(&self) -> impl std::ops::Deref<Target = EvidenceReader> {
+        &self.reader
+    }
+}
+
 pub fn budget() -> EvidenceReadBudget {
     EvidenceReadBudget { timeout_ms: 1000, ..Default::default() }
 }
@@ -225,6 +249,7 @@ pub mod completed_spills;
 pub mod configured_log_rates;
 pub mod connection_outcomes;
 pub mod current_request_work;
+pub mod damaged;
 pub mod database_properties;
 pub mod derived_outputs;
 pub mod diagnostics;

@@ -1,5 +1,5 @@
 use super::*;
-use culprit_model::{error_detail::DeliveryProblem, plan::digest};
+use culprit_model::plan::digest;
 use culprit_mssql::plan_cache::memory::MAX_CACHE_ENTRY_STATEMENTS;
 use culprit_protocol::TelemetryStream;
 use std::sync::atomic::Ordering;
@@ -63,7 +63,6 @@ pub async fn altered_native_entry_membership_counts_scope_or_indexed_sql_fail_pr
     );
     let fixture = Fixture::new::<H>(source, records).await;
     *fixture.recovery.fault.lock().unwrap() = Fault::None;
-    let before = fixture.recovery.object_reads.load(Ordering::SeqCst);
     let schema = fixture.catalog.get(TelemetryStream::OperationalSamples).unwrap();
     let details_column = schema.columns().iter().position(|column| column.name == "Details").unwrap();
     for (column, pointer, value) in [
@@ -94,23 +93,7 @@ pub async fn altered_native_entry_membership_counts_scope_or_indexed_sql_fail_pr
             let index = schema.columns().iter().position(|field| field.name == column).unwrap();
             rows[0][index] = value;
         }
-        fixture.replies(vec![rows]);
-        let error = fixture
-            .reader()
-            .read_capture(
-                &fixture.range,
-                FAMILY,
-                EvidenceReadBudget { recovery_payloads: Some(RecoveryPayloadBudget::default()), ..cache_budget() },
-                Some(fixture.recovery.as_ref()),
-            )
-            .await
-            .unwrap_err();
-        assert_eq!(
-            error.detail,
-            Some(culprit_model::ErrorDetail::Delivery(DeliveryProblem::Integrity)),
-            "{column}{pointer}"
-        );
-        assert_eq!(fixture.recovery.object_reads.load(Ordering::SeqCst), before);
+        assert_changes_cost_only_themselves(&fixture, FAMILY, &rows).await;
     }
 }
 

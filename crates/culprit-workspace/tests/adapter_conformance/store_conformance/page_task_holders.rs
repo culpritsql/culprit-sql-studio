@@ -105,7 +105,6 @@ pub async fn altered_native_task_request_pointer_clock_payload_or_source_proof_f
     let fixture = Fixture::new::<H>(source, records).await;
     let schema = fixture.catalog.get(TelemetryStream::OperationalSamples).unwrap();
     let details = schema.columns().iter().position(|field| field.name == "Details").unwrap();
-    let opens = fixture.recovery.object_reads.load(Ordering::SeqCst);
     *fixture.recovery.fault.lock().unwrap() = Fault::None;
     for (pointer, value) in [
         ("/before/holder/request/key/session/generation", json!("recycled-holder-session")),
@@ -121,16 +120,13 @@ pub async fn altered_native_task_request_pointer_clock_payload_or_source_proof_f
         let mut body: Value = serde_json::from_str(rows[0][details].as_str().unwrap()).unwrap();
         *body.pointer_mut(pointer).expect("declared holder point field") = value;
         rows[0][details] = json!(serde_json::to_string(&body).unwrap());
-        fixture.replies(vec![rows]);
-        assert_integrity(read(&fixture, Some(RecoveryPayloadBudget::default())).await.unwrap_err(), pointer);
-        assert_eq!(fixture.recovery.object_reads.load(Ordering::SeqCst), opens);
+        assert_changes_cost_only_themselves(&fixture, FAMILY, &rows).await;
     }
     for field in ["SourceId", "LogicalSourceId", "RecordId"] {
         let column = schema.columns().iter().position(|column| column.name == field).unwrap();
         let mut rows = native_rows(&fixture);
         rows[0][column] = json!(digest(b"different original scope, generation or row receipt"));
-        fixture.replies(vec![rows]);
-        assert_integrity(read(&fixture, Some(RecoveryPayloadBudget::default())).await.unwrap_err(), field);
+        assert_changes_cost_only_themselves(&fixture, FAMILY, &rows).await;
     }
     let inventory = schema.columns().iter().position(|field| field.name == "DefinitionPayloads").unwrap();
     let mut rows = native_rows(&fixture);
@@ -143,9 +139,7 @@ pub async fn altered_native_task_request_pointer_clock_payload_or_source_proof_f
         .unwrap();
     selected["sha256"] = json!(digest(b"another exact holder SQL payload"));
     rows[0][inventory] = json!(serde_json::to_string(&payloads).unwrap());
-    fixture.replies(vec![rows]);
-    assert_integrity(read(&fixture, Some(RecoveryPayloadBudget::default())).await.unwrap_err(), "payload inventory");
-    assert_eq!(fixture.recovery.object_reads.load(Ordering::SeqCst), opens);
+    assert_changes_cost_only_themselves(&fixture, FAMILY, &rows).await;
 }
 
 pub async fn changed_public_original_focus_role_or_native_count_cannot_replace_the_authenticated_header<
@@ -163,10 +157,7 @@ pub async fn changed_public_original_focus_role_or_native_count_cannot_replace_t
         let mut description: Value = serde_json::from_str(fixture.publication[column].as_str().unwrap()).unwrap();
         *description.pointer_mut(pointer).expect("declared public holder header field") = value;
         fixture.publication[column] = json!(serde_json::to_string(&description).unwrap());
-        let opens = fixture.recovery.object_reads.load(Ordering::SeqCst);
-        fixture.replies(vec![native_rows(&fixture)]);
-        assert_integrity(read(&fixture, None).await.unwrap_err(), pointer);
-        assert_eq!(fixture.recovery.object_reads.load(Ordering::SeqCst), opens);
+        assert_changes_cost_only_themselves(&fixture, FAMILY, &native_rows(&fixture)).await;
     }
 }
 
@@ -182,16 +173,7 @@ pub async fn insufficient_recovery_budget_and_corrupt_truncated_or_late_failing_
     let error = read(&fixture, Some(RecoveryPayloadBudget { max_objects: 1, max_bytes: bytes - 1 })).await.unwrap_err();
     assert_eq!(error.detail, Some(culprit_model::ErrorDetail::Delivery(DeliveryProblem::Capacity)));
     assert_eq!(fixture.recovery.object_reads.load(Ordering::SeqCst), opens);
-    for fault in [Fault::Corrupt, Fault::Truncate, Fault::LateError] {
-        *fixture.recovery.fault.lock().unwrap() = fault;
-        fixture.replies(vec![native_rows(&fixture)]);
-        assert!(read(&fixture, Some(RecoveryPayloadBudget::default())).await.is_err());
-    }
-    assert_eq!(fixture.recovery.object_reads.load(Ordering::SeqCst) - opens, 3);
-}
-
-fn assert_integrity(error: culprit_model::Error, field: &str) {
-    assert_eq!(error.detail, Some(culprit_model::ErrorDetail::Delivery(DeliveryProblem::Integrity)), "{field}");
+    assert_broken_originals_give_nothing(&fixture, FAMILY).await;
 }
 
 fn native_rows(fixture: &Fixture) -> Vec<Vec<Value>> {

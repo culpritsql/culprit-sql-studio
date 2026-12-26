@@ -1,5 +1,4 @@
 use super::*;
-use culprit_model::error_detail::DeliveryProblem;
 use culprit_protocol::TelemetryStream;
 
 const FAMILY: &[EvidenceFamily] = &[EvidenceFamily::OperationalSamples];
@@ -35,12 +34,6 @@ pub async fn native_counter_clock_generation_or_horizon_changes_fail_the_origina
         let mut details: Value = serde_json::from_str(row[details_column].as_str().unwrap()).unwrap();
         *details.pointer_mut(pointer).unwrap() = replacement;
         row[details_column] = json!(serde_json::to_string(&details).unwrap());
-        fixture.replies(vec![rows]);
-        let error = fixture.reader().read_capture(&fixture.range, FAMILY, budget(), None).await.unwrap_err();
-        assert_eq!(
-            error.detail,
-            Some(culprit_model::ErrorDetail::Delivery(DeliveryProblem::Integrity)),
-            "{kind}{pointer}"
-        );
+        assert_changes_cost_only_themselves(&fixture, FAMILY, &rows).await;
     }
 }

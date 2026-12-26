@@ -2,7 +2,7 @@ use super::*;
 use crate::capture_fixtures::page_writers::{PageWriterCase, page_writer_evidence};
 use culprit_core::evidence::EvidenceCapture;
 use culprit_core::evidence::NativeRange;
-use culprit_model::{error_detail::DeliveryProblem, plan::digest};
+use culprit_model::plan::digest;
 use culprit_protocol::TelemetryStream;
 use std::sync::atomic::Ordering;
 
@@ -69,7 +69,6 @@ pub async fn changed_writer_generation_parent_proof_or_focus_cannot_borrow_the_o
     let fixture = make_fixture::<H>(source, records).await;
     let schema = fixture.catalog.get(TelemetryStream::OperationalSamples).unwrap();
     let column = schema.columns().iter().position(|field| field.name == "Details").unwrap();
-    let opens = fixture.recovery.object_reads.load(Ordering::SeqCst);
     *fixture.recovery.fault.lock().unwrap() = Fault::None;
     for (pointer, value) in [
         ("/candidates/0/request/key/request/generation", json!("recycled-current-request")),
@@ -82,10 +81,7 @@ pub async fn changed_writer_generation_parent_proof_or_focus_cannot_borrow_the_o
         let mut details: Value = serde_json::from_str(rows[0][column].as_str().unwrap()).unwrap();
         *details.pointer_mut(pointer).unwrap() = value;
         rows[0][column] = json!(serde_json::to_string(&details).unwrap());
-        fixture.replies(vec![rows]);
-        let error = read(&fixture, true).await.unwrap_err();
-        assert_eq!(error.detail, Some(culprit_model::ErrorDetail::Delivery(DeliveryProblem::Integrity)), "{pointer}");
-        assert_eq!(fixture.recovery.object_reads.load(Ordering::SeqCst), opens);
+        assert_changes_cost_only_themselves(&fixture, FAMILY, &rows).await;
     }
 }
 
@@ -94,13 +90,7 @@ pub async fn writer_native_tail_corruption_or_late_read_failure_never_releases_a
 >() {
     let (source, records) = page_writer_evidence(PageWriterCase::TargetWriter);
     let fixture = make_fixture::<H>(source, records).await;
-    let opens = fixture.recovery.object_reads.load(Ordering::SeqCst);
-    for fault in [Fault::Corrupt, Fault::Truncate, Fault::LateError] {
-        *fixture.recovery.fault.lock().unwrap() = fault;
-        fixture.replies(vec![native_rows(&fixture)]);
-        assert!(read(&fixture, true).await.is_err());
-    }
-    assert_eq!(fixture.recovery.object_reads.load(Ordering::SeqCst) - opens, 3);
+    assert_broken_originals_give_nothing(&fixture, FAMILY).await;
 }
 
 fn has_plan(records: &[TelemetryRecord]) -> bool {

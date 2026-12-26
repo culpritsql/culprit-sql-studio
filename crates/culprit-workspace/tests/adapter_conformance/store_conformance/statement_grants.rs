@@ -1,5 +1,5 @@
 use super::*;
-use culprit_model::{error_detail::DeliveryProblem, plan::digest};
+use culprit_model::plan::digest;
 use culprit_protocol::TelemetryStream;
 use std::sync::atomic::Ordering;
 const FAMILY: &[EvidenceFamily] = &[EvidenceFamily::OperationalSamples];
@@ -34,7 +34,6 @@ pub async fn altered_grant_identity_counters_payload_source_and_scope_fail_the_o
         crate::capture_fixtures::statement_grants::StatementGrantCase::Complete,
     );
     let fixture = Fixture::new::<H>(source, records).await;
-    let before = fixture.recovery.object_reads.load(Ordering::SeqCst);
     let schema = fixture.catalog.get(TelemetryStream::OperationalSamples).unwrap();
     let details_index = schema.columns().iter().position(|column| column.name == "Details").unwrap();
     for (column, pointer, value) in [
@@ -55,14 +54,7 @@ pub async fn altered_grant_identity_counters_payload_source_and_scope_fail_the_o
             let index = schema.columns().iter().position(|field| field.name == column).unwrap();
             rows[0][index] = value;
         }
-        fixture.replies(vec![rows]);
-        let error = fixture.reader().read_capture(&fixture.range, FAMILY, grant_budget(), None).await.unwrap_err();
-        assert_eq!(
-            error.detail,
-            Some(culprit_model::ErrorDetail::Delivery(DeliveryProblem::Integrity)),
-            "{column}{pointer}"
-        );
-        assert_eq!(fixture.recovery.object_reads.load(Ordering::SeqCst), before);
+        assert_changes_cost_only_themselves(&fixture, FAMILY, &rows).await;
     }
 }
 
