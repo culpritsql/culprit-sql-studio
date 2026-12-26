@@ -2,6 +2,7 @@ import type { SessionCensusClientGroup } from "../gen/SessionCensusClientGroup";
 import type { SessionCensusEntry } from "../gen/SessionCensusEntry";
 import type { SessionCensusField } from "../gen/SessionCensusField";
 import type { SessionCensusReport } from "../gen/SessionCensusReport";
+import { evidencePlace } from "../lib/evidence-place";
 import { key, t } from "../lib/i18n";
 import { activityPresentationKey } from "../lib/live-census";
 import { NativeValue } from "./NativeObservationFields";
@@ -43,7 +44,7 @@ function renderEntry(entry: SessionCensusEntry) {
       <h4>{entry.title}</h4>
       <p>{entry.state}</p>
       <dl>
-        {entry.reference && <NativeValue label={t("ui.completed_spills.capture_reference")} value={<Id value={entry.reference.record_id} />} />}
+        {entry.reference && <NativeValue label={t("ui.completed_spills.capture_reference")} value={<Id value={evidencePlace(entry.reference)} />} />}
         <Fields fields={entry.fields} />
       </dl>
     </article>

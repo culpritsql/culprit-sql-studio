@@ -83,7 +83,8 @@ test("captured positions render opaque row identifiers without dumping their nat
   } };
   const html = renderToStaticMarkup(<CompletedSpills report={fixture.report} />);
   expect(html).toContain(t("ui.completed_spills.capture_reference"));
-  expect(html).toContain("1".repeat(64));
+  expect(html).toContain(`${"f".repeat(64)}:0`);
+  expect(html).not.toContain("1".repeat(64));
   expect(html).not.toContain("private-captured-native-source");
   expect(html).not.toContain("manifest_sha256");
   expect(html).not.toContain("outbox_id");

@@ -4,7 +4,7 @@ use super::{
     CollectedAnalysisLimit, CollectedAnalysisLimitation, CollectedQueryRuntimeTotals, CollectedRuntimeTimeTotal,
 };
 use crate::{
-    NativeIdentity, Result, TelemetryInterval,
+    NativeIdentity, OriginalDigest, Result, TelemetryInterval,
     error_detail::DeliveryProblem,
     locate_error,
     native_counters::MAX_EXACT_COUNT,
@@ -341,7 +341,7 @@ impl RuntimeSummary {
                 _ => true,
             }) {
                 limitations.push(CollectedAnalysisLimitation::new(
-                    record_id.map(str::to_owned),
+                    record_id.map(OriginalDigest::from),
                     CollectedAnalysisLimit::MetricNotProjected,
                 ));
             }
@@ -393,7 +393,7 @@ fn measured_period(
     part.max_ms = duration.maximum.as_ref().and_then(measured);
     if duration.minimum.is_some() && part.min_ms.is_none() || duration.maximum.is_some() && part.max_ms.is_none() {
         limitations.push(CollectedAnalysisLimitation::new(
-            record_id.map(str::to_owned),
+            record_id.map(OriginalDigest::from),
             CollectedAnalysisLimit::CounterPrecision,
         ));
     }
@@ -489,7 +489,7 @@ fn omitted<T>(
     reason: CollectedAnalysisLimit,
     limitations: &mut Vec<CollectedAnalysisLimitation>,
 ) -> Result<Option<T>> {
-    limitations.push(CollectedAnalysisLimitation::new(record_id.map(str::to_owned), reason));
+    limitations.push(CollectedAnalysisLimitation::new(record_id.map(OriginalDigest::from), reason));
     Ok(None)
 }
 

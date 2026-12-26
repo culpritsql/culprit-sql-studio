@@ -136,7 +136,7 @@ fn writer_scope_request_and_native_binding_tampering_cannot_borrow_original_auth
                 changed.candidates[0].request.as_mut().unwrap().statement_identity.as_mut().unwrap().id =
                     "different-statement".into()
             }
-            "parent" => changed.candidates[0].parent.record_id = digest(b"other-parent"),
+            "parent" => changed.candidates[0].parent.record_id = digest(b"other-parent").into(),
             "native-plan" => {
                 changed.candidates[0].binding.as_mut().unwrap().native_plan_sha256 = digest(b"other-native-plan").into()
             }

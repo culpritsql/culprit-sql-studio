@@ -4217,7 +4217,7 @@ PLAIN_DIGESTS = {
         "BatchManifest.sha256", "BodyVersion.digest", "CaptureContext.manifest_sha256", "CommitIndex.manifest_digest",
         "DiagnosticHead.manifest_digest", "OriginalHistoryPointer.manifest_digest", "PartialFile.sha256",
         "PublicSourceReadStage.content_sha256", "Publication.manifest_digest", "RangeManifest.capture_manifest_sha256",
-        "RowReceipt.payload_digest", "SlowBody.digest", "StagedBatch.sha256",
+        "RowReceipt.payload_digest", "RowReceipt.record_id", "SlowBody.digest", "StagedBatch.sha256",
     },
     "it covers a text whose values are masked": {
         "DefinitionPayload.sha256", "MssqlExecutionOperators.plan_sha256", "Sql.sha256", "StatementFamily.text_digest",
@@ -4241,7 +4241,7 @@ PLAIN_DIGESTS = {
     "it is hashed again and never written": {"PayloadBinding.native_sha256", "Representation.sha256"},
 }
 WRITTEN_TYPE = re.compile(r"#\[derive\([^\]]*\bSerialize\b[^\]]*\)\][^{;]*?\b(?:struct|enum)\s+(\w+)[^{;]*\{")
-PLAIN_DIGEST = re.compile(r"\b(\w*(?:sha256|digest|md5|fingerprint)\w*)\s*:\s*(?:Option\s*<\s*)?(?:&\s*(?:'\w+\s*)?)?"
+PLAIN_DIGEST = re.compile(r"\b(\w*(?:sha256|digest|md5|fingerprint|definition_version|record_id)\w*)\s*:\s*(?:Option\s*<\s*)?(?:&\s*(?:'\w+\s*)?)?"
                           r"(?:culprit_model\s*::\s*)?(?:String|str|Digest|Value)\b")
 
 

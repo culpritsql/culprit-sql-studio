@@ -114,7 +114,7 @@ async fn focused_counter_role_requires_the_exact_qualified_result_without_fillin
     assert!(!focused_role_matches(&result, &writer.waiter, page, Some(false)));
 
     let mut foreign = result.clone();
-    foreign.focus.participant_mut().parent.record_id = digest(b"another-original-page-wait");
+    foreign.focus.participant_mut().parent.record_id = digest(b"another-original-page-wait").into();
     assert!(foreign.is_valid());
     assert!(!focused_role_matches(&foreign, &writer.waiter, page, Some(true)));
     for state in [FocusSourceState::Changed, FocusSourceState::Unverified] {

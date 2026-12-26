@@ -38,7 +38,7 @@ fn reference(id: &str) -> DiagnosticEvidenceRef {
             request: Some(NativeActivityIdentity { id: "0".into(), generation: "request-start".into() }),
             transaction: None,
         }),
-        record_id: digest(b"row"),
+        record_id: digest(b"row").into(),
         payload_sha256: digest(b"payload").into(),
         representation_version: REPRESENTATION_VERSION,
         row_ordinal: 0,

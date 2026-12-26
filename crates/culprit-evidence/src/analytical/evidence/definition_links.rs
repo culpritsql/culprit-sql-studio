@@ -97,7 +97,7 @@ fn locator<D: EvidenceDomain>(
         stream: batch.stream,
         native_key: row.native_key.clone(),
         batch_id: batch.batch_id.clone(),
-        record_id: row.record_id.clone().ok_or_else(|| locate_error!(invalid()))?,
+        record_id: row.record_id.clone().ok_or_else(|| locate_error!(invalid()))?.into(),
         payload_sha256: row.payload_digest.clone().into(),
         representation_version: row.key.representation_version,
         row_ordinal: u32::try_from(ordinal).map_err(|_| locate_error!(invalid()))?,

@@ -155,7 +155,7 @@ impl CaptureExport for ActivityRecord {
             representation_version: REPRESENTATION_VERSION,
             capture: capture.clone(),
             batch_id: batch_id(&capture.observation_id, record.stream())?,
-            record_id: Some(digest(&serde_json::to_vec(&record.0.key).unwrap())),
+            record_id: Some(digest(&serde_json::to_vec(&record.0.key).unwrap()).into()),
             record,
         })
     }

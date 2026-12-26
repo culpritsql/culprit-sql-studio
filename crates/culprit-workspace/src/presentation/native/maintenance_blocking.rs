@@ -29,7 +29,7 @@ pub fn maintenance_blocking(report: &MaintenanceBlockingReport) -> String {
     ));
     if let Some(reference) = &report.maintenance_observation {
         text.push('\n');
-        text.push_str(&t!("evidence.cli.maintenance_blocking.progress_receipt", record = &reference.record_id));
+        text.push_str(&t!("evidence.cli.maintenance_blocking.progress_receipt", record = reference.place()));
     }
     crate::presentation::text::append_brief_details(
         &mut text,

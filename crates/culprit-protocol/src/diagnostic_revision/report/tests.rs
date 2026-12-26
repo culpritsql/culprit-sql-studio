@@ -25,7 +25,7 @@ fn row(capture: &str, ordinal: u32) -> DiagnosticEvidenceRef {
         stream,
         native_key: NativeRecordIdentity::Runtime(NativeIdentity::new(ordinal.to_string())),
         batch_id: batch_id(capture, stream).unwrap(),
-        record_id: digest(format!("{capture} {ordinal}")),
+        record_id: digest(format!("{capture} {ordinal}")).into(),
         payload_sha256: digest(format!("payload of {capture} {ordinal}")).into(),
         representation_version: REPRESENTATION_VERSION,
         row_ordinal: ordinal,

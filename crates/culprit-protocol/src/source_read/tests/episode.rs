@@ -37,7 +37,7 @@ pub(super) fn evidence(observation: &str) -> DiagnosticEvidenceRef {
         stream,
         native_key: NativeRecordIdentity::Operational { source: "waits".into(), key: digest("task") },
         batch_id: batch_id(observation, stream).unwrap(),
-        record_id: digest("row"),
+        record_id: digest("row").into(),
         payload_sha256: digest("payload").into(),
         representation_version: REPRESENTATION_VERSION,
         row_ordinal: 0,

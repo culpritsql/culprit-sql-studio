@@ -19,6 +19,8 @@ pub(super) mod disclosure_probe;
 mod disclosure_snapshot;
 #[path = "../../../../tests/support/foreign_plan.rs"]
 mod foreign_plan;
+#[path = "../../../../tests/support/hidden_value.rs"]
+pub(super) mod hidden_value;
 
 pub(super) const BROKEN_TOOL: &str = "test_broken_statement";
 fn broken_definition() -> Tool {

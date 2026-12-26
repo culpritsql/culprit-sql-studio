@@ -81,7 +81,7 @@ fn receipt(name: &str) -> DiagnosticEvidenceRef {
         source_scope_id: digest(b"scope"),
         stream: TelemetryStream::ActivityObservations,
         native_key: NativeRecordIdentity::Activity(key(name)),
-        record_id: digest(name.as_bytes()),
+        record_id: digest(name.as_bytes()).into(),
         payload_sha256: digest(b"payload").into(),
         representation_version: REPRESENTATION_VERSION,
         row_ordinal: 0,

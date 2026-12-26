@@ -151,7 +151,7 @@ fn report_and_revision_inputs_cannot_reassign_a_capture_position_or_record() {
     let NativeRecordIdentity::Activity(actor) = &mut participant.native_key else { panic!() };
     actor.session.id = "43".into();
     participant.row_ordinal += 1;
-    participant.record_id = digest(b"other member");
+    participant.record_id = digest(b"other member").into();
     participant.payload_sha256 = digest(b"other payload").into();
 
     let admitted = |peer, expected| {

@@ -22,7 +22,7 @@ fn kept(row: &[u8]) -> DiagnosticEvidenceRef {
         stream,
         native_key: NativeRecordIdentity::Runtime(NativeIdentity::new("41")),
         batch_id: batch_id("reading-1", stream).unwrap(),
-        record_id: digest(b"41"),
+        record_id: digest(b"41").into(),
         payload_sha256: digest(row).into(),
         representation_version: REPRESENTATION_VERSION,
         row_ordinal: 0,
@@ -36,30 +36,36 @@ fn shown_with(disclosure: AdviceDisclosure, value: &impl Serialize) -> Value {
 #[test]
 fn only_a_reader_with_the_originals_gets_the_digests_of_a_row_and_of_its_capture() {
     let row = kept(b"row");
-    for (value, digests) in
-        [(json!(row), vec!["manifest_sha256", "payload_sha256"]), (json!(row.capture_ref()), vec!["manifest_sha256"])]
-    {
+    for (value, digests) in [
+        (json!(row), vec!["manifest_sha256", "payload_sha256", "record_id"]),
+        (json!(row.capture_ref()), vec!["manifest_sha256"]),
+    ] {
         assert!(digests.iter().all(|name| value[name] != "withheld"), "what is stored keeps them");
     }
     assert_eq!(shown_with(AdviceDisclosure::Granted, &row), json!(row));
     let shown = shown_with(AdviceDisclosure::Redacted, &row);
-    assert_eq!((&shown["manifest_sha256"], &shown["payload_sha256"]), (&json!("withheld"), &json!("withheld")));
+    for name in ["manifest_sha256", "payload_sha256", "record_id"] {
+        assert_eq!(shown[name], "withheld", "{name}");
+    }
     assert_eq!(shown, json!(row.without_digests()), "everything else stays");
     let shown = shown_with(AdviceDisclosure::Redacted, &row.capture_ref());
     assert_eq!(shown, json!(row.capture_ref().without_digests()));
 }
 
 #[test]
-fn a_row_of_a_scan_has_no_digest_that_could_be_withheld() {
+fn a_row_of_a_scan_has_only_its_id_to_withhold() {
     let look = Look::scan("scan-7", &"orders").unwrap();
     let row = look.row(NativeRecordIdentity::Runtime(NativeIdentity::new("41")), 0).unwrap();
-    assert_eq!(shown_with(AdviceDisclosure::Redacted, &row), json!(row));
-    assert_eq!(row.without_digests(), row);
-    assert!(!row.are_digests_withheld());
+    let shown = shown_with(AdviceDisclosure::Redacted, &row);
+    assert_eq!(shown, json!(row.without_digests()));
+    assert_eq!(shown["record_id"], "withheld");
+    assert!(shown.get("manifest_sha256").is_none() && shown.get("payload_sha256").is_none(), "{shown}");
+    let sent: DiagnosticEvidenceRef = serde_json::from_value(shown).unwrap();
+    assert!(!row.are_digests_withheld() && sent.are_digests_withheld() && sent.can_be_opened() && sent.means(&row));
 }
 
 #[test]
-fn a_reader_opens_a_row_without_its_digests_and_never_with_only_one_of_them() {
+fn a_reader_opens_a_row_without_its_digests_and_never_with_only_some_of_them() {
     let row = kept(b"row");
     let sent: DiagnosticEvidenceRef = serde_json::from_value(shown_with(AdviceDisclosure::Redacted, &row)).unwrap();
     assert!(sent.are_digests_withheld() && sent.can_be_opened() && sent.means(&row));
@@ -68,7 +74,8 @@ fn a_reader_opens_a_row_without_its_digests_and_never_with_only_one_of_them() {
     assert!(row.can_be_opened() && row.means(&row));
 
     type Digest = fn(&mut DiagnosticEvidenceRef) -> &mut OriginalDigest;
-    let digests: [Digest; 2] = [|row| &mut row.manifest_sha256, |row| &mut row.payload_sha256];
+    let digests: [Digest; 3] =
+        [|row| &mut row.manifest_sha256, |row| &mut row.payload_sha256, |row| &mut row.record_id];
     for field in digests {
         let mut half = row.clone();
         *field(&mut half) = OriginalDigest::withheld();
@@ -82,7 +89,7 @@ fn a_reader_opens_a_row_without_its_digests_and_never_with_only_one_of_them() {
     elsewhere.row_ordinal = 1;
     assert!(!elsewhere.means(&row));
     let mut unnamed = sent;
-    unnamed.record_id.clear();
+    unnamed.batch_id.clear();
     assert!(!unnamed.can_be_opened());
 }
 

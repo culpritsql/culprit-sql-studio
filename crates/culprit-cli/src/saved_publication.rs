@@ -9,7 +9,7 @@ use culprit_workspace::{Workspace, reports::fixtures::ReportFixture, secrets::Me
 
 use crate::{Cli, Out, dispatch};
 
-use crate::test_support::{disclosure_probe, disclosure_snapshot, foreign_plan};
+use crate::test_support::{disclosure_probe, disclosure_snapshot, foreign_plan, hidden_value};
 
 mod agreement;
 mod demo;
@@ -169,10 +169,7 @@ async fn two_scans_that_differ_only_in_a_hidden_value_look_the_same_to_whoever_m
         let [other, first] = answers.as_slice() else { unreachable!() };
         assert_eq!(other.len(), first.len());
         for ((door, other), (_, first)) in other.iter().zip(first) {
-            let same = other.chars().zip(first.chars()).take_while(|(other, first)| other == first).count();
-            let differs = |text: &str| text.chars().skip(same.saturating_sub(80)).take(160).collect::<String>();
-            let both = [differs(other), differs(first)];
-            assert!(other == first, "{}: {door} tells the two values apart: {both:#?}", engine.as_str());
+            hidden_value::assert_look_the_same(&format!("{}: {door}", engine.as_str()), [other, first]);
         }
         let cases = first.iter().filter(|(door, _)| *door == "show");
         assert!(cases.into_iter().any(|(_, answer)| answer.contains(TABLE)), "{}", engine.as_str());

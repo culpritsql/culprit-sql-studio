@@ -38,7 +38,7 @@ fn seen_in(hour: i64) -> DiagnosticEvidenceRef {
         stream,
         native_key: NativeRecordIdentity::Runtime(NativeIdentity::new("1")),
         batch_id: batch_id(&capture, stream).unwrap(),
-        record_id: digest("row"),
+        record_id: digest("row").into(),
         payload_sha256: digest("payload").into(),
         representation_version: REPRESENTATION_VERSION,
         row_ordinal: 0,

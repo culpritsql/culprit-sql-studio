@@ -65,7 +65,7 @@ fn native_parent(origin: &NativeRequestOrigin) -> DiagnosticEvidenceRef {
         source_scope_id: culprit_model::plan::digest(b"controlled-native-execution-scope"),
         stream: TelemetryStream::ActivityObservations,
         native_key: NativeRecordIdentity::Activity(origin.as_origin().actor.clone()),
-        record_id: culprit_model::plan::digest(b"controlled-native-execution-record"),
+        record_id: culprit_model::plan::digest(b"controlled-native-execution-record").into(),
         payload_sha256: culprit_model::plan::digest(b"controlled-native-execution-payload").into(),
         representation_version: REPRESENTATION_VERSION,
         row_ordinal: 0,

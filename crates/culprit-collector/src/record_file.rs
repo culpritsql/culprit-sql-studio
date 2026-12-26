@@ -1,7 +1,7 @@
 //! Bounded canonical record-file verification. The host supplies the retained row and reference policy.
 use crate::durable_fs;
 use crate::failure::{io_failure, io_failure_at};
-use culprit_model::{CaptureIdentity, Error, Result, error_detail::DeliveryProblem, locate_error};
+use culprit_model::{CaptureIdentity, Error, OriginalDigest, Result, error_detail::DeliveryProblem, locate_error};
 use culprit_protocol::collector_outbox::RecordReferences;
 use culprit_protocol::{CaptureExport, CollectedFile, ExportedRecord, NativeRecordIdentity, RetainedRecord};
 use serde::de::DeserializeOwned;
@@ -59,7 +59,7 @@ pub struct RecordVerification<Row, References> {
     references: References,
     row: std::marker::PhantomData<fn() -> Row>,
     native: HashSet<NativeRecordIdentity>,
-    semantic: HashSet<String>,
+    semantic: HashSet<OriginalDigest>,
 }
 impl<Row: RetainedRecord, References: RecordReferences<Row> + Default> RecordVerification<Row, References> {
     pub fn new(owner: culprit_model::Engine) -> Self {

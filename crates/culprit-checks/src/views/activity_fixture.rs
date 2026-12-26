@@ -170,7 +170,7 @@ impl CaptureExport for Record {
             representation_version: REPRESENTATION_VERSION,
             capture: capture.clone(),
             batch_id: batch_id(&capture.observation_id, record.stream())?,
-            record_id: Some(digest(record.0.key.session.id.as_bytes())),
+            record_id: Some(digest(record.0.key.session.id.as_bytes()).into()),
             record,
         })
     }

@@ -92,7 +92,7 @@ fn waited(class: WaitClass, waited_ms: f64) -> Finding {
 
 fn row(stream: TelemetryStream, native_key: NativeRecordIdentity) -> DiagnosticEvidenceRef {
     let batch_id = batch_id("made-up", stream).unwrap();
-    DiagnosticEvidenceRef { stream, native_key, record_id: digest(b"51"), batch_id, ..receipt(&request("51")) }
+    DiagnosticEvidenceRef { stream, native_key, record_id: digest(b"51").into(), batch_id, ..receipt(&request("51")) }
 }
 
 fn text(sql: &str) -> DefinedQuery {

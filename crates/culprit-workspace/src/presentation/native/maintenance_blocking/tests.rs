@@ -87,8 +87,8 @@ fn text_separates_historical_native_phase_from_later_relationships_and_keeps_bot
     assert!(text.contains(&report.maintenance.context.observed_until));
     assert!(text.contains(&report.blocking.context.observed_from));
     assert!(text.contains(&report.blocking.context.observed_until));
-    assert!(text.contains(&report.maintenance_observation.as_ref().unwrap().record_id));
-    assert!(text.contains(&report.original.record_id));
+    assert!(text.contains(&report.maintenance_observation.as_ref().unwrap().place()));
+    assert!(text.contains(&report.original.place()));
     assert!(text.contains(&report.maintenance.entries[0].phase));
     assert!(text.contains(report.maintenance.entries[0].explanation.as_str()));
     assert!(text.contains(report.maintenance.entries[0].investigation.as_str()));

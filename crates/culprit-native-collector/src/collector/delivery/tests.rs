@@ -244,7 +244,7 @@ async fn equal_counts_with_substituted_or_conflicting_rows_cannot_authorize_publ
     let committed = stage_and_commit(&store, &owner, None, &prepared).await.unwrap();
     let receipts = committed.manifest().expected_receipts().cloned().collect::<Vec<_>>();
     let mut substituted = receipts.clone();
-    substituted[0].record_id = Some(digest(b"unexpected"));
+    substituted[0].record_id = Some(digest(b"unexpected").into());
     assert_eq!(
         problem(verify(&sink(substituted), &committed, VerificationBudget::default()).await.err().unwrap()),
         DeliveryProblem::Integrity
@@ -276,7 +276,7 @@ async fn a_mismatched_receipt_quarantines_the_range_and_reports_the_rule() {
     let owner = store.acquire().await.unwrap();
     let committed = stage_and_commit(&store, &owner, None, &prepared).await.unwrap();
     let mut receipts = committed.manifest().expected_receipts().cloned().collect::<Vec<_>>();
-    receipts[0].record_id = Some(digest(b"private row canary"));
+    receipts[0].record_id = Some(digest(b"private row canary").into());
     let sink = sink(receipts);
     let journal = DeliveryJournal::create(&temp.path().join("delivery"), contract()).unwrap();
     journal.restore(&committed, super::journal::HydrationPriority::Historical, 0).await.unwrap();

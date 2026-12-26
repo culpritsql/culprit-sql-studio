@@ -3,7 +3,7 @@
 
 use super::Outbox;
 use culprit_collector::{delivery::recovery::EvidenceProblem, service::UnusableEvidence};
-use culprit_model::{CaptureIdentity, Error, Result};
+use culprit_model::{CaptureIdentity, Error, OriginalDigest, Result};
 use culprit_protocol::DiagnosticEvidenceRef;
 use std::{
     collections::VecDeque,
@@ -35,14 +35,13 @@ impl Remembered {
 }
 struct Known {
     observation: String,
-    row: Option<String>,
+    row: Option<OriginalDigest>,
     problem: EvidenceProblem,
     error: Error,
 }
 impl Known {
     fn answers(&self, read: EvidenceRead<'_>) -> bool {
-        self.observation == read.capture.observation_id
-            && self.row.as_deref() == read.row.map(|row| row.record_id.as_str())
+        self.observation == read.capture.observation_id && self.row.as_ref() == read.row.map(|row| &row.record_id)
     }
 }
 

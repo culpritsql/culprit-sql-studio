@@ -30,7 +30,7 @@ fn reading(capture: u64, calls: u64, elapsed_ms: u64) -> MysqlDigestReading {
             source_scope_id: digest(b"scope"),
             stream,
             native_key: recorded_in(MYSQL_DIGEST_SOURCE),
-            record_id: digest(b"record"),
+            record_id: digest(b"record").into(),
             payload_sha256: digest(b"payload").into(),
             representation_version: REPRESENTATION_VERSION,
             row_ordinal: 0,

@@ -142,7 +142,7 @@ impl Synthesizer for InventedInformationalReference {
             stream: row.record.stream(),
             native_key: row.record.native_identity(),
             batch_id: row.batch_id.clone(),
-            record_id: digest(b"invented-semantic-row-id"),
+            record_id: digest(b"invented-semantic-row-id").into(),
             payload_sha256: row.payload_sha256()?.into(),
             representation_version: row.representation_version,
             row_ordinal: capture.row_ordinals()[position],

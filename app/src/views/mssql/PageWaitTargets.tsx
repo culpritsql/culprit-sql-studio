@@ -3,7 +3,6 @@ import { contextPreview } from "../../lib/context-preview";
 import { useState } from "react";
 import type { ActivityScopeBasis } from "../../gen/ActivityScopeBasis";
 import type { DefinitionPayload } from "../../gen/DefinitionPayload";
-import type { DiagnosticEvidenceRef } from "../../gen/DiagnosticEvidenceRef";
 import type { MappedPageTarget, PageWaitExplanation, PageWaitRecordedRequest, PageWaitReport } from "./reports";
 import type { PageWaitRecheck } from "../../gen/PageWaitRecheck";
 import type { PageWaitRelation } from "../../gen/PageWaitRelation";
@@ -13,6 +12,7 @@ import type { PageWaitTargetKind } from "../../gen/PageWaitTargetKind";
 import type { PageTargetIdentityBasis } from "../../gen/PageTargetIdentityBasis";
 import type { RequestCode } from "../../gen/RequestCode";
 import type { WaitResourceKind } from "../../gen/WaitResourceKind";
+import { evidencePlace } from "../../lib/evidence-place";
 import { digits } from "../../lib/format";
 import { key, t } from "../../lib/i18n";
 import { observationRows } from "../../lib/observation-rows";
@@ -35,7 +35,7 @@ export function PageWaitTargets({ evidence, report }: { evidence: PageWaitSnapsh
         : <div className="operational-card" key={entry.observation_key}><p>{t("ui.memory_failures.missing_row")}</p></div>;
     }}>
     {report.recorded_incident && <RecordedIncident
-      key={recordedContextKey(report.recorded_incident.original)}
+      key={evidencePlace(report.recorded_incident.original)}
       incident={report.recorded_incident} />}
   </ObservationList>;
 }
@@ -87,10 +87,6 @@ function RecordedApplication({ application }: { application: string | null | und
   </dl>;
 }
 
-function recordedContextKey(reference: DiagnosticEvidenceRef): string {
-  return JSON.stringify([reference.capture.observation_id, reference.record_id, reference.manifest_sha256, reference.payload_sha256]);
-}
-
 function PageWaitCard({ row, entry }: { row: PageWaitObservation; entry: PageWaitExplanation }) {
   const target = row.resolution === "observed-at-both-bounds" && row.request.scope === "request-database" ? row.target : null;
   const linksQualified = [row.before_check, row.after_check].every((check) => check?.request === "same-statement"
@@ -101,7 +97,7 @@ function PageWaitCard({ row, entry }: { row: PageWaitObservation; entry: PageWai
     <details>
       <summary>{t("ui.memory_failures.investigation")}</summary>
       <p>{entry.investigation}</p><p>{entry.verify}</p>
-      {entry.recorded_request && <RecordedRequest key={recordedContextKey(entry.recorded_request.original)} request={entry.recorded_request} />}
+      {entry.recorded_request && <RecordedRequest key={evidencePlace(entry.recorded_request.original)} request={entry.recorded_request} />}
       <RequestMetadata row={row} />
       {row.task_wait && <TaskWaitMetadata task={row.task_wait} />}
       <RecheckMetadata before={row.before_check} after={row.after_check} same={sameRequest(row)} />

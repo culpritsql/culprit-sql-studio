@@ -4,7 +4,7 @@ use serde::{Deserialize, Serialize};
 use ts_rs::TS;
 
 use crate::{
-    Capability, CheckId, CheckStatus,
+    Capability, CheckId, CheckStatus, OriginalDigest,
     runtime_measurement::{NativeMeasurementKey, StatementReferences},
 };
 
@@ -83,12 +83,12 @@ pub enum CollectedAnalysisLimit {
 #[derive(Clone, Debug, Serialize, TS, crate::EngineOwners)]
 #[engine_owners(api = crate)]
 pub struct CollectedAnalysisLimitation {
-    pub record_id: Option<String>,
+    pub record_id: Option<OriginalDigest>,
     pub reason: CollectedAnalysisLimit,
 }
 
 impl CollectedAnalysisLimitation {
-    pub fn new(record_id: Option<String>, reason: CollectedAnalysisLimit) -> Self {
+    pub fn new(record_id: Option<OriginalDigest>, reason: CollectedAnalysisLimit) -> Self {
         Self { record_id, reason }
     }
 }

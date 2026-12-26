@@ -20,7 +20,7 @@ fn original() -> DiagnosticEvidenceRef {
             key: "sample".into(),
         },
         batch_id: culprit_protocol::batch_id("fixture", culprit_protocol::TelemetryStream::OperationalSamples).unwrap(),
-        record_id: digest(b"row"),
+        record_id: digest(b"row").into(),
         payload_sha256: digest(b"payload").into(),
         representation_version: culprit_protocol::REPRESENTATION_VERSION,
         row_ordinal: 0,

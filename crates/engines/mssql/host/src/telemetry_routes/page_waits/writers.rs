@@ -98,7 +98,7 @@ async fn writer_request() -> CollectionRequest {
         activity_focus(activity_metadata_row(43), "original-writer-candidate", b"original-writer-candidate").await;
     let mut parent = waiter.participant().parent.clone();
     parent.native_key = NativeRecordIdentity::Activity(candidate_focus.original.key.clone());
-    parent.record_id = digest(b"original-candidate");
+    parent.record_id = digest(b"original-candidate").into();
     parent.row_ordinal = 1;
     let focus = PageWaitWriterFocus {
         waiter,

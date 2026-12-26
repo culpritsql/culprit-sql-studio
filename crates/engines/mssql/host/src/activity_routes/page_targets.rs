@@ -131,7 +131,7 @@ pub(super) fn wait_focus_from(description: &CollectionDescription, page: &PageWa
                 source_scope_id: digest(b"original native scope"),
                 stream: TelemetryStream::ActivityObservations,
                 native_key: NativeRecordIdentity::Activity(original.key.clone()),
-                record_id: digest(b"original row"),
+                record_id: digest(b"original row").into(),
                 payload_sha256: digest(b"original payload").into(),
                 representation_version: REPRESENTATION_VERSION,
                 row_ordinal: 0,
@@ -209,7 +209,7 @@ pub(crate) async fn writer_focus() -> PageWaitWriterFocus {
     let candidate = candidates.into_iter().next().unwrap();
     let mut parent = waiter.participant().parent.clone();
     parent.native_key = NativeRecordIdentity::Activity(candidate.key.clone());
-    parent.record_id = digest(b"original-candidate");
+    parent.record_id = digest(b"original-candidate").into();
     parent.row_ordinal = 1;
     let (_, reference) = retained_page(&description, page);
     let focus = PageWaitWriterFocus {

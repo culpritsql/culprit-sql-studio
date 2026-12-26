@@ -232,7 +232,7 @@ pub fn verify_reference<D: RangeDomain>(manifest: &RangeManifest<D>, reference: 
     let receipt = batch.rows.get(reference.row_ordinal as usize).ok_or_else(|| {
         locate_error!(DeliveryProblem::Integrity.error(), "delivery.diagnostic_recovery.reference.row_ordinal_present")
     })?;
-    if receipt.record_id.as_ref() != Some(&reference.record_id)
+    if receipt.record_id.as_deref() != Some(reference.record_id.as_str())
         || receipt.key.row_ordinal.checked_sub(1) != Some(reference.row_ordinal)
         || receipt.payload_digest != reference.payload_sha256
         || receipt.key.representation_version != reference.representation_version

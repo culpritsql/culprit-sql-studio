@@ -27,7 +27,7 @@ fn parent() -> DiagnosticEvidenceRef {
         stream: TelemetryStream::ActivityObservations,
         native_key: NativeRecordIdentity::Activity(answer().key),
         batch_id: digest(),
-        record_id: digest(),
+        record_id: digest().into(),
         payload_sha256: digest().into(),
         representation_version: crate::REPRESENTATION_VERSION,
         row_ordinal: 0,

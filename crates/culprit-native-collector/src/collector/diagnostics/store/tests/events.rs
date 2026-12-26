@@ -308,7 +308,8 @@ fn the_observed_capture_cannot_move_a_request_to_a_different_row_in_an_admission
     event.intent.focus.activity_participant_mut().unwrap().parent.row_ordinal += 1;
     for distinct_record in [false, true] {
         if distinct_record {
-            event.intent.focus.activity_participant_mut().unwrap().parent.record_id = digest(b"another activity row");
+            event.intent.focus.activity_participant_mut().unwrap().parent.record_id =
+                digest(b"another activity row").into();
         }
         assert!(event.is_valid());
         assert!(!event.matches_episode(&before));

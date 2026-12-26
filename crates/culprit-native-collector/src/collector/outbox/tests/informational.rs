@@ -290,7 +290,7 @@ async fn original_artifact_admission_rejects_duplicate_unidentified_rows_forged_
                 file.rows += 1;
             }
             "semantic-id" => {
-                row.record_id = Some(digest(b"fabricated-semantic-identity"));
+                row.record_id = Some(digest(b"fabricated-semantic-identity").into());
                 lines[0] = serde_json::to_string(&row).unwrap();
             }
             "foreign-revision" => {

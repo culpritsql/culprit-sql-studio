@@ -45,7 +45,7 @@ impl Look {
             source_scope_id: self.source_scope_id.clone(),
             stream,
             batch_id: batch_id(&self.id, stream)?,
-            record_id,
+            record_id: record_id.into(),
             payload_sha256: Default::default(),
             representation_version: REPRESENTATION_VERSION,
             row_ordinal: u32::try_from(number).map_err(|_| locate_error!(invalid()))?,

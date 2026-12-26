@@ -287,7 +287,7 @@ mod tests {
                 request: None,
                 transaction: None,
             }),
-            record_id: "c".repeat(64),
+            record_id: "c".repeat(64).into(),
             payload_sha256: "d".repeat(64).into(),
             representation_version: REPRESENTATION_VERSION,
             row_ordinal: 0,

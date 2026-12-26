@@ -581,7 +581,7 @@ fn a_reading_of_the_same_moment_fills_what_the_first_did_not_know() {
         wait: None,
         waiters: None,
         transaction: None,
-        evidence: DiagnosticEvidenceRef { record_id: digest(b"second row"), row_ordinal: 1, ..receipt("75") },
+        evidence: DiagnosticEvidenceRef { record_id: digest(b"second row").into(), row_ordinal: 1, ..receipt("75") },
         ..sighting()
     };
     let hollow = DerivedSighting {

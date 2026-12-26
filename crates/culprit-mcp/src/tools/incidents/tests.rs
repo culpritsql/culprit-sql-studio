@@ -392,6 +392,23 @@ fn tools_are_explicitly_delegated_and_evidence_only_roster_and_instructions_excl
     assert!(combined.get_tool("resources").is_some());
 }
 #[tokio::test]
+async fn an_incident_tells_nobody_which_hidden_value_a_definition_in_its_evidence_had() {
+    use crate::tools::contract_tests::hidden_value::{TWO_VALUES, assert_look_the_same, definition_with};
+    let host = Host::new();
+    let mut answers = Vec::new();
+    for value in TWO_VALUES {
+        let mut incident = report(&host.database());
+        let evidence = &mut incident.incidents[0].case.participants.entries[0].evidence;
+        evidence.push(definition_with(value, &evidence[0]));
+        let (server, _) = host.install(reader_with(&host, incident));
+        let answer = server.handle("fixture", INCIDENT_TOOL, arguments(&host)).await;
+        assert_ne!(answer.is_error, Some(true), "{:?}", body(&answer));
+        answers.push(answer.content[0].as_text().unwrap().text.clone());
+    }
+    assert!(answers[0].contains("object-definitions"));
+    assert_look_the_same(INCIDENT_TOOL, [&answers[0], &answers[1]]);
+}
+#[tokio::test]
 async fn documents_and_delegated_evidence_do_not_open_the_native_connection_store() {
     let host = Host::new();
     let (evidence, _) = host.install(reader(&host));
@@ -908,7 +925,7 @@ fn a_session_without_sql_arrives_with_its_client_its_wait_and_whom_it_waited_for
         culprit_protocol::DiagnosticEvidenceRef {
             origin: Default::default(),
             native_key: culprit_protocol::NativeRecordIdentity::Activity(key),
-            record_id: digest(id.as_bytes()),
+            record_id: digest(id.as_bytes()).into(),
             row_ordinal: id.parse().unwrap(),
             ..incident.revision_reference.clone()
         }

@@ -341,7 +341,7 @@ fn catalog_expressions_and_tuning_bodies_are_references_with_their_native_metada
         schema::facts::objects(&[]).unwrap(),
         &fixture_projection(&TelemetryRecord::ObjectDefinition(row.clone())),
     );
-    assert_eq!(projected["DefinitionVersion"], row.version);
+    assert_eq!(projected["DefinitionVersion"], row.version.as_str());
     let details: Value = serde_json::from_str(projected["Details"].as_str().unwrap()).unwrap();
     assert_eq!(details["default"]["payload"]["reason"], "oversized");
     assert_eq!(details["max_length"], 80);

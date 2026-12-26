@@ -1,5 +1,5 @@
 //! A retained definition's interpretation travels separately from its original SQL and plan payloads.
-use culprit_model::{coverage::SourceOutcome, i18n::ReportText, plan::PayloadUnavailable};
+use culprit_model::{OriginalDigest, coverage::SourceOutcome, i18n::ReportText, plan::PayloadUnavailable};
 use serde::{Deserialize, Serialize};
 use ts_rs::TS;
 
@@ -16,7 +16,7 @@ pub struct CachedPlanReport<Identity, Plan> {
 pub struct CachedPlanEntry<Identity, Plan> {
     pub source: String,
     pub definition_key: String,
-    pub definition_version: String,
+    pub definition_version: OriginalDigest,
     #[serde(skip_serializing_if = "Option::is_none")]
     #[ts(optional)]
     pub identity: Option<Identity>,

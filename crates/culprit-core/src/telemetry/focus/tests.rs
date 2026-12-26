@@ -64,7 +64,7 @@ fn focus() -> ActivityWaitFocus {
                 source_scope_id: digest(b"scope"),
                 stream: TelemetryStream::ActivityObservations,
                 native_key: NativeRecordIdentity::Activity(original.key.clone()),
-                record_id: digest(b"record"),
+                record_id: digest(b"record").into(),
                 payload_sha256: digest(b"payload").into(),
                 representation_version: REPRESENTATION_VERSION,
                 row_ordinal: 0,

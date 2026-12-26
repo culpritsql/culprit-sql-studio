@@ -1,7 +1,7 @@
 //! Engine-neutral diagnostic revision collection from canonical exported streams and authenticated originals.
 
 use crate::original_projection::{OriginalProjection, references::ReferencedRows};
-use culprit_model::{Result, error_detail::DeliveryProblem, locate_error, valid_digest};
+use culprit_model::{OriginalDigest, Result, error_detail::DeliveryProblem, locate_error};
 use culprit_protocol::{
     DiagnosticCaptureRef, ExportedRecord, RetainedRecord, TelemetryStream, batch_id,
     captured_snapshot::CapturedStreamRows,
@@ -18,7 +18,7 @@ pub fn imported_revision<Record: RetainedRecord, Revision>(
 ) -> Result<Box<Revision>> {
     if !row.capture.is_valid()
         || row.batch_id != batch_id(&row.capture.observation_id, TelemetryStream::OperationalSamples)?
-        || !row.record_id.as_deref().is_some_and(valid_digest)
+        || !row.record_id.as_ref().is_some_and(OriginalDigest::is_valid)
         || !row.record.is_valid()
     {
         return Err(locate_error!(invalid()));

@@ -95,7 +95,7 @@ fn a_saved_incident_refuses_two_receipts_that_contradict_each_other() {
     let mut moved_row = first;
     moved_row.row_ordinal = 1;
     let mut conflicting_capture = moved_row.clone();
-    conflicting_capture.record_id = digest(b"another record");
+    conflicting_capture.record_id = digest(b"another record").into();
     conflicting_capture.manifest_sha256 = digest(b"another manifest").into();
     for second in [changed_body, moved_row, conflicting_capture] {
         assert!(second.is_valid());

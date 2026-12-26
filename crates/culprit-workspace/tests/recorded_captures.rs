@@ -2,10 +2,10 @@
 //! Re-record explicitly with CULPRIT_UPDATE_FRONT_DOOR_CAPTURES=1 and the recorded_captures tests.
 use crate::capture_fixtures as native;
 use culprit_core::telemetry::{
-    CollectionDescription, CollectionSelection, ExportedRecord, SourceReadExecutionScope, SourceReadFocus,
-    TelemetryRecord,
+    CollectionDescription, CollectionSelection, ExportedRecord, ObjectDefinitionRecord, SourceReadExecutionScope,
+    SourceReadFocus, TelemetryRecord,
 };
-use culprit_model::CaptureIdentity;
+use culprit_model::{CaptureIdentity, advice_sql::for_any_reader};
 use culprit_portable_roster::engine_ids;
 use culprit_postgres_knowledge::transaction_metadata::TransactionMetadataWait;
 use culprit_protocol::TelemetryStream;
@@ -192,15 +192,33 @@ fn put_a_value_back(saved: &mut Value, value: &str) {
                 let digest = culprit_model::plan::digest(text.as_bytes());
                 fields.insert("sha256".into(), digest.into());
             }
+            let original = fields.get("payload").and_then(|payload| payload["text"].as_str());
+            if let (Some(original), Some(Value::String(_))) = (original, fields.get("native_sha256")) {
+                let digest = culprit_model::plan::digest(original.as_bytes());
+                fields.insert("native_sha256".into(), digest.into());
+            }
         }
         _ => {}
     }
 }
 
-/// Every reference to a saved row has its digest, and incidents show their references. If a value could change it, somebody
-/// could try values until one fits.
+/// The row as a server gave it, with `value` in place of everything that is masked.
+fn holding(value: &str, record: &TelemetryRecord) -> TelemetryRecord {
+    let mut saved = serde_json::to_value(record).unwrap();
+    put_a_value_back(&mut saved, value);
+    match serde_json::from_value(saved).unwrap() {
+        // Its version is made of the text.
+        TelemetryRecord::ObjectDefinition(row) => {
+            TelemetryRecord::ObjectDefinition(ObjectDefinitionRecord::new(row.source, row.fact).unwrap())
+        }
+        row => row,
+    }
+}
+
+/// If a value could change anything that a reader sees of a saved row, somebody could try values until one fits. A store
+/// keeps the digest of an original, so that a change isn't missed. It's withheld from a reader without the originals.
 #[test]
-fn a_value_that_is_hidden_in_a_saved_row_never_changes_the_digest_of_the_row() {
+fn a_value_that_is_hidden_in_a_saved_row_never_changes_what_a_reader_sees_of_the_row() {
     let roster = culprit_portable_roster::builtin_roster();
     let captures = recorded::read_originals().into_iter().flat_map(|(name, saved)| {
         type Capture = (CollectionDescription, Vec<TelemetryRecord>);
@@ -215,20 +233,18 @@ fn a_value_that_is_hidden_in_a_saved_row_never_changes_the_digest_of_the_row() {
     for (name, (source, records)) in captures {
         let owner = roster.require(&source.target.engine()).unwrap();
         for record in records {
-            let with = |value: &str| -> TelemetryRecord {
-                let mut saved = serde_json::to_value(&record).unwrap();
-                put_a_value_back(&mut saved, value);
-                serde_json::from_value(saved).unwrap()
-            };
-            let [first, second] = ["41", "42"].map(with);
+            let [first, second] = ["41", "42"].map(|value| holding(value, &record));
             if first == second {
                 continue;
             }
             let stream = record.stream();
             let save = |record| ExportedRecord::new_in(&source, &identity, record, owner).unwrap();
             let (first, second) = (save(first), save(second));
-            assert!(first == second, "{name}: a row of {stream:?} is saved with a value");
-            assert_eq!(first.payload_sha256().unwrap(), second.payload_sha256().unwrap());
+            let shown = |row: &ExportedRecord| for_any_reader(|| serde_json::to_value(row)).unwrap();
+            assert_eq!(shown(&first), shown(&second), "{name}: a reader sees which value a row of {stream:?} had");
+            let has_an_original = serde_json::to_string(&first).unwrap().contains("\"native_sha256\":\"");
+            let digests = [&first, &second].map(|row| row.payload_sha256().unwrap());
+            assert!(digests[0] == digests[1] || has_an_original, "{name}: a row of {stream:?} is saved with a value");
             *compared.entry(stream).or_default() += 1;
         }
     }

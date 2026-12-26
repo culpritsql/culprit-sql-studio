@@ -7,7 +7,7 @@ use crate::{
     ActivitySnapshotDescription, CAPTURE_SCOPE_DOMAIN, CapturedRange, CollectionTarget, DatasetFields,
     NativeDatasetRules, SourcePartition, TelemetryRange, TelemetryStream, captured_snapshot::CapturedStreamRows,
 };
-use culprit_model::{CaptureIdentity, Result};
+use culprit_model::{CaptureIdentity, OriginalDigest, Result};
 use serde::Serialize;
 
 mod record;
@@ -91,7 +91,7 @@ where
         source: &impl CollectionSource<Observation = Self>,
         capture: &CaptureIdentity,
         key: RecordKey<'_>,
-    ) -> Result<Option<String>> {
+    ) -> Result<Option<OriginalDigest>> {
         Self::identity(source)?.record_id(capture, key)
     }
 

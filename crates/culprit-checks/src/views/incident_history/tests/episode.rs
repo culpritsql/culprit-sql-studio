@@ -292,7 +292,7 @@ pub(super) fn reference(
         stream,
         native_key,
         batch_id: batch_id(capture, stream).unwrap(),
-        record_id: digest(b"row"),
+        record_id: digest(b"row").into(),
         payload_sha256: digest(b"payload").into(),
         representation_version: REPRESENTATION_VERSION,
         row_ordinal: 0,

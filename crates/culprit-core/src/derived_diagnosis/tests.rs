@@ -59,7 +59,7 @@ fn reference(id: &str) -> DiagnosticEvidenceRef {
         stream: TelemetryStream::OperationalSamples,
         native_key: NativeRecordIdentity::Operational { source: DIAGNOSTICS_SOURCE.into(), key: digest(b"revision") },
         batch_id: batch_id(id, TelemetryStream::OperationalSamples).unwrap(),
-        record_id: digest(b"record"),
+        record_id: digest(b"record").into(),
         payload_sha256: digest(b"payload").into(),
         representation_version: REPRESENTATION_VERSION,
         row_ordinal: 0,

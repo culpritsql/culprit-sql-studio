@@ -198,7 +198,7 @@ pub struct ExportedRecord<Row> {
     pub capture: CaptureIdentity,
     pub batch_id: String,
     /// Absent when the source could not resolve the native definition. Such rows cannot enter trusted totals.
-    pub record_id: Option<String>,
+    pub record_id: Option<OriginalDigest>,
     pub record: Row,
 }
 
@@ -475,7 +475,9 @@ pub struct DiagnosticEvidenceRef {
     pub stream: TelemetryStream,
     pub native_key: NativeRecordIdentity,
     pub batch_id: String,
-    pub record_id: String,
+    /// It tells the versions of a definition apart, and a version covers the text before its values were masked. A reader
+    /// finds the row by its batch and its place there.
+    pub record_id: OriginalDigest,
     #[serde(default, skip_serializing_if = "OriginalDigest::is_empty")]
     #[ts(as = "Option<String>", optional)]
     pub payload_sha256: OriginalDigest,
@@ -517,7 +519,7 @@ impl DiagnosticEvidenceRef {
             EvidenceOrigin::Capture => digests.into_iter().all(OriginalDigest::is_valid),
             EvidenceOrigin::Scan | EvidenceOrigin::LiveView => digests.into_iter().all(OriginalDigest::is_empty),
         };
-        has_its_digests && self.has_its_names()
+        has_its_digests && self.record_id.is_valid() && self.has_its_names()
     }
     /// What names the row, without its digests.
     fn has_its_names(&self) -> bool {
@@ -532,7 +534,6 @@ impl DiagnosticEvidenceRef {
             && valid_digest(&self.source_scope_id)
             && valid_digest(&self.batch_id)
             && batch_id(&self.capture.observation_id, self.stream).is_ok_and(|expected| expected == self.batch_id)
-            && valid_digest(&self.record_id)
             && self.representation_version == REPRESENTATION_VERSION
             && self.native_key.stream() == self.stream
             && self.native_key.is_valid()
@@ -542,6 +543,10 @@ impl DiagnosticEvidenceRef {
             return Err(culprit_model::locate_error!(invalid()));
         }
         capture_digest(self)
+    }
+    /// How a person tells the row from the others: its batch and its number there. It covers nothing that the row holds.
+    pub fn place(&self) -> String {
+        format!("{}:{}", self.batch_id, self.row_ordinal)
     }
 }
 

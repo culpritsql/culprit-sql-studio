@@ -9,6 +9,8 @@ pub(crate) mod disclosure_scan;
 pub(crate) mod disclosure_snapshot;
 #[path = "../../../tests/support/foreign_plan.rs"]
 pub(crate) mod foreign_plan;
+#[path = "../../../tests/support/hidden_value.rs"]
+pub(crate) mod hidden_value;
 
 pub(crate) fn assert_no_json_keys(value: &serde_json::Value, forbidden: &[&str]) {
     match value {

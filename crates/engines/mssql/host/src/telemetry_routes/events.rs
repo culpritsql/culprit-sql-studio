@@ -296,7 +296,7 @@ async fn profiled_database_record(physical: &str, created: &str, event: String) 
     assert_eq!(source.finish().await.unwrap(), SourceCompletion::Verified);
     assert_eq!(source.close().await, SourceShutdown::Quiescent);
     assert_eq!(trace.close_count(), 1);
-    record.record_id.unwrap()
+    record.record_id.unwrap().as_str().to_owned()
 }
 
 #[tokio::test]

@@ -672,7 +672,7 @@ async fn wrong_manifest_position_hash_or_native_identity_cannot_hydrate_an_archi
             "manifest" => reference.manifest_sha256 = digest(b"another original manifest").into(),
             "ordinal" => reference.row_ordinal += 1,
             "payload" => reference.payload_sha256 = digest(b"another original row").into(),
-            "record" => reference.record_id = digest(b"another record identity"),
+            "record" => reference.record_id = digest(b"another record identity").into(),
             "scope" => reference.source_scope_id = digest(b"another native scope"),
             _ => {
                 let NativeRecordIdentity::Activity(key) = &mut reference.native_key else { panic!() };

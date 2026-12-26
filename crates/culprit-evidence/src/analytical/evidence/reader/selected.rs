@@ -143,11 +143,11 @@ fn requested<D: EvidenceDomain>(
         // The reader can have the reference without its digests. The manifest has them, and the row is checked against it.
         let original = DiagnosticEvidenceRef {
             manifest_sha256: capture.manifest_sha256.clone(),
+            record_id: expected.record_id.clone().ok_or_else(|| locate_error!(invalid()))?.into(),
             payload_sha256: expected.payload_digest.clone().into(),
             ..reference.clone()
         };
-        if expected.record_id.as_deref() != Some(reference.record_id.as_str())
-            || expected.native_key != reference.native_key
+        if expected.native_key != reference.native_key
             || expected.key.representation_version != reference.representation_version
             || !reference.means(&original)
         {

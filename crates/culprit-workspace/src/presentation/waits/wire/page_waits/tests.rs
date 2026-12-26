@@ -29,7 +29,7 @@ fn incident(sql: DefinitionPayload) -> PageWaitRecordedIncident {
             stream: TelemetryStream::ActivityObservations,
             native_key: NativeRecordIdentity::Activity(request.clone()),
             batch_id: digest(b"private batch"),
-            record_id: digest(b"private semantic record"),
+            record_id: digest(b"private semantic record").into(),
             payload_sha256: digest(b"private original payload").into(),
             representation_version: REPRESENTATION_VERSION,
             row_ordinal: 17,

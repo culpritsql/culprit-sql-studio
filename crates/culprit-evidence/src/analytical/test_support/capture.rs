@@ -69,7 +69,7 @@ impl CaptureExport for FixtureRow {
             representation_version: REPRESENTATION_VERSION,
             capture: capture.clone(),
             batch_id: batch_id(&capture.observation_id, STREAM)?,
-            record_id: Some(digest(&serde_json::to_vec(&(&source.scope_id, &record)).map_err(|_| invalid())?)),
+            record_id: Some(digest(&serde_json::to_vec(&(&source.scope_id, &record)).map_err(|_| invalid())?).into()),
             record,
         })
     }

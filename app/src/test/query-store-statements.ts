@@ -6,7 +6,7 @@ import { pageServerReadReport } from "./page-server-reads";
 
 /** Presentation fixtures carry Rust-derived wording. They do not validate or synthesize native source proofs. */
 export function queryStoreStatement(): QueryStoreStatementExplanation {
-  return { binding: "matched", definition: partial<DiagnosticEvidenceRef>({ record_id: "opaque-original-definition" }),
+  return { binding: "matched", definition: partial<DiagnosticEvidenceRef>({ batch_id: "batch-of-definitions", row_ordinal: 4 }),
     origin: "application", monitoring_template_id: null, preview: "SELECT recorded_column FROM dbo.recorded_table",
     preview_truncated: false, unavailable: null, unavailable_explanation: null,
     explanation: `${t("view.page_server_reads.statement.matched")} ${t("view.page_server_reads.statement.origin.application")}` };

@@ -82,7 +82,7 @@ fn writer_and_reader_keep_the_original_target_guarded_sql_and_distinct_investiga
     assert!(text.contains("INSERT INTO dbo.orders"));
     assert!(text.contains("SELECT customer_id FROM dbo.orders"));
     assert!(!text.contains("9264"));
-    assert!(text.contains(&report.original_page.record_id));
+    assert!(text.contains(&report.original_page.place()));
     let mut target = String::new();
     original_target(&mut target, &report.original_target);
     assert!(text.contains(&target));

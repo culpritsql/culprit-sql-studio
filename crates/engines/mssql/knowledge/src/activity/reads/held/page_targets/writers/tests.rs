@@ -58,7 +58,7 @@ async fn writer_lookup() -> WriterLookup {
         source_scope_id: digest(b"original native scope"),
         stream: TelemetryStream::ActivityObservations,
         native_key: NativeRecordIdentity::Activity(candidate.key.clone()),
-        record_id: digest(b"original-candidate"),
+        record_id: digest(b"original-candidate").into(),
         payload_sha256: digest(b"original payload").into(),
         representation_version: REPRESENTATION_VERSION,
         row_ordinal: 1,

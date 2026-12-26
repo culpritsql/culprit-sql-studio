@@ -106,7 +106,7 @@ pub fn reference(key: NativeRecordIdentity, ordinal: u32) -> DiagnosticEvidenceR
         source_scope_id: digest(format!("{frame}-scope").as_bytes()),
         stream,
         native_key: key,
-        record_id: digest(format!("{frame}-{ordinal}").as_bytes()),
+        record_id: digest(format!("{frame}-{ordinal}").as_bytes()).into(),
         payload_sha256: digest(b"payload").into(),
         representation_version: REPRESENTATION_VERSION,
         row_ordinal: ordinal,

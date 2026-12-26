@@ -102,7 +102,7 @@ mod tests {
             stream: TelemetryStream::ActivityObservations,
             native_key: NativeRecordIdentity::Activity(actor(session)),
             batch_id: batch_id("obs-1", TelemetryStream::ActivityObservations).unwrap(),
-            record_id: digest(b"record"),
+            record_id: digest(b"record").into(),
             payload_sha256: digest(b"payload").into(),
             representation_version: REPRESENTATION_VERSION,
             row_ordinal: 0,

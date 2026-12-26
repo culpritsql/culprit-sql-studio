@@ -483,7 +483,7 @@ fn a_valid_native_row_does_not_authorize_an_altered_export_envelope() {
             "representation" => changed.representation_version += 1,
             "capture" => changed.capture.observation_id.push_str("-other"),
             "batch" => changed.batch_id = digest(b"other-batch"),
-            "record" => changed.record_id = Some(digest(b"other-record")),
+            "record" => changed.record_id = Some(digest(b"other-record").into()),
             _ => unreachable!(),
         }
         assert_eq!(changed.record, row.record);

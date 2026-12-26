@@ -25,7 +25,7 @@ fn link(ordinal: u32) -> DiagnosticEvidenceRef {
         source_scope_id: capture.source_scope_id,
         stream: TelemetryStream::QueryRuntime,
         native_key: NativeRecordIdentity::Runtime(NativeIdentity::new(format!("{ordinal:04}"))),
-        record_id: digest(&ordinal.to_be_bytes()),
+        record_id: digest(&ordinal.to_be_bytes()).into(),
         payload_sha256: digest(b"payload").into(),
         representation_version: REPRESENTATION_VERSION,
         row_ordinal: ordinal,

@@ -51,7 +51,7 @@ impl RowReceipt {
             || !row.record.is_valid()
             || row.batch_id != batch_id(&row.capture.observation_id, row.record.stream())?
             || row_ordinal == 0
-            || row.record_id.as_deref().is_some_and(|id| !valid_digest(id))
+            || row.record_id.as_ref().is_some_and(|id| !id.is_valid())
             || row.record.measurement_references_resolved().unwrap_or(true) != row.record_id.is_some()
         {
             return Err(locate_error!(DeliveryProblem::Integrity.error(), "evidence.row_receipt.shape"));
@@ -70,7 +70,7 @@ impl RowReceipt {
                 sequence: positive(&revision.sequence)?,
                 representation_version: row.representation_version,
             },
-            record_id: row.record_id.clone(),
+            record_id: row.record_id.as_ref().map(|id| id.as_str().to_owned()),
             native_key: row.record.native_identity(),
             payload_digest: row.payload_sha256().map_err(|_| {
                 locate_error!(DeliveryProblem::Integrity.error(), "evidence.row_receipt.payload_digest")

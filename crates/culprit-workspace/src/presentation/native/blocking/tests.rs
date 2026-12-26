@@ -30,7 +30,7 @@ fn prepared_zero_is_transaction_ownership_not_a_session_and_request_generation_i
     let text = blocking(&report);
     assert!(text.contains(&t!("evidence.cli.blocking_owner.prepared", id = "\"0\"")));
     assert!(!text.contains(&session("0", None)));
-    assert!(text.contains(&report.original.record_id));
+    assert!(text.contains(&report.original.place()));
     let request = report.relationships[0].waiter.request.as_ref().unwrap();
     assert!(text.contains(&format!("{:?}", request.generation)));
     assert!(text.contains(&format!("{:?}", report.relationships[0].waiter.session.generation)));

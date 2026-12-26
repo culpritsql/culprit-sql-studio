@@ -3,7 +3,8 @@
 use super::SourceIdentity;
 use crate::{NativeRecordIdentity, TelemetryRange};
 use culprit_model::{
-    ActivityKey, CaptureIdentity, Result, runtime_measurement::NativeMeasurementKey, time::canonical_time,
+    ActivityKey, CaptureIdentity, OriginalDigest, Result, runtime_measurement::NativeMeasurementKey,
+    time::canonical_time,
 };
 use serde::Serialize;
 
@@ -71,7 +72,7 @@ impl From<RecordKey<'_>> for NativeRecordIdentity {
 }
 
 impl SourceIdentity<'_> {
-    pub(super) fn record_id(&self, capture: &CaptureIdentity, key: RecordKey<'_>) -> Result<Option<String>> {
+    pub(super) fn record_id(&self, capture: &CaptureIdentity, key: RecordKey<'_>) -> Result<Option<OriginalDigest>> {
         let interval = match &self.observed.range {
             TelemetryRange::NativeInterval { interval } => {
                 Some((&interval.native_id, canonical_time(&interval.from)?, canonical_time(&interval.until)?))
@@ -125,7 +126,7 @@ impl SourceIdentity<'_> {
                 self.scoped_id("derived-change-v1", &(analysis_id, key))?
             }
         };
-        Ok(Some(id))
+        Ok(Some(id.into()))
     }
 
     fn point_id(&self, domain: &str, capture: &CaptureIdentity, identity: &impl Serialize) -> Result<String> {

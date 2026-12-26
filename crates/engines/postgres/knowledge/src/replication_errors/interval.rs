@@ -179,7 +179,7 @@ mod tests {
                     key: digest(b"sub-row"),
                 },
                 batch_id: batch_id(observation_id, TelemetryStream::OperationalSamples).unwrap(),
-                record_id: digest(at.as_bytes()),
+                record_id: digest(at.as_bytes()).into(),
                 payload_sha256: digest(value.as_bytes()).into(),
                 representation_version: REPRESENTATION_VERSION,
                 row_ordinal: 0,

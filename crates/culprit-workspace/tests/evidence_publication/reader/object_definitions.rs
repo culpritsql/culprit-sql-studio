@@ -175,7 +175,7 @@ async fn current_table_type_context_survives_shared_projection_and_recovery_with
             .collect();
         assert_eq!(values["Details"]["current_type_schema"], serde_json::to_value(current).unwrap());
         assert_eq!(values["Details"]["relational_input_proof"], serde_json::to_value(proof).unwrap());
-        assert_eq!(values["DefinitionVersion"], original.version);
+        assert_eq!(values["DefinitionVersion"], original.version.as_str());
 
         let mut changed_fact = original.fact.clone();
         let changed_current = match &mut changed_fact {

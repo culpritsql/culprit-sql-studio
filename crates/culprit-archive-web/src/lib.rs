@@ -538,6 +538,8 @@ mod tests {
     #[allow(dead_code, reason = "The archive needs only some of the planted values")]
     mod disclosure_probe;
     mod fleet_fixture;
+    #[path = "../../../../tests/support/hidden_value.rs"]
+    mod hidden_value;
     mod window_comparison;
 
     use super::*;
@@ -2002,6 +2004,24 @@ mod tests {
         assert_eq!(shown[1]["statements"], json!([]));
         let published_sql = shown[0]["statements"][0]["statement"]["sql"]["text"].as_str().unwrap();
         assert!(published_sql.contains("'?'"), "expected redacted SQL literal in `{published_sql}`");
+        let mut answers = Vec::new();
+        for value in hidden_value::TWO_VALUES {
+            let mut report = base_report.clone();
+            let definition = hidden_value::definition_with(value, &report.incidents[0].revision_reference);
+            report.incidents[0].case.participants.entries[0].evidence.push(definition);
+            let reader = Arc::new(StubReader {
+                incident_reply: Some(Arc::new(move || Ok(report.clone()))),
+                ..Default::default()
+            });
+            let app = web_app(reader, test_options(), Arc::new(culprit_portable_roster::builtin_roster()));
+            let answer = app
+                .dispatch(peer, "POST", "/api/archive/incident", &headers, &envelope_bytes(&selector), &cancellation)
+                .await;
+            assert_eq!(answer.status, 200);
+            answers.push(String::from_utf8(answer.body).unwrap());
+        }
+        assert!(answers[0].contains("object-definitions"));
+        hidden_value::assert_look_the_same("/api/archive/incident", [&answers[0], &answers[1]]);
 
         // 5. `/api/archive/window` serializes under `AdviceDisclosure::Redacted`, names who took part in a deadlock,
         // masks `WindowSchemaCatalog` expressions, and redacts embedded incidents.

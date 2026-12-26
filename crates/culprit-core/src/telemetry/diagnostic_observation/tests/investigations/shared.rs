@@ -222,7 +222,7 @@ fn exact_positive_owner_row_is_required_and_tampered_receipts_descriptors_or_emp
                 }
             }
             "source" => source.source = "other-shared-source".into(),
-            "payload" => row.record_id = Some(digest(b"foreign row")),
+            "payload" => row.record_id = Some(digest(b"foreign row").into()),
             "ordinal" => reference.row_ordinal += 1,
             "hash" => reference.manifest_sha256 = digest(b"foreign manifest").into(),
             _ => {

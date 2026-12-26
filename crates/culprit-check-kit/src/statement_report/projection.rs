@@ -7,7 +7,7 @@ use super::{
 };
 use crate::statement_changes::{CountedStatements, StatementInterval, entry_key};
 use culprit_model::{
-    LocalizedText, NativeQueryIdentity, Result, WorkloadKind,
+    LocalizedText, NativeQueryIdentity, OriginalDigest, Result, WorkloadKind,
     derived_diagnosis::{CollectedAnalysisLimit, CollectedAnalysisLimitation},
     i18n::MessageValue,
     message,
@@ -80,17 +80,17 @@ pub fn project_population<Server: CountedServer>(
         };
         let Some(metrics) = StatementQueryMetrics::from_sample(effective_sample)? else {
             limitations.push(CollectedAnalysisLimitation::new(
-                row.record_id.map(str::to_owned),
+                row.record_id.map(OriginalDigest::from),
                 StatementQueryMetrics::unavailable_reason(effective_sample),
             ));
             denominator = None;
             partial = true;
-            record_definition_gap(&mut limitations, row.record_id.map(str::to_owned), joined.copied());
+            record_definition_gap(&mut limitations, row.record_id.map(OriginalDigest::from), joined.copied());
             continue;
         };
         let Some(calls) = exact_calls(effective_sample) else {
             limitations.push(CollectedAnalysisLimitation::new(
-                row.record_id.map(str::to_owned),
+                row.record_id.map(OriginalDigest::from),
                 CollectedAnalysisLimit::CounterPrecision,
             ));
             denominator = None;
@@ -100,7 +100,7 @@ pub fn project_population<Server: CountedServer>(
         // An unknown definition can hide the query, but never its measured work.
         denominator = denominator.and_then(|totals| totals.add(calls, metrics.total_time_ms));
         let Some((def, text)) = joined.copied().and_then(application_text::<Server>) else {
-            record_definition_gap(&mut limitations, row.record_id.map(str::to_owned), joined.copied());
+            record_definition_gap(&mut limitations, row.record_id.map(OriginalDigest::from), joined.copied());
             partial = true;
             continue;
         };
@@ -110,7 +110,7 @@ pub fn project_population<Server: CountedServer>(
         let id = scoped_id(&effective_sample.identity)?;
         let mut query = build_query_stat::<Server>(id.clone(), text.into_owned(), metrics, effective_sample)?;
         query.text_is_cut = def.sql.is_cut();
-        let record_id = row.record_id.map(str::to_owned);
+        let record_id = row.record_id.map(OriginalDigest::from);
         limitations
             .extend(doubts::<Server>(def).map(|doubt| CollectedAnalysisLimitation::new(record_id.clone(), doubt)));
         let preceding =
@@ -236,7 +236,7 @@ fn doubts<Server: CountedServer>(definition: Definition<'_>) -> impl Iterator<It
 
 fn record_definition_gap(
     limitations: &mut Vec<CollectedAnalysisLimitation>,
-    record_id: Option<String>,
+    record_id: Option<OriginalDigest>,
     def: Option<Definition<'_>>,
 ) {
     match def {

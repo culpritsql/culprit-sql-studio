@@ -1747,7 +1747,7 @@ async fn a_column_cannot_be_exported_or_reopened_under_another_definition_datase
             &(&definition.source, &definition.key, &definition.version),
         )
         .unwrap();
-    assert_eq!(column.record_id, Some(expected));
+    assert_eq!(column.record_id, Some(expected.into()));
 
     let mut other = source;
     let SourceObservation::Snapshot { snapshot, .. } = &mut other.observation else { panic!("catalog snapshot") };

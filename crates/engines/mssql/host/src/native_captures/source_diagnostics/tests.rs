@@ -92,7 +92,7 @@ async fn duplicate_rows_are_observed_without_filtering_and_the_same_source_owner
 async fn canonical_export_refusals_and_failure_sample_cap_never_repair_or_replace_returned_originals() {
     let mut invalid = row();
     let TelemetryRecord::ObjectDefinition(record) = &mut invalid else { panic!() };
-    record.version = "0".repeat(64);
+    record.version = "0".repeat(64).into();
     let records = vec![invalid; MAX_FAILURE_SAMPLES + 2];
     let (mut spy, _) = original(Ok(CollectionRead::Page { records: records.clone(), next_cursor: None }));
     spy.describe().await.unwrap();

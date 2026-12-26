@@ -132,7 +132,7 @@ fn resolved_originals_require_the_existing_strict_reference_and_never_fall_back(
     let mut original = Original::runtime(true, 1);
     assert!(matches!(original.reference(0).unwrap(), CapturedRecordReference::Diagnostic { .. }));
     for record_id in [None, Some(digest(b"different-semantic-id"))] {
-        original.row.record_id = record_id;
+        original.row.record_id = record_id.map(Into::into);
         assert!(original.reference(0).is_err());
     }
     let original = Original::runtime(true, 1);
@@ -197,7 +197,7 @@ fn original_stream_counts_distinguish_empty_uncaptured_and_missing_bodies() {
 fn invalid_resolved_references_and_informational_stream_changes_are_rejected() {
     let original = Original::runtime(true, 1);
     let CapturedRecordReference::Diagnostic { mut reference } = original.reference(0).unwrap() else { panic!() };
-    reference.record_id = digest(b"forged-semantic-id");
+    reference.record_id = digest(b"forged-semantic-id").into();
     let reference = CapturedRecordReference::Diagnostic { reference };
     assert!(reference.validate_canonical_record(&original.parent, &original.source, &original.row.record).is_err());
     let original = Original::runtime(false, 1);
@@ -217,7 +217,7 @@ fn original_export_envelopes_are_validated_before_an_informational_position_is_r
             1 => row.batch_id = digest(b"another-batch"),
             2 => row.format_version += 1,
             3 => row.representation_version += 1,
-            _ => row.record_id = Some(digest(b"invented-semantic-id")),
+            _ => row.record_id = Some(digest(b"invented-semantic-id").into()),
         }
         assert!(
             CapturedRecordReference::from_export(&original.parent, &original.source, &row, 0).is_err(),

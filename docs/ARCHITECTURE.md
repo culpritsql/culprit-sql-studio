@@ -1419,8 +1419,9 @@ holds one, `hide_for_sharing` hides that field, and the read's origin says `shar
 counts as one, since a guess can confirm it. A saved file can hold a read that is not valid, or a loose row that no scan
 stores. Those stay out, and the coverage names the reads.
 
-A saved row is masked before it gets its digest, so no value changes it. The rows of a scan and of a live view still have
-their values, so a reference to one never has a digest.
+A saved row is masked before it gets its digest. It can still have the digest that a text had before that, which tells a
+store that the original changed. The rows of a scan and of a live view still have their values, so a reference to one has
+neither a digest of the row nor one of its capture.
 
 SQL Server names a locked row by a hash of its key, and the lock of an application by a hash of the name that the
 application chose. Neither hash has a secret, so somebody could try values until one fits. The hash has a place of its own in
@@ -1429,12 +1430,14 @@ recognized by it from one poll to the next, and nothing else names the row. Shar
 MCP show the kind of the lock, the numbers of its database and object and the table's name, but not the hash. That several
 sessions wait for the same row stays visible, because the case says who waits for whom.
 
-The digest of a stored row covers every value in it, so it would confirm a guess of such a hash too. So would the digest of a
-capture, of a statement or a plan with its values, or of an index's own expression. Each of them has the type `OriginalDigest`
+The digest of a stored row covers every value in it, so it would confirm a guess of such a hash too. So would the digest
+of a capture, of a statement or a plan with its values, or of an index's own expression. The version of a definition
+covers those, and the ID of its row covers the version. Each of them has the type `OriginalDigest`
 ([`original_digest.rs`](../crates/culprit-model/src/original_digest.rs)), which writes `withheld` in place of itself for a
-reader without the originals. A reference with withheld digests still opens the row: the archive takes them from its own
-manifest and checks the row against them. A digest that covers only masked text, names or what Culprit itself wrote stays plain
-text, and `dev/check-boundaries.py` lists each of those with its reason.
+reader without the originals. A reference with withheld digests still opens the row, by its batch and its place there: the
+archive takes them from its own manifest and checks the row against them. A text names a row by that place, too. A digest
+that covers only masked text, names or what Culprit itself wrote stays plain text, and `dev/check-boundaries.py` lists
+each of those with its reason.
 
 `revision_id`, `analysis_id` and the keys made from references stay as they are, though they cover those references. Somebody
 who already knows the entire rest of the unmasked row and of its capture could test a guess against them. We accept that limit.

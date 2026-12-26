@@ -253,6 +253,22 @@ fn an_incident_as_json_withholds_the_digests_of_its_rows() {
 }
 
 #[test]
+fn an_incident_tells_nobody_which_hidden_value_a_definition_in_its_evidence_had() {
+    use crate::test_support::hidden_value::{TWO_VALUES, assert_look_the_same, definition_with};
+    let roster = culprit_portable_roster::builtin_roster();
+    let [first, other] = TWO_VALUES.map(|value| {
+        let mut report = incident_report();
+        let evidence = &mut report.incidents[0].case.participants.entries[0].evidence;
+        evidence.push(definition_with(value, &evidence[0]));
+        let written = bounded_output::warehouse_json(&report, bounded_output::DEFAULT_JSON_BYTES, &roster).unwrap();
+        [native::incidents(&report), String::from_utf8(written).unwrap()]
+    });
+    assert!(first[1].contains("object-definitions"));
+    assert_look_the_same("the incident as text", [&first[0], &other[0]]);
+    assert_look_the_same("the incident as JSON", [&first[1], &other[1]]);
+}
+
+#[test]
 fn human_client_fields_escape_controls_and_truncate_unicode_without_changing_unknowns() {
     let mut report = incident_report();
     let participant = &mut report.incidents[0].case.participants.entries[0];

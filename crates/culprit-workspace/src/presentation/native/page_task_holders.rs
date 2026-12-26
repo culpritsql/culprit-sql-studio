@@ -17,7 +17,7 @@ pub fn page_task_holders(report: &PageTaskHolderReport) -> String {
             limitations: &[] as &[String],
         },
         |text| {
-            line(text, &t!("evidence.cli.page_holders.original_page", record = &report.original_page.record_id));
+            line(text, &t!("evidence.cli.page_holders.original_page", record = report.original_page.place()));
             for entry in report.entries.iter().take(crate::presentation::text::BRIEF_FINDING_LIMIT) {
                 point(text, entry);
             }

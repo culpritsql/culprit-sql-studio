@@ -48,7 +48,7 @@ pub(super) fn writer_lookup(captured: &PagePopulationRead) -> WriterLookup {
         batch_id: batch_id("original-activity", TelemetryStream::ActivityObservations).unwrap(),
         row_ordinal: 1,
         native_key: NativeRecordIdentity::Activity(candidate_key.clone()),
-        record_id: digest(b"original-candidate"),
+        record_id: digest(b"original-candidate").into(),
         payload_sha256: digest(b"original-candidate-payload").into(),
         representation_version: REPRESENTATION_VERSION,
     };

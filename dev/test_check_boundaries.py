@@ -1911,7 +1911,7 @@ class OriginalDigestTests(unittest.TestCase):
 
     def test_a_written_digest_has_the_type_that_withholds_itself_or_a_reason(self):
         for field in ("pub row_sha256: String", "pub text_md5: Option<String>", "plan_fingerprint: culprit_model::Digest",
-                      "sha256: &'a str"):
+                      "sha256: &'a str", "definition_version: String"):
             for source in (f"#[derive(Clone, Serialize)]\npub struct Row<'a> {{ pub id: String, {field} }}",
                            f"#[derive(Serialize, TS)]\n#[serde(tag = \"kind\")]\nenum Row {{ Known {{ {field}, }}, Gone }}"):
                 with self.subTest(source=source), self.assertRaisesRegex(RuntimeError, "OriginalDigest"):

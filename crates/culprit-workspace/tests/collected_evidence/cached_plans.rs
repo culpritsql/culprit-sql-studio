@@ -876,7 +876,7 @@ async fn native_definition_keys_and_versions_cannot_be_resealed_after_substituti
             let mut foreign_key = original.clone();
             foreign_key.key = culprit_model::plan::digest(b"another-definition-key");
             let mut foreign_version = original.clone();
-            foreign_version.version = culprit_model::plan::digest(b"another-definition-version");
+            foreign_version.version = culprit_model::plan::digest(b"another-definition-version").into();
             for changed in [foreign_key, foreign_version] {
                 assert!(!changed.is_valid());
                 assert!(collected_resources::explain_cached_plan_original_in(&source, &changed, roster).is_err());

@@ -136,7 +136,7 @@ fn add_candidate(
     original.key.request.as_mut().unwrap().id = request_id.into();
     original.statement_identity = NativeIdentity::new(format!("statement-{session}-{request_id}"));
     original.parent.native_key = NativeRecordIdentity::Activity(original.key.clone());
-    original.parent.record_id = digest(format!("request-{session}-{request_id}").as_bytes());
+    original.parent.record_id = digest(format!("request-{session}-{request_id}").as_bytes()).into();
     original.parent.row_ordinal = focus.candidates.len() as u32 + 1;
     let mut current = row.candidates[0].clone();
     current.parent = original.parent.clone();

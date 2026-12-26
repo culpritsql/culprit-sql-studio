@@ -45,7 +45,7 @@ mod tests {
     ) -> DiagnosticEvidenceRef {
         let stream = native_key.stream();
         let batch_id = batch_id(&row.capture.observation_id, stream).unwrap();
-        DiagnosticEvidenceRef { stream, native_key, record_id, batch_id, ..row.clone() }
+        DiagnosticEvidenceRef { stream, native_key, record_id: record_id.into(), batch_id, ..row.clone() }
     }
 
     fn links(inputs: &[DiagnosticEvidenceRef]) -> FindingLinks {
@@ -83,7 +83,7 @@ mod tests {
         let (description, owner, row) = stored();
         let inputs = (0..MAX_DERIVED_REFERENCES as u32 + 44).map(|ordinal| {
             let mut link = row.inputs[0].clone();
-            (link.record_id, link.row_ordinal) = (digest(&ordinal.to_be_bytes()), ordinal);
+            (link.record_id, link.row_ordinal) = (digest(&ordinal.to_be_bytes()).into(), ordinal);
             link
         });
         let inputs = inputs.collect::<Vec<_>>();

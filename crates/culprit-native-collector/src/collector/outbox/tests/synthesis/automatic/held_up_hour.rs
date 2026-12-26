@@ -189,7 +189,8 @@ fn invent_a_row(diagnosis: &mut DerivedDiagnosis) {
     for finding in &mut diagnosis.findings {
         let Some(kept) = finding.case.kept_captures.first().cloned() else { continue };
         let row = finding.case.participants.evidence().find(|row| row.belongs_to(&kept)).unwrap().record_id.clone();
-        let changed = serde_json::to_string(&finding.case).unwrap().replace(&row, &digest(b"a row that nobody kept"));
+        let changed =
+            serde_json::to_string(&finding.case).unwrap().replace(row.as_str(), &digest(b"a row that nobody kept"));
         finding.case = serde_json::from_str(&changed).unwrap();
     }
 }

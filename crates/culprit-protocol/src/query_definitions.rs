@@ -3,7 +3,7 @@
 
 use crate::{DiagnosticCaptureRef, DiagnosticEvidenceRef};
 use culprit_model::{
-    Result,
+    OriginalDigest, Result,
     error_detail::CollectionStop,
     identity::{NativePlanIdentity, NativeQueryIdentity, native_properties_valid},
     native_counters::NativeCounterSet,
@@ -36,8 +36,9 @@ pub trait VersionedDefinition: Serialize {
 pub struct ObjectDefinitionRecord<Fact> {
     pub source: String,
     pub key: String,
-    /// Hash of the typed definition, including its native generation and properties.
-    pub version: String,
+    /// Hash of the typed definition, including its native generation and properties. It covers the digests of the texts
+    /// before their values were masked, so a changed value is another version, and a guess of the value could be tested.
+    pub version: OriginalDigest,
     pub fact: Fact,
 }
 
@@ -47,7 +48,7 @@ impl<Fact: VersionedDefinition> ObjectDefinitionRecord<Fact> {
         Ok(Self { source, key, version, fact })
     }
 
-    fn identity(source: &str, fact: &Fact) -> Result<(String, String)> {
+    fn identity(source: &str, fact: &Fact) -> Result<(String, OriginalDigest)> {
         if !culprit_model::ids::valid_evidence_key(source) || !fact.is_valid() {
             return Err(crate::invalid_page());
         }
@@ -55,12 +56,12 @@ impl<Fact: VersionedDefinition> ObjectDefinitionRecord<Fact> {
         if !valid_digest(&key) {
             return Err(crate::invalid_page());
         }
-        Ok((key, crate::capture_digest(fact)?))
+        Ok((key, crate::capture_digest(fact)?.into()))
     }
 
     pub fn is_valid(&self) -> bool {
         valid_digest(&self.key)
-            && valid_digest(&self.version)
+            && self.version.is_valid()
             && Self::identity(&self.source, &self.fact)
                 .is_ok_and(|(key, version)| key == self.key && version == self.version)
     }

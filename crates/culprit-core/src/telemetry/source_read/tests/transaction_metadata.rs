@@ -518,7 +518,7 @@ fn the_activity_and_focused_receipts_keep_their_original_wire_domains_and_tuple_
     let native = (&snapshot.epoch, snapshot.population, snapshot.scope, position);
     let activity_id =
         capture_digest(&("activity-observation-v1", &target, &source.source, (&source.partition, native))).unwrap();
-    assert_eq!(trial.original.record_id, Some(activity_id));
+    assert_eq!(trial.original.record_id.as_deref(), Some(activity_id.as_str()));
 
     let source = &trial.point_source;
     let SourceObservation::Snapshot { header: Some(SnapshotCaptureHeader::SourceRead(header)), .. } =
@@ -535,7 +535,7 @@ fn the_activity_and_focused_receipts_keep_their_original_wire_domains_and_tuple_
 
     let position = (&trial.point.capture.observation_id, &point.source, &point.key);
     let point_id = capture_digest(&("state-observation-v1", &target, &source.source, (focus, position))).unwrap();
-    assert_eq!(trial.point.record_id, Some(point_id));
+    assert_eq!(trial.point.record_id.as_deref(), Some(point_id.as_str()));
     let observation = trial.answer.observation.as_ref().unwrap();
     assert_eq!(trial.point.record_id.as_ref(), Some(&observation.record_id));
     assert_eq!(trial.point.payload_sha256().unwrap(), observation.payload_sha256);

@@ -21,6 +21,8 @@ use culprit_workspace::fixture_admission::ReadOnlyFixture;
 use culprit_workspace::presentation::native;
 use std::sync::Arc;
 
+mod hidden_values;
+
 struct Recovery(Arc<dyn ObjectReadTransport>);
 impl EvidenceRecoveryProvider for Recovery {
     fn name(&self) -> &str {
