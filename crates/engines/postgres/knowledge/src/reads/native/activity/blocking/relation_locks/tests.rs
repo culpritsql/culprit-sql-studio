@@ -2,12 +2,13 @@ use super::*;
 use crate::fixtures::blocking_rows::{Reader, activity_frame, metadata};
 use culprit_model::blocking::OutputBlockingIssue;
 use culprit_protocol::{activity::NativeRelationLockEdge, blocking::output::OutputLock};
-use std::collections::{BTreeMap, BTreeSet};
+use std::collections::BTreeSet;
 fn frame() -> ActivityFrame {
     activity_frame(vec![metadata(10, "42", true), metadata(20, "42", true), metadata(30, "42", false)])
 }
-fn identities() -> (BTreeMap<u32, usize>, BTreeSet<usize>) {
-    ([(10, 0), (20, 1), (30, 2)].into(), [0, 1].into())
+/// Two of the three sessions of the frame.
+fn visited() -> BTreeSet<usize> {
+    [0, 1].into()
 }
 fn row(pid: u32, mode: &str, owner: u32, pending: Option<&str>) -> Row {
     let owners = serde_json::json!([{"pid":owner.to_string(),"actor_matches":true,"active":true,"wait_event_type":null,"wait_event":null,"single_backend":true,"granted":["AccessShareLock"],"waiting":pending.into_iter().collect::<Vec<_>>() }]);
@@ -54,12 +55,12 @@ fn change(row: Row, field: &str, value: &str) -> Row {
 #[tokio::test]
 async fn one_look_at_the_locks_keeps_every_wait_and_every_lock_on_the_relations_that_somebody_waits_for() {
     let mut frame = frame();
-    let (by_pid, visited) = identities();
+    let visited = visited();
     let mut reader = Reader::new(vec![Ok(vec![
         row(10, "AccessShareLock", 20, Some("AccessExclusiveLock")),
         row(20, "AccessExclusiveLock", 30, None),
     ])]);
-    assert!(!read(&mut reader, &mut frame, &by_pid, &visited).await.unwrap());
+    assert!(!read(&mut reader, &mut frame, MIN_LOCK_VERSION, &visited).await.unwrap());
     assert_eq!(reader.calls.len(), 1);
     let (sql, limit) = &reader.calls[0];
     assert_eq!(*limit, 2);
@@ -93,13 +94,13 @@ async fn one_look_at_the_locks_keeps_every_wait_and_every_lock_on_the_relations_
 #[tokio::test]
 async fn many_locks_and_many_parallel_workers_leave_the_queue_known() {
     let mut frame = frame();
-    let (by_pid, visited) = identities();
+    let visited = visited();
     let many = |row| change(change(row, "snapshot_rows", "5000"), "actor_rows", "600");
     let mut reader = Reader::new(vec![Ok(vec![
         many(row(10, "AccessShareLock", 20, Some("AccessExclusiveLock"))),
         many(row(20, "AccessExclusiveLock", 30, None)),
     ])]);
-    assert!(!read(&mut reader, &mut frame, &by_pid, &visited).await.unwrap(), "nothing was left out");
+    assert!(!read(&mut reader, &mut frame, MIN_LOCK_VERSION, &visited).await.unwrap(), "nothing was left out");
     let edges: Vec<_> = frame.locks.iter().map(|lock| lock.native.as_deref().unwrap()).collect();
     assert_eq!(edges[0].edge(&edges[0].blockers[0]), NativeRelationLockEdge::PendingOnlyConflict);
     assert_eq!(edges[1].edge(&edges[1].blockers[0]), NativeRelationLockEdge::GrantedConflict);
@@ -111,7 +112,7 @@ async fn a_cut_list_of_owners_and_a_changed_waiter_stay_unknown_and_are_no_queue
         [("blockers_complete", "false", true), ("waiter_matches", "false", false), ("single_backend", "false", false)]
     {
         let mut frame = frame();
-        let (by_pid, visited) = identities();
+        let visited = visited();
         let mut reader = Reader::new(vec![Ok(vec![
             {
                 let changed = change(row(10, "AccessShareLock", 20, Some("AccessExclusiveLock")), field, value);
@@ -119,7 +120,7 @@ async fn a_cut_list_of_owners_and_a_changed_waiter_stay_unknown_and_are_no_queue
             },
             row(20, "AccessExclusiveLock", 30, None),
         ])]);
-        assert_eq!(read(&mut reader, &mut frame, &by_pid, &visited).await.unwrap(), limited);
+        assert_eq!(read(&mut reader, &mut frame, MIN_LOCK_VERSION, &visited).await.unwrap(), limited);
         let point = frame.locks[0].native.as_deref().unwrap();
         assert_eq!(point.edge(&point.blockers[0]), NativeRelationLockEdge::Unknown);
         let unsent = point.output_for(&point.blockers[0].owner()).err();
@@ -130,9 +131,9 @@ async fn a_cut_list_of_owners_and_a_changed_waiter_stay_unknown_and_are_no_queue
 #[tokio::test]
 async fn a_look_at_the_locks_may_not_contradict_itself() {
     let mut frame = frame();
-    let (by_pid, visited) = identities();
+    let visited = visited();
     let rows = vec![row(10, "AccessShareLock", 20, None), row(20, "AccessExclusiveLock", 30, None)];
-    read(&mut Reader::new(vec![Ok(rows)]), &mut frame, &by_pid, &visited).await.unwrap();
+    read(&mut Reader::new(vec![Ok(rows)]), &mut frame, MIN_LOCK_VERSION, &visited).await.unwrap();
     let key = &frame.records[0].facts.as_ref().unwrap().key;
     let is_valid = |change: fn(&mut PostgresLockPoint)| {
         let mut point = frame.locks[0].native.as_deref().unwrap().clone();
@@ -166,15 +167,15 @@ async fn missing_duplicate_foreign_or_malformed_result_and_native_failure_never_
         vec![change(first.clone(), "observed_at", "2020-01-01T05:59:59Z"), second.clone()],
     ] {
         let mut frame = frame();
-        let (by_pid, visited) = identities();
+        let visited = visited();
         let mut reader = Reader::new(vec![Ok(rows)]);
-        assert!(read(&mut reader, &mut frame, &by_pid, &visited).await.is_err());
+        assert!(read(&mut reader, &mut frame, MIN_LOCK_VERSION, &visited).await.is_err());
         assert_eq!(reader.calls.len(), 1);
     }
     let mut frame = frame();
-    let (by_pid, visited) = identities();
+    let visited = visited();
     let mut reader = Reader::new(vec![Err(CollectionStop::TimedOut.error())]);
-    let error = read(&mut reader, &mut frame, &by_pid, &visited).await.unwrap_err();
+    let error = read(&mut reader, &mut frame, MIN_LOCK_VERSION, &visited).await.unwrap_err();
     assert_eq!(CollectionStop::from_error(&error), CollectionStop::TimedOut);
     assert_eq!(reader.calls.len(), 1);
     assert!(frame.locks.is_empty());
@@ -182,9 +183,9 @@ async fn missing_duplicate_foreign_or_malformed_result_and_native_failure_never_
 #[test]
 fn actual_unpolled_relation_read_future_and_output_have_finite_storage_without_a_database() {
     let mut frame = frame();
-    let (by_pid, visited) = identities();
+    let visited = visited();
     let mut reader = Reader::new(vec![]);
-    let future = read(&mut reader, &mut frame, &by_pid, &visited);
+    let future = read(&mut reader, &mut frame, MIN_LOCK_VERSION, &visited);
     let storage = std::mem::size_of_val(&future);
     drop(future);
     assert!(storage <= 4096, "actual read future stores {storage} bytes");
@@ -195,11 +196,11 @@ fn actual_unpolled_relation_read_future_and_output_have_finite_storage_without_a
 #[tokio::test]
 async fn matched_actor_output_wait_is_from_the_existing_lock_point_not_an_earlier_activity_wait() {
     let mut frame = frame();
-    let (by_pid, visited) = identities();
+    let visited = visited();
     // Use the active gate actor20 as owner of waiter10; its previous Activity wait was Lock, not ClientWrite.
     let native=change(row(10,"AccessExclusiveLock",20,None),"owners",&serde_json::json!([{"pid":"20","actor_matches":true,"single_backend":true,"active":true,"wait_event_type":"Client","wait_event":"ClientWrite","granted":["AccessShareLock"],"waiting":[]}]).to_string());
     let mut reader = Reader::new(vec![Ok(vec![native, row(20, "AccessExclusiveLock", 30, None)])]);
-    read(&mut reader, &mut frame, &by_pid, &visited).await.unwrap();
+    read(&mut reader, &mut frame, MIN_LOCK_VERSION, &visited).await.unwrap();
     assert_eq!(reader.calls.len(), 1);
     assert_eq!(reader.calls[0].0.matches("pg_catalog.pg_locks").count(), 1);
     assert!(reader.calls[0].0.contains("a.wait_event_type,a.wait_event"));
@@ -212,4 +213,12 @@ async fn matched_actor_output_wait_is_from_the_existing_lock_point_not_an_earlie
     assert_eq!(context.current_requests, Some(culprit_model::Counter::new(1)));
     assert!(context.wait_ms.is_none());
     assert_eq!(context.actor.as_ref(), frame.records[1].facts.as_ref().map(|facts| &facts.key));
+}
+
+#[tokio::test]
+async fn a_server_that_does_not_say_since_when_somebody_waits_is_not_asked() {
+    let mut reader = Reader::new(vec![]);
+    assert!(!read(&mut reader, &mut frame(), MIN_LOCK_VERSION - 1, &visited()).await.unwrap());
+    assert!(!read(&mut reader, &mut frame(), MIN_LOCK_VERSION, &BTreeSet::new()).await.unwrap(), "nobody waits");
+    assert!(reader.calls.is_empty());
 }

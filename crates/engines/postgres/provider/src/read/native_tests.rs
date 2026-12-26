@@ -483,9 +483,10 @@ async fn native_lock_queue_names_the_table_and_the_holder_of_many_other_locks() 
         version: meta.version,
         database_oid: &meta.database_oid,
         max_snapshot_rows: budget.max_snapshot_rows as usize,
-        lock_projection: activity::LockProjection::FocusedRelations,
     };
     let walk = activity::observe_blocking(&mut reader, &mut frame, options).await.unwrap();
+    let limited = activity::blocking::relation_locks::read(&mut reader, &mut frame, meta.version, &walk.asked).await;
+    assert!(!limited.unwrap());
     assert_eq!(reader.close().await, SourceShutdown::Quiescent);
     assert_eq!(walk.status, BlockingClosureStatus::Observed);
     let queued = frame.locks.iter().find(|lock| lock.object.as_deref() == Some("public.queued")).expect("the table");

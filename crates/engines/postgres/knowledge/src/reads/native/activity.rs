@@ -21,7 +21,7 @@ pub type ActivityRecord = shared::ActivityRecord<Row>;
 
 pub mod blocking;
 pub mod transaction_metadata;
-pub use blocking::{BlockingReadOptions, BlockingWalk, LockProjection, observe_blocking, unresolved_owners};
+pub use blocking::{BlockingReadOptions, BlockingWalk, name_locks, observe_blocking, unresolved_owners};
 
 /// The commands of PostgreSQL. `pg_stat_activity` gives the application's text, whose first word can be anything.
 const COMMANDS: &[&str] = &[

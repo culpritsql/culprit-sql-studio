@@ -69,13 +69,8 @@ fn wait(pid: u32, lock: &str, ms: u32) -> Row {
     with(with(metadata(pid, "42", true), "waited_lock", lock.into()), "lock_wait_ms", ms.to_string())
 }
 
-const OPTIONS: BlockingReadOptions<'_, str> = BlockingReadOptions {
-    minimum_request_age_ms: 0,
-    version: 180_000,
-    database_oid: "42",
-    max_snapshot_rows: 1_000,
-    lock_projection: LockProjection::Labels,
-};
+const OPTIONS: BlockingReadOptions<'_, str> =
+    BlockingReadOptions { minimum_request_age_ms: 0, version: 180_000, database_oid: "42", max_snapshot_rows: 1_000 };
 
 async fn walk(server: &mut Server, sessions: Vec<Row>) -> (BlockingWalk, ActivityFrame) {
     let mut frame = activity_frame(sessions);
@@ -100,12 +95,12 @@ async fn a_walk_from_a_crowd_reaches_the_end_of_the_chain_and_counts_whom_it_did
         _ => wait(pid, "row 1", 1_000 + pid),
     };
     let (walk, frame) = walk(&mut server, (1..=100).map(session).collect()).await;
-    assert_eq!((walk.asked, walk.not_asked), (64, 37));
+    assert_eq!((walk.asked.len(), walk.not_asked), (64, 37));
     assert_eq!(walk.status, BlockingClosureStatus::LookupLimit);
     assert_eq!(server.asked.iter().map(Vec::len).collect::<Vec<_>>(), [32, 1, 31]);
     assert!(server.asked[0].contains(&50) && server.asked[0].contains(&7));
     assert_eq!(server.asked[1], [900]);
-    assert_eq!(server.queries, 7, "two for each round, and one look at the locks");
+    assert_eq!(server.queries, 6, "two for each round");
     assert_eq!(facts_of(&frame, 900).wait.as_ref().unwrap().owners[0].session().unwrap().id, "901");
     let unanswered = (1..=100)
         .map(|pid| facts_of(&frame, pid))
@@ -123,7 +118,7 @@ async fn up_to_half_of_the_places_are_one_question_and_every_place_is_used() {
         let mut server = Server { blocked_by, asked: vec![], queries: 0 };
         let (walk, _) = walk(&mut server, (1..=sessions).map(|pid| wait(pid, "row 1", 1_000 + pid)).collect()).await;
         assert_eq!(server.asked.iter().map(Vec::len).collect::<Vec<_>>(), rounds);
-        assert_eq!((walk.asked + walk.not_asked, walk.not_asked), (sessions as usize, not_asked));
+        assert_eq!((walk.asked.len() + walk.not_asked, walk.not_asked), (sessions as usize, not_asked));
         assert_eq!(walk.status == BlockingClosureStatus::Observed, not_asked == 0, "{sessions} sessions");
     }
 }
@@ -145,7 +140,7 @@ async fn a_wait_for_more_sessions_than_fit_keeps_those_that_the_view_shows() {
         assert!(named.contains(&last.to_string()));
         assert_eq!(frame.records.len(), 65, "each of them is in the view");
         assert_eq!((walk.status, waiter.blocking_status), expected, "{readers} readers");
-        assert_eq!((walk.asked, walk.not_asked), (1, 0));
+        assert_eq!((walk.asked.len(), walk.not_asked), (1, 0));
     }
 }
 

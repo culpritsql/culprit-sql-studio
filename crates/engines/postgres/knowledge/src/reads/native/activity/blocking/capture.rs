@@ -69,7 +69,7 @@ pub async fn capture<R: culprit_protocol::text_query::MeteredQuery>(
     if current.is_some_and(|row| same_request(row, focus)) {
         membership = FocusedRequestMembership::Observed;
         if current.is_some_and(|row| row.waiting_on_lock == Some(true)) {
-            status = native_activity::observe_blocking(
+            let walk = native_activity::observe_blocking(
                 reader,
                 &mut frame,
                 native_activity::BlockingReadOptions {
@@ -77,11 +77,15 @@ pub async fn capture<R: culprit_protocol::text_query::MeteredQuery>(
                     version: before.version,
                     database_oid: &before.database_oid,
                     max_snapshot_rows: budget.max_snapshot_rows as usize,
-                    lock_projection: native_activity::LockProjection::FocusedRelations,
                 },
             )
-            .await?
-            .status;
+            .await?;
+            status = walk.status;
+            if status == BlockingClosureStatus::Observed
+                && super::relation_locks::read(reader, &mut frame, before.version, &walk.asked).await?
+            {
+                status = BlockingClosureStatus::LockEvidenceLimit;
+            }
         } else {
             for row in &mut frame.records {
                 if let Some(facts) = &mut row.facts {

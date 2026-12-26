@@ -215,7 +215,6 @@ impl Fixture {
                 version: before.version,
                 database_oid: &before.database_oid,
                 max_snapshot_rows: 2,
-                lock_projection: LockProjection::Labels,
             },
         )
         .await
@@ -253,7 +252,7 @@ impl Fixture {
         assert_eq!(waiting.key.session, initial);
         assert!(waiting.key.request.is_some());
         let request_key = waiting.key.clone();
-        observe_blocking(
+        let walk = observe_blocking(
             observer,
             &mut blocked,
             BlockingReadOptions {
@@ -261,11 +260,11 @@ impl Fixture {
                 version: before.version,
                 database_oid: &before.database_oid,
                 max_snapshot_rows: 2,
-                lock_projection: LockProjection::Labels,
             },
         )
         .await
         .unwrap();
+        name_locks(observer, &mut blocked, before.version, &walk.asked).await.unwrap();
         assert_eq!(blocked.records.len(), 2, "only the reached native blocker is fetched from the other database");
         let owner = blocked
             .records

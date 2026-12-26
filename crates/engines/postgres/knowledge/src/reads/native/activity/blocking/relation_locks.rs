@@ -22,16 +22,17 @@ struct Owner {
 }
 
 /// True means that a session waits for more others than one answer holds.
-pub(super) async fn read<R: QueryRead>(
+pub async fn read<R: QueryRead>(
     reader: &mut R,
     frame: &mut ActivityFrame,
-    by_pid: &BTreeMap<u32, usize>,
+    version: u32,
     visited: &BTreeSet<usize>,
 ) -> Result<bool> {
-    if visited.is_empty() {
+    if visited.is_empty() || version < MIN_LOCK_VERSION {
         return Ok(false);
     }
-    let (query, params) = focused_locks_query(frame, by_pid, visited)?;
+    let by_pid = by_pid(frame)?;
+    let (query, params) = focused_locks_query(frame, &by_pid, visited)?;
     let rows = reader
         .query_array_rows(&query, culprit_protocol::text_query::ArrayParameter::Text(params), visited.len())
         .await?;

@@ -338,7 +338,9 @@ async fn a_view_of_more_sessions_than_fit_shows_the_most_useful_ones_and_counts_
 fn a_view_with_too_many_waits_says_which_part_of_the_blocking_it_shows() {
     let said = |asked, not_asked| {
         let status = culprit_protocol::activity::BlockingClosureStatus::LookupLimit;
-        limited_walk(&native::activity::BlockingWalk { status, asked, not_asked }).as_str().to_owned()
+        limited_walk(&native::activity::BlockingWalk { status, asked: (0..asked).collect(), not_asked })
+            .as_str()
+            .to_owned()
     };
     assert_eq!(
         said(64, 1_137),

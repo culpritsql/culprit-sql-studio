@@ -1,18 +1,12 @@
 //! Follow only native blocker identities reached from this database's observed waiters.
 use super::*;
 pub mod capture;
-mod relation_locks;
+pub mod relation_locks;
 #[cfg(test)]
 mod tests;
 
 /// The oldest release whose `pg_locks` says since when a session waits.
 pub(in crate::reads) const MIN_LOCK_VERSION: u32 = 140_000;
-
-#[derive(Clone, Copy)]
-pub enum LockProjection {
-    Labels,
-    FocusedRelations,
-}
 
 pub trait DatabaseOid {
     fn to_oid_string(&self) -> String;
@@ -35,15 +29,14 @@ pub struct BlockingReadOptions<'a, D: ?Sized = str> {
     pub version: u32,
     pub database_oid: &'a D,
     pub max_snapshot_rows: usize,
-    pub lock_projection: LockProjection,
 }
 
 /// What a walk from the waiting sessions to those that block them has found out.
 #[derive(Debug)]
 pub struct BlockingWalk {
     pub status: BlockingClosureStatus,
-    /// Of so many waiting sessions the walk knows whom they wait for.
-    pub asked: usize,
+    /// The waiting sessions whose blockers were asked for, as places in the frame.
+    pub asked: BTreeSet<usize>,
     /// So many others wait as well, and nobody asked for whom.
     pub not_asked: usize,
 }
@@ -84,12 +77,9 @@ pub fn unresolved_owners(frame: &ActivityFrame) -> Vec<ActivityWaitOwner> {
 
 impl Closure {
     fn new<D: ?Sized>(frame: &ActivityFrame, options: &BlockingReadOptions<'_, D>) -> Result<Self> {
-        let mut by_pid = BTreeMap::new();
+        let by_pid = by_pid(frame)?;
         let mut pending = BTreeSet::new();
         for (index, row) in frame.records.iter().enumerate() {
-            if by_pid.insert(pid(&row.row)?, index).is_some() {
-                return Err(invalid());
-            }
             if row.row.text("wait_event_type").as_deref() == Some("Lock")
                 && row.facts.as_ref().is_some_and(|facts| {
                     facts.scope != ActivityScopeBasis::OtherDatabase
@@ -263,22 +253,21 @@ pub async fn observe_blocking<R: QueryRead, D: DatabaseOid + ?Sized>(
         closure.limit(BlockingClosureStatus::DepthLimit);
     }
     culprit_protocol::activity::ActivityIndex::new(&frame.observations())?;
-    if !closure.visited.is_empty() && options.version >= MIN_LOCK_VERSION {
-        match options.lock_projection {
-            LockProjection::FocusedRelations if closure.status == BlockingClosureStatus::Observed => {
-                if relation_locks::read(reader, frame, &closure.by_pid, &closure.visited).await? {
-                    closure.limit(BlockingClosureStatus::LockEvidenceLimit);
-                }
-            }
-            LockProjection::FocusedRelations => (),
-            LockProjection::Labels => lock_resources(reader, frame, &closure.by_pid, &closure.visited).await?,
-        }
-    }
     Ok(BlockingWalk {
         status: closure.status,
-        asked: closure.visited.len(),
         not_asked: closure.pending.len() + closure.postponed.len(),
+        asked: closure.visited,
     })
+}
+
+fn by_pid(frame: &ActivityFrame) -> Result<BTreeMap<u32, usize>> {
+    let mut by_pid = BTreeMap::new();
+    for (index, record) in frame.records.iter().enumerate() {
+        if by_pid.insert(pid(&record.row)?, index).is_some() {
+            return Err(invalid());
+        }
+    }
+    Ok(by_pid)
 }
 
 fn pid(row: &Row) -> Result<u32> {
@@ -349,12 +338,17 @@ async fn owner_context<R: QueryRead, D: DatabaseOid + ?Sized>(
     Ok(result)
 }
 
-async fn lock_resources<R: QueryRead>(
+/// Names what the waiting sessions of a finished walk wait for.
+pub async fn name_locks<R: QueryRead>(
     reader: &mut R,
     frame: &mut ActivityFrame,
-    by_pid: &BTreeMap<u32, usize>,
+    version: u32,
     visited: &BTreeSet<usize>,
 ) -> Result<()> {
+    if visited.is_empty() || version < MIN_LOCK_VERSION {
+        return Ok(());
+    }
+    let by_pid = by_pid(frame)?;
     let lock_targets = selectors(frame, visited)?;
     let sql = crate::backend_activity::blocking_lock_resources_sql();
     for row in reader

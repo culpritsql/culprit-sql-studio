@@ -40,10 +40,10 @@ pub async fn live(
             database_oid: &meta.database_oid,
             // The blockers get places of their own. They can be in another database, or among those left out.
             max_snapshot_rows: (budget.max_snapshot_rows + MAX_BLOCKING_LOOKUPS) as usize,
-            lock_projection: native::activity::LockProjection::Labels,
         },
     )
     .await?;
+    native::activity::name_locks(reader, &mut frame, meta.version, &walk.asked).await?;
     if walk.status.is_limited() {
         notes.push(limited_walk(&walk));
     }
@@ -85,8 +85,9 @@ pub async fn live(
 fn limited_walk(walk: &native::activity::BlockingWalk) -> ReportText {
     let count = |sessions: usize| MessageValue::Digits(sessions.to_string());
     if walk.not_asked > 0 {
-        let waiting = count(walk.asked + walk.not_asked);
-        message!("provider.postgres.sessions.waits_not_followed", asked = count(walk.asked), waiting = waiting).into()
+        let asked = walk.asked.len();
+        let waiting = count(asked + walk.not_asked);
+        message!("provider.postgres.sessions.waits_not_followed", asked = count(asked), waiting = waiting).into()
     } else {
         message!("provider.postgres.sessions.blockers_missing", limit = count(MAX_BLOCKING_LOOKUPS as usize)).into()
     }

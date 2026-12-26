@@ -73,13 +73,18 @@ fn lock(pid: u32) -> Row {
     ])
 }
 fn options() -> BlockingReadOptions<'static> {
-    BlockingReadOptions {
-        minimum_request_age_ms: 30_000,
-        version: 180_000,
-        database_oid: "42",
-        max_snapshot_rows: 500,
-        lock_projection: LockProjection::Labels,
-    }
+    BlockingReadOptions { minimum_request_age_ms: 30_000, version: 180_000, database_oid: "42", max_snapshot_rows: 500 }
+}
+/// As the live view asks: who waits for whom, and then for which lock.
+async fn walk_and_name(
+    reader: &mut Reader,
+    frame: &mut ActivityFrame,
+    options: BlockingReadOptions<'_>,
+) -> Result<BlockingWalk> {
+    let version = options.version;
+    let walk = observe_blocking(reader, frame, options).await?;
+    name_locks(reader, frame, version, &walk.asked).await?;
+    Ok(walk)
 }
 fn owners(frame: &ActivityFrame, index: usize) -> &[ActivityWaitOwner] {
     &frame.records[index].facts.as_ref().unwrap().wait.as_ref().unwrap().owners
@@ -115,7 +120,7 @@ async fn healthy_or_young_database_requests_add_no_blocker_context_or_lock_reads
     let young = changed(metadata(11, "42", true), "elapsed_ms", "29999");
     let mut frame = activity_frame(vec![metadata(10, "42", false), young]);
     let mut reader = Reader::new(vec![]);
-    observe_blocking(&mut reader, &mut frame, options()).await.unwrap();
+    walk_and_name(&mut reader, &mut frame, options()).await.unwrap();
     assert!(reader.calls.is_empty());
     assert!(frame.locks.is_empty());
 }
@@ -164,7 +169,7 @@ async fn only_reached_cross_database_blockers_join_the_same_native_frame_and_gua
         Ok(vec![lock(10), lock(20)]),
         Ok(vec![]),
     ]);
-    observe_blocking(&mut reader, &mut frame, options()).await.unwrap();
+    walk_and_name(&mut reader, &mut frame, options()).await.unwrap();
     assert_eq!(reader.calls.len(), 5);
     assert_eq!(frame.records.len(), 3);
     assert_eq!(frame.records[0].facts.as_ref().unwrap().scope, ActivityScopeBasis::SessionDatabase);
@@ -211,7 +216,7 @@ async fn reached_database_less_blocker_is_observed_without_borrowing_the_waiters
     let owner = with_value(with_value(metadata(20, "43", false), "database_oid", None), "database", None);
     let mut frame = activity_frame(vec![metadata(10, "42", true)]);
     let mut reader = Reader::new(vec![Ok(vec![edges(10, &[20])]), Ok(vec![context(owner, &[10])]), Ok(vec![lock(10)])]);
-    observe_blocking(&mut reader, &mut frame, options()).await.unwrap();
+    walk_and_name(&mut reader, &mut frame, options()).await.unwrap();
     let owner = &frame.records[1];
     assert_eq!(owner.row.value("database_oid"), Some(None));
     let observation = owner.facts.as_ref().unwrap();
@@ -232,7 +237,7 @@ async fn missing_recycled_or_replaced_owner_context_never_inherits_the_original_
         frame.records[1].sql = Ok("DELETE FROM private_old_request".into());
         let original_key = frame.records[1].facts.as_ref().unwrap().key.clone();
         let mut reader = Reader::new(vec![Ok(vec![edges(10, &[20])]), Ok(vec![observed]), Ok(vec![lock(10)])]);
-        observe_blocking(&mut reader, &mut frame, options()).await.unwrap();
+        walk_and_name(&mut reader, &mut frame, options()).await.unwrap();
         assert_eq!(frame.records.len(), 2);
         assert_eq!(frame.records[1].facts.as_ref().unwrap().key, original_key);
         assert_unresolved(&frame, 0, 20);
@@ -270,7 +275,7 @@ async fn continued_native_edge_qualifies_only_its_actual_waiter_and_shared_owner
             Ok(vec![context(metadata(20, "43", false), &waiters)]),
             Ok(vec![lock(10), lock(11)]),
         ]);
-        observe_blocking(&mut reader, &mut frame, options()).await.unwrap();
+        walk_and_name(&mut reader, &mut frame, options()).await.unwrap();
         assert_eq!(frame.records.len(), 3);
         if waiters.len() == 1 {
             assert_unresolved(&frame, 0, 20);
@@ -289,7 +294,7 @@ async fn masked_foreign_owner_context_remains_unresolved_and_cannot_supply_sql()
     let masked = with_value(metadata(20, "43", false), "backend_start", None);
     let mut reader =
         Reader::new(vec![Ok(vec![edges(10, &[20])]), Ok(vec![context(masked, &[10])]), Ok(vec![lock(10)])]);
-    observe_blocking(&mut reader, &mut frame, options()).await.unwrap();
+    walk_and_name(&mut reader, &mut frame, options()).await.unwrap();
     assert_eq!(frame.records.len(), 1);
     assert_unresolved(&frame, 0, 20);
     let selected = selected_evidence(&frame);
@@ -307,7 +312,7 @@ async fn denied_context_and_unrequested_edges_cannot_become_a_complete_quiet_rea
         let count = replies.len();
         let mut frame = activity_frame(vec![metadata(10, "42", true)]);
         let mut reader = Reader::new(replies);
-        let error = observe_blocking(&mut reader, &mut frame, options()).await.unwrap_err();
+        let error = walk_and_name(&mut reader, &mut frame, options()).await.unwrap_err();
         assert_eq!(error.code, expected.code);
         assert_eq!(error.detail, expected.detail);
         assert_eq!(reader.calls.len(), count);
@@ -322,7 +327,7 @@ async fn denied_context_and_unrequested_edges_cannot_become_a_complete_quiet_rea
 async fn a_changed_or_ended_waiter_preserves_the_observed_wait_as_uncertain() {
     let mut frame = activity_frame(vec![metadata(10, "42", true)]);
     let mut reader = Reader::new(vec![Ok(vec![]), Ok(vec![])]);
-    observe_blocking(&mut reader, &mut frame, options()).await.unwrap();
+    walk_and_name(&mut reader, &mut frame, options()).await.unwrap();
     assert_eq!(reader.calls.len(), 2, "no owner lookup when the waiter no longer matches");
     let facts = frame.records[0].facts.as_ref().unwrap();
     assert_eq!(facts.blocking_status, ActivityBlockingStatus::Unknown);
@@ -348,7 +353,7 @@ async fn invalid_context_or_regressed_clock_stops_without_further_native_work() 
     ] {
         let mut frame = activity_frame(vec![metadata(10, "42", true)]);
         let mut reader = Reader::new(vec![Ok(vec![edges(10, &[20])]), Ok(rows)]);
-        let error = observe_blocking(&mut reader, &mut frame, options()).await.unwrap_err();
+        let error = walk_and_name(&mut reader, &mut frame, options()).await.unwrap_err();
         assert_eq!(CollectionStop::from_error(&error), expected);
         assert_eq!(reader.calls.len(), 2);
     }
@@ -363,7 +368,7 @@ async fn cancellation_and_native_limits_do_not_issue_followup_or_claim_complete_
         let count = replies.len();
         let mut frame = activity_frame(vec![metadata(10, "42", true)]);
         let mut reader = Reader::new(replies);
-        let error = observe_blocking(&mut reader, &mut frame, options()).await.unwrap_err();
+        let error = walk_and_name(&mut reader, &mut frame, options()).await.unwrap_err();
         assert_eq!(CollectionStop::from_error(&error), CollectionStop::TimedOut);
         assert_eq!(reader.calls.len(), count);
     }
@@ -375,8 +380,8 @@ async fn a_blocker_without_a_place_in_the_view_stays_named_and_is_not_read() {
     let mut reader = Reader::new(vec![Ok(vec![edges(10, &[20])]), Ok(vec![lock(10)])]);
     let mut options = options();
     options.max_snapshot_rows = 1;
-    let walk = observe_blocking(&mut reader, &mut frame, options).await.unwrap();
-    assert_eq!((walk.status, walk.asked, walk.not_asked), (BlockingClosureStatus::ParticipantLimit, 1, 0));
+    let walk = walk_and_name(&mut reader, &mut frame, options).await.unwrap();
+    assert_eq!((walk.status, walk.asked.len(), walk.not_asked), (BlockingClosureStatus::ParticipantLimit, 1, 0));
     assert_eq!(reader.calls.len(), 2, "whom it waits for, and for which lock");
     assert_eq!(frame.records.len(), 1);
     assert_unresolved(&frame, 0, 20);
@@ -392,15 +397,15 @@ async fn closure_depth_is_bounded_and_prepared_owners_need_no_backend_lookup() {
     }
     replies.push(Ok(vec![lock(10)]));
     let mut reader = Reader::new(replies);
-    let walk = observe_blocking(&mut reader, &mut frame, options()).await.unwrap();
-    assert_eq!((walk.status, walk.asked, walk.not_asked), (BlockingClosureStatus::DepthLimit, 8, 1));
+    let walk = walk_and_name(&mut reader, &mut frame, options()).await.unwrap();
+    assert_eq!((walk.status, walk.asked.len(), walk.not_asked), (BlockingClosureStatus::DepthLimit, 8, 1));
     assert_eq!(reader.calls.len(), 17);
     assert_eq!(reader.calls.iter().filter(|(sql, _)| sql.contains("pg_catalog.pg_locks")).count(), 1);
     assert_eq!(frame.records.len(), 9, "what was found stays");
 
     let mut frame = activity_frame(vec![metadata(10, "42", true)]);
     let mut reader = Reader::new(vec![Ok(vec![edges(10, &[0])]), Ok(vec![lock(10)])]);
-    observe_blocking(&mut reader, &mut frame, options()).await.unwrap();
+    walk_and_name(&mut reader, &mut frame, options()).await.unwrap();
     assert_eq!(
         owners(&frame, 0),
         &[ActivityWaitOwner::Transaction { native_id: "0".into(), owner: TransactionWaitOwner::Prepared }]
@@ -420,7 +425,7 @@ async fn a_prepared_transaction_blocks_a_live_session_and_hides_no_session_besid
             replies.push(Ok(vec![context(metadata(20, "42", false), &[10])]));
         }
         replies.push(Ok(vec![lock(10)]));
-        observe_blocking(&mut Reader::new(replies), &mut frame, options()).await.unwrap();
+        walk_and_name(&mut Reader::new(replies), &mut frame, options()).await.unwrap();
         let sessions = frame.records.iter().map(project).collect::<Vec<_>>();
         let blocking =
             culprit_core::blocking::analyze_in(engine.spec(), &sessions, &[], &unresolved_owners(&frame)).unwrap();
@@ -434,15 +439,14 @@ async fn a_prepared_transaction_blocks_a_live_session_and_hides_no_session_besid
 }
 
 #[tokio::test]
-async fn focused_pg12_and_pg13_keep_the_graph_without_dispatching_a_newer_native_resource_layout() {
+async fn pg12_and_pg13_keep_the_graph_without_dispatching_a_newer_native_resource_layout() {
     for version in [120_000, 130_000] {
         let mut frame = activity_frame(vec![metadata(10, "42", true)]);
         let mut reader =
             Reader::new(vec![Ok(vec![edges(10, &[20])]), Ok(vec![context(metadata(20, "42", false), &[10])])]);
         let mut options = options();
         options.version = version;
-        options.lock_projection = LockProjection::FocusedRelations;
-        let walk = observe_blocking(&mut reader, &mut frame, options).await.unwrap();
+        let walk = walk_and_name(&mut reader, &mut frame, options).await.unwrap();
         assert_eq!(walk.status, BlockingClosureStatus::Observed);
         assert_eq!(reader.calls.len(), 2);
         assert!(frame.locks.is_empty());

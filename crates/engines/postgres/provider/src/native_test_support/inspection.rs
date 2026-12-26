@@ -83,7 +83,7 @@ pub mod statements {
 
 pub mod live_blocking {
     pub use crate::native::activity::{
-        blocking::{BlockingReadOptions, LockProjection, observe_blocking, unresolved_owners},
+        blocking::{BlockingReadOptions, BlockingWalk, name_locks, observe_blocking, unresolved_owners},
         enrich, observe, observe_limited, project,
     };
 }
