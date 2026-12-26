@@ -45,7 +45,7 @@ where
         let all = ScanEvidenceSource::indexes(scan).into_iter().filter(|index| on_judged(index)).count();
         let sharded =
             LendsCatalog::<DocdbTable, DocdbIndex>::indexes(scan).filter(|(index, _)| on_judged(index)).count();
-        sharding_problem(scan.sources(), sharded < all)
+        (sharded < all).then(|| why_unsharded(scan.sources()))
     }
 
     fn counts_retries(scan: &Scan, query_id: &str) -> bool {
@@ -58,10 +58,9 @@ where
     }
 }
 
-/// How DocDB spreads an index over its tablets is part of what the index is good for.
-fn sharding_problem(outcomes: &[SourceOutcome], missing_sharding: bool) -> Option<LocalizedText> {
-    if let Some(reason) = source_gap(outcomes, &[sources::TABLE_STORAGE]) {
-        return Some(reason);
-    }
-    missing_sharding.then(|| message!("evidence.docdb_sharding_missing").into())
+/// How DocDB spreads an index over its tablets is part of what the index is good for. A scan reads that with the storage of
+/// the tables, and a saved list of indexes has it itself. So the storage only matters for an index that lacks it.
+fn why_unsharded(outcomes: &[SourceOutcome]) -> LocalizedText {
+    source_gap(outcomes, &[sources::TABLE_STORAGE])
+        .unwrap_or_else(|| message!("evidence.docdb_sharding_missing").into())
 }

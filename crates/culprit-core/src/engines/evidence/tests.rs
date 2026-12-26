@@ -2,7 +2,7 @@
 use super::evidence_of;
 use crate::{SnapshotDraft, analysis::postgres_settings_fixture::record_settings_acquisition, test_support};
 use culprit_check_kit::own_gaps::EngineEvidence;
-use culprit_model::{EngineId, NativeQueryIdentity, SourceState, catalog::Setting, coverage::sources};
+use culprit_model::{EngineId, NativeQueryIdentity, SourceState, catalog::Setting, coverage::sources, message};
 use culprit_portable_roster::{builtin_roster, engine_ids};
 
 const POSTGRES: &str = include_str!("../../../../../fixtures/postgres-demo.json");
@@ -32,14 +32,17 @@ fn only_the_engines_with_answers_of_their_own_are_asked() {
 fn an_index_without_sharding_withholds_only_its_own_table() {
     let evidence = of(&engine_ids::YUGABYTE);
     let mut scan = scan(YUGABYTE);
-    let of_table = |scan: &_, name: &str| evidence.index_catalog_problem(scan, &|_, table| table == name).is_some();
+    let why = |scan: &_, name: &str| evidence.index_catalog_problem(scan, &|_, table| table == name);
+    let of_table = |scan: &_, name: &str| why(scan, name).is_some();
     assert!(!of_table(&scan, "orders"));
     scan.indexes.iter_mut().find(|index| index.table == "orders").unwrap().native = None;
     assert!(of_table(&scan, "orders") && !of_table(&scan, "customers"));
     assert!(evidence.index_catalog_problem(&scan, &|_, _| true).is_some());
     let storage = scan.sources.iter_mut().find(|read| read.source.as_str() == sources::TABLE_STORAGE).unwrap();
-    storage.state = SourceState::Unavailable;
-    assert!(of_table(&scan, "customers"), "the read of the sharding failed for every table");
+    (storage.state, storage.reason) = (SourceState::Unavailable, Some(message!("evidence.unmeasured").into()));
+    assert!(!of_table(&scan, "customers"), "a saved list of indexes says itself which columns are hashed");
+    let said = why(&scan, "orders").unwrap();
+    assert_eq!(said.message(), message!("evidence.unmeasured"), "the reason of the read that has it otherwise");
 }
 
 /// A count belongs to one statement on one node. Without that node nobody knows whose it is.
