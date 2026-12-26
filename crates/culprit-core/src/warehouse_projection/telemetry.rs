@@ -16,7 +16,7 @@ use culprit_protocol::{WarehouseProjection, WarehouseWindowGap, WindowNativeCloc
 use schema::SchemaHeads;
 
 use crate::{
-    ResourceSample, WindowRecordedCapture, WindowResourceCapture, WindowTelemetry,
+    EngineReportKind, ResourceSample, WindowRecordedCapture, WindowResourceCapture, WindowTelemetry,
     telemetry::{SnapshotDataset, TelemetryCollection},
 };
 use culprit_model::WaitClass;
@@ -42,6 +42,7 @@ pub(super) fn tells_of(
                     SnapshotDataset::Operational | SnapshotDataset::Jobs | SnapshotDataset::Replication
                 )
                 || dataset.stream() == culprit_protocol::TelemetryStream::WaitCounterSamples
+                || EngineReportKind::in_windows(dataset).next().is_some()
                 || projection.operational_read(dataset).is_some()
                 || projection.spill_definitions(dataset)
         }
