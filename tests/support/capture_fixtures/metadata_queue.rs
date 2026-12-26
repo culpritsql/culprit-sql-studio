@@ -190,6 +190,6 @@ fn set_point(row: &mut ActivityObservation, point: PostgresLockPoint) {
         resource: Some("relation".into()),
         object: Some("public.orders".into()),
         index: None,
-        native: Some(Box::new(NativeLockEvidence::Postgres(Box::new(point)))),
+        native: Some(Box::new(NativeLockEvidence::Postgres(point))),
     }]);
 }

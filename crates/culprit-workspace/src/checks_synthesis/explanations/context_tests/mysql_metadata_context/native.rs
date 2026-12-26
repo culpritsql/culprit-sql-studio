@@ -3,7 +3,6 @@
 
 use super::*;
 use crate::{Provider, TelemetryRequest};
-use culprit_core::telemetry::MetadataLockContextReceipt;
 use culprit_model::limits::OperationGuard;
 use culprit_model::{
     blocking::{MetadataQueueIssue, MetadataQueueStatus},

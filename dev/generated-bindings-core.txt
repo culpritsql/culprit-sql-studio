@@ -42,9 +42,9 @@ JobExecutionDiagnostics.ts JobExecutionIdentity.ts
 JobExecutionTime.ts JobsReport.ts LiveState.ts LocalCaptureAnalysisKind.ts
 LimitUse.ts
 LogRateGovernanceReason.ts
-MetadataQueueResource.ts
 MssqlCaptureAnalysis.ts
 NativeLockEvidence.ts
+NativeLockResource.ts
 NativeRecordIdentity.ts NativeResourceReplicaRole.ts
 NativeSessionReadWork.ts NativeSettingsContext.ts
 NativeSettingsFormat.ts

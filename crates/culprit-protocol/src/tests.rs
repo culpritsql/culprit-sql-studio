@@ -860,12 +860,12 @@ fn export_protocol_declarations() {
     blocking::BlockingChain::<()>::export(&config).unwrap();
     blocking::Blocking::<()>::export(&config).unwrap();
     blocking::queue::MetadataQueueCascade::<()>::export(&config).unwrap();
-    blocking::queue::MetadataQueueEvidence::<(), ()>::export(&config).unwrap();
+    blocking::queue::MetadataQueueEvidence::<()>::export(&config).unwrap();
     blocking::output::OutputBlockingDependency::<()>::export(&config).unwrap();
     blocking::output::OutputBlockingCase::<()>::export(&config).unwrap();
     blocking::output::OutputBlockingEvidence::<()>::export(&config).unwrap();
     reports::blocking::OutputBlockingReport::<()>::export(&config).unwrap();
-    reports::blocking::MetadataQueueReport::<(), ()>::export(&config).unwrap();
+    reports::blocking::MetadataQueueReport::<()>::export(&config).unwrap();
     reports::blocking::BlockingReport::<(), (), (), ()>::export(&config).unwrap();
     reports::blocking::MaintenanceBlockingReport::<(), (), (), (), ()>::export(&config).unwrap();
     ResourceDiscoveryRequest::export(&config).unwrap();

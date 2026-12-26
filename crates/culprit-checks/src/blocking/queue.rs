@@ -26,9 +26,9 @@ fn point<S, L: QueueLock>(row: &ActivityPoint<S, L>) -> Option<QueuePoint<L::Res
 }
 
 /// Requests that wait only because another request ahead of them waits for a stronger lock on the same object.
-pub fn metadata_queue<S: ActivitySession, L: QueueLock, Candidate>(
+pub fn metadata_queue<S: ActivitySession, L: QueueLock>(
     frame: &BlockingFrame<'_, ActivityPoint<S, L>>,
-) -> Result<MetadataQueueEvidence<L::Resource, Candidate>> {
+) -> Result<MetadataQueueEvidence<L::Resource>> {
     let mut issues = BTreeSet::new();
     if !frame.qualified {
         issues.insert(MetadataQueueIssue::UnqualifiedOriginal);
@@ -264,7 +264,7 @@ mod tests {
     }
 
     impl ActivityLock for Place {
-        fn is_valid_for_lock(&self, _: &ActivityKey, _: &LockWait<Self>) -> bool {
+        fn is_valid_for_lock<Native>(&self, _: &ActivityKey, _: &LockWait<Native>) -> bool {
             true
         }
     }
@@ -338,7 +338,7 @@ mod tests {
         point.wait.as_mut().unwrap().resources.as_mut().unwrap()[0].native.as_mut().unwrap()
     }
 
-    type Evidence = MetadataQueueEvidence<&'static str, ()>;
+    type Evidence = MetadataQueueEvidence<&'static str>;
 
     fn found(rows: &[Point<Place>]) -> Evidence {
         found_in(&index(rows), true, true)

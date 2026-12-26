@@ -570,7 +570,7 @@ async fn object_lock_explanation(
                 None,
             );
             point.availability = availability;
-            Box::new(culprit_core::blocking::NativeLockEvidence::MssqlObject(Box::new(point)))
+            Box::new(culprit_mssql::activity::locks::MssqlActivityLock::Object(Box::new(point)).into())
         });
         let wait = victim.wait.as_mut().unwrap();
         wait.native_type = wait_type.map(str::to_owned);

@@ -1,6 +1,6 @@
 //! Canonical controlled originals shared across consumers; no native or cost qualification.
 
-use culprit_mssql::activity::locks::MssqlBlockingSessionPoint;
+use culprit_mssql::activity::locks::{MssqlActivityLock, MssqlBlockingSessionPoint};
 use culprit_postgres_knowledge::secondary_recovery::{PostgresRelationLockMode, PostgresRelationLockTag};
 
 use super::{
@@ -222,13 +222,14 @@ pub fn output_blocking_fixture(case: OutputBlockingCaseFixture) -> OutputBlockin
         if case == OutputBlockingCaseFixture::OwnerPrefix {
             point.blockers_complete = false;
         }
-        NativeLockEvidence::Postgres(Box::new(point))
+        NativeLockEvidence::Postgres(point)
     } else {
-        NativeLockEvidence::MssqlBlockingSession(Box::new(MssqlBlockingSessionPoint {
+        MssqlActivityLock::BlockingSession(Box::new(MssqlBlockingSessionPoint {
             observed_at: "2020-01-01T12:00:01.1Z".into(),
             waiter: victim.key.clone(),
             owners: vec![context],
         }))
+        .into()
     };
     victim.wait.as_mut().unwrap().resources = if case == OutputBlockingCaseFixture::MissingDetails {
         None

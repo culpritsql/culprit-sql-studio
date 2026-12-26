@@ -255,7 +255,7 @@ pub fn bind_mysql_activity_point(
                 native: Some(Box::new(SessionNativeContext::Mysql(native))),
             }))
         },
-        |lock| culprit_core::blocking::NativeLockEvidence::MysqlMetadata(Box::new(lock)),
+        culprit_core::blocking::NativeLockEvidence::Mysql,
     )
 }
 

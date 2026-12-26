@@ -86,6 +86,8 @@ class Knowledge:
     session: str | None
     session_of: str | None
     settings: str | None
+    # The type of what it records about the lock that a request waits for.
+    lock: str | None
     kept: dict[str, str]
 
 
@@ -167,19 +169,20 @@ TYPE_PATH = re.compile(r"(?:[a-z][a-z0-9_]*::)*[A-Z][A-Za-z0-9]*")
 
 def parse_knowledge(tag: str, row: object) -> Knowledge:
     fields = {"package", "fact", "over", "answers"}
-    if not isinstance(row, dict) or not fields <= row.keys() <= fields | {"reports", "prepared", "datasets", "histories", "signal", "gauge", "recipe", "focus", "diagnosis", "incidents", "kept", "conditions", "runs", "counted", "session", "session_of", "settings"}:
+    if not isinstance(row, dict) or not fields <= row.keys() <= fields | {"reports", "prepared", "datasets", "histories", "signal", "gauge", "recipe", "focus", "diagnosis", "incidents", "kept", "conditions", "runs", "counted", "session", "session_of", "settings", "lock"}:
         raise ValueError(f"{tag}: knowledge must declare {', '.join(sorted(fields))}")
     package, fact, reports = row["package"], row["fact"], row.get("reports")
     prepared, signal, gauge, recipe = row.get("prepared"), row.get("signal"), row.get("gauge"), row.get("recipe")
     focus, diagnosis, counted = row.get("focus"), row.get("diagnosis"), row.get("counted")
     session, session_of, settings = row.get("session"), row.get("session_of"), row.get("settings")
+    lock = row.get("lock")
     kept = row.get("kept", {})
     if not isinstance(kept, dict) or not kept.keys() <= set(KEPT):
         raise ValueError(f"{tag}: kept must name types for {', '.join(KEPT)}")
     if package not in (f"culprit-{tag}-knowledge", f"culprit-{tag}"):
         raise ValueError(f"{tag}: knowledge must name the engine's own package")
     for field, path in (("fact", fact), ("reports", reports), ("prepared", prepared), ("signal", signal), ("gauge", gauge), ("recipe", recipe), ("focus", focus),
-                        ("diagnosis", diagnosis), ("counted", counted), ("session", session), ("settings", settings),
+                        ("diagnosis", diagnosis), ("counted", counted), ("session", session), ("settings", settings), ("lock", lock),
                         *kept.items()):
         if field in {*row, *kept} and (not isinstance(path, str) or not TYPE_PATH.fullmatch(path)):
             raise ValueError(f"{tag}: {field} must be the path of a Rust type")
@@ -217,7 +220,7 @@ def parse_knowledge(tag: str, row: object) -> Knowledge:
     return Knowledge(package, fact, tuple(row["over"]), tuple(row["answers"]), reports, prepared,
                      Datasets(**datasets) if datasets else None, row.get("histories", False), signal, gauge, recipe, focus, diagnosis,
                      Incidents(**incidents) if incidents else None, Conditions(**conditions) if conditions else None,
-                     Runs(**runs) if runs else None, counted, session, session_of, settings, kept)
+                     Runs(**runs) if runs else None, counted, session, session_of, settings, lock, kept)
 
 
 def parse_owner(row: object) -> Owner:
@@ -1578,6 +1581,88 @@ def render_knowledge_union(manifest: Manifest) -> str:
             "}",
         ]
 
+    def locks() -> list[str]:
+        """What an engine records about the lock that a request waits for, and what that lock is about."""
+        having = [(owner.variant, f"$crate::{owner.tag.replace('-', '_')}::{owner.knowledge.lock}")
+                  for owner in owners if owner.knowledge.lock]
+        form, advice = "::culprit_protocol::blocking", "::culprit_check_kit::lock_advice"
+        activity, own_lock = "::culprit_protocol::activity", f"{form}::own_lock"
+        key = "::culprit_model::ActivityKey"
+
+        def answer(head: str, call: str) -> list[str]:
+            arms = " ".join(f"Self::{variant}(own) => {call.replace('{variant}', variant)}," for variant, _ in having)
+            return [f"            fn {head} {{", f"                match self {{ {arms} }}", "            }"]
+
+        return [
+            "",
+            "/// Declare two closed unions: what an engine recorded about the lock that a request waits for, and what the lock is",
+            "/// about. The host saves both and names no engine.",
+            "#[macro_export]",
+            "macro_rules! engine_locks {",
+            "    ($(#[$meta:meta])* $vis:vis enum $union:ident; $(#[$about:meta])* $seen:vis enum $resource:ident) => {",
+            "        $(#[$meta])*",
+            "        $vis enum $union {",
+            *(f"            {variant}({path})," for variant, path in having),
+            "        }",
+            "",
+            "        $(#[$about])*",
+            "        $seen enum $resource {",
+            *(f"            {variant}(<{path} as {form}::queue::QueueLock>::Resource)," for variant, path in having),
+            "        }",
+            "",
+            f"        impl {activity}::ActivityLock for $union {{",
+            *answer(f"is_valid_for_lock<Native>(&self, key: &{key}, lock: &{activity}::LockWait<Native>) -> bool",
+                    f"{activity}::ActivityLock::is_valid_for_lock(own, key, lock)"),
+            "        }",
+            "",
+            f"        impl {form}::queue::QueueLock for $union {{",
+            "            type Resource = $resource;",
+            "",
+            *answer(f"queue_point(&self) -> ::std::option::Option<{form}::queue::QueuePoint<$resource>>",
+                    f"{form}::queue::QueueLock::queue_point(own).map(|point| point.map_resource($resource::{{variant}}))"),
+            "        }",
+            "",
+            f"        impl {form}::output::OutputLock for $union {{",
+            "            type Relation = $resource;",
+            "",
+            *answer(f"output_for(&self, owner: &{activity}::ActivityWaitOwner) -> ::std::result::Result<::std::option::Option<{form}::output::OutputPoint<'_, $resource>>, ::culprit_model::blocking::OutputBlockingIssue>",
+                    f"{form}::output::OutputLock::output_for(own, owner).map(|found| found.map(|point| point.map_relation($resource::{{variant}})))"),
+            "        }",
+            "",
+            f"        impl {own_lock}::OwnLock for $union {{",
+            *answer(f"waiter(&self) -> &{key}", f"{own_lock}::OwnLock::waiter(own)"),
+            *answer(f"fits_read(&self, read: &{own_lock}::LockRead<'_>) -> bool", f"{own_lock}::OwnLock::fits_read(own, read)"),
+            "        }",
+            "",
+            f"        impl {advice}::OwnLockResource for $resource {{",
+            *answer(f"subject(&self) -> {advice}::QueueSubject<'_>", f"{advice}::OwnLockResource::subject(own)"),
+            *answer("redacted(&self, policy: ::culprit_model::disclosure::SqlDisclosure) -> ::serde_json::Value",
+                    f"{advice}::OwnLockResource::redacted(own, policy)"),
+            "        }",
+            *(line for variant, path in having for line in (
+                "",
+                f"        impl From<{path}> for $union {{",
+                f"            fn from(own: {path}) -> Self {{",
+                f"                Self::{variant}(own)",
+                "            }",
+                "        }",
+                "",
+                f"        impl ::culprit_protocol::own_rows::Lends<{path}> for $union {{",
+                f"            fn lend(&self) -> Option<&{path}> {{",
+                f"                match self {{ Self::{variant}(own) => Some(own), _ => None }}",
+                "            }",
+                "        }",
+                "",
+                f"        impl {own_lock}::HostLock<{path}> for $union {{",
+                f"            fn resource(own: <{path} as {form}::queue::QueueLock>::Resource) -> $resource {{",
+                f"                $resource::{variant}(own)",
+                "            }",
+                "        }",
+            )),
+            "    };",
+            "}",
+        ]
+
     def gauges() -> list[str]:
         """The numbers of each engine's replication that grow while a replica falls behind. What they mean is its owner's."""
         having = [(owner.variant, f"$crate::{owner.tag.replace('-', '_')}::{owner.knowledge.gauge}")
@@ -2100,6 +2185,8 @@ def render_knowledge_union(manifest: Manifest) -> str:
         lines.extend(sessions())
     if any(owner.knowledge.settings for owner in owners):
         lines.extend(settings())
+    if any(owner.knowledge.lock for owner in owners):
+        lines.extend(locks())
     if any(owner.knowledge.gauge for owner in owners):
         lines.extend(gauges())
     if any(owner.knowledge.recipe for owner in owners):

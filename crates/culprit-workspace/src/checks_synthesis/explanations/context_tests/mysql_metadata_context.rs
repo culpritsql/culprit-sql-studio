@@ -1,7 +1,7 @@
 use super::*;
 use crate::capture_fixtures::mysql_metadata_context::MetadataLockContextCase as Case;
-use crate::capture_fixtures::mysql_metadata_context::metadata_lock_context_result;
 use crate::capture_fixtures::mysql_metadata_context::metadata_lock_original;
+use crate::capture_fixtures::mysql_metadata_context::{metadata_lock_context_evidence, metadata_lock_context_result};
 use culprit_model::derived_diagnosis::DerivedAttributionStatus;
 use culprit_mysql_knowledge::source_question::MysqlQuestion;
 #[cfg(feature = "collector")]
@@ -25,6 +25,48 @@ fn an_empty_metadata_ticket_result_cannot_change_the_selected_source() {
     snapshot.coverage.source = source.source.clone();
     assert!(!source.observation.covers_request());
     assert!(!source.partition_is_consistent());
+}
+
+/// A session without a ticket for the table, and in front of nobody who has one, isn't part of this queue. It refuses the
+/// whole read, also when every count includes it.
+#[test]
+fn a_stranger_in_the_frame_refuses_the_queue() {
+    use culprit_core::telemetry::{
+        ActivityFrameEvidence, ActivityFrameRow, ActivityObservation, CollectionDescription, SourceObservation,
+    };
+    let (mut source, records) = metadata_lock_context_evidence(Case::Mysql);
+    let mut rows = records
+        .into_iter()
+        .map(|record| match record {
+            TelemetryRecord::Activity(row) => *row,
+            _ => panic!("the read of a metadata lock records sessions"),
+        })
+        .collect::<Vec<_>>();
+    fn queue(
+        source: &CollectionDescription,
+        rows: &[ActivityObservation],
+    ) -> culprit_model::Result<culprit_core::blocking::MetadataQueueEvidence> {
+        let rows = rows.iter().map(|observation| ActivityFrameRow { observation, reference: None }).collect::<Vec<_>>();
+        culprit_core::blocking::metadata_queue(&ActivityFrameEvidence::new(source, &rows, true).unwrap())
+    }
+    assert_eq!(queue(&source, &rows).unwrap().candidates.len(), 1);
+    let mut stranger = rows[2].clone();
+    stranger.key.session.id = "704".into();
+    let SourceObservation::Activity { snapshot, scope: Some(scope), .. } = &mut source.observation else {
+        panic!("the read of a metadata lock saves its scope")
+    };
+    let culprit_core::facts::EngineFact::Mysql(culprit_core::facts::MysqlFact::MetadataLockContextScope(context)) =
+        scope
+    else {
+        panic!("the scope of a metadata lock read")
+    };
+    context.cohort.push(stranger.key.clone());
+    rows.push(stranger);
+    (snapshot.native_rows, snapshot.observations) = (4, 4);
+    snapshot.coverage = culprit_model::coverage::StateSourceCoverage::observed(source.source.clone(), 4, false);
+    assert!(source.partition_is_consistent());
+    let refused = queue(&source, &rows).unwrap_err();
+    assert_eq!(refused.message, culprit_model::error_detail::CollectionStop::InvalidPage.error().message);
 }
 
 async fn scenario(

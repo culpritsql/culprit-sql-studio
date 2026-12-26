@@ -25,8 +25,8 @@ pub struct OutputBlockingReport<Relation> {
 /// The native proof and its wording remain separate from the general blocking graph and from current action authority.
 #[derive(Serialize, Deserialize, TS, Clone, Debug, culprit_model::EngineOwners)]
 #[engine_owners(api = culprit_model)]
-pub struct MetadataQueueReport<Resource, Candidate> {
-    pub evidence: crate::blocking::queue::MetadataQueueEvidence<Resource, Candidate>,
+pub struct MetadataQueueReport<Resource> {
+    pub evidence: crate::blocking::queue::MetadataQueueEvidence<Resource>,
     #[ts(as = "String")]
     pub summary: ReportText,
     pub explanations: Vec<BlockingExplanation>,

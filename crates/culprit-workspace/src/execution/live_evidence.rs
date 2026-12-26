@@ -1,7 +1,7 @@
 //! Validate the additional copies of connection evidence carried by a blocking reply.
 use culprit_core::{
     LockWait,
-    blocking::{BlockNode, Blocking, NativeLockEvidence},
+    blocking::{BlockNode, Blocking},
 };
 use culprit_model::{
     OwnerVisitor,
@@ -14,7 +14,8 @@ use culprit_model::{
 };
 use culprit_protocol::{
     Session,
-    activity::{AnswerPart, MissingPart, MissingReason},
+    activity::{ActivityLock as _, AnswerPart, MissingPart, MissingReason},
+    blocking::own_lock::OwnLock as _,
 };
 
 /// The question about the locks comes last, so a late answer costs only them. One sentence says so for every engine.
@@ -58,12 +59,7 @@ pub(super) fn require_lock_owner(lock: &LockWait, owner: EngineAccess) -> Result
     let Some(native) = lock.native.as_deref() else { return Ok(()) };
     OwnerVisitor::walk(native, &mut |id| *id == owner.id())
         .map_err(|_| Error::invalid(t!("collection.invalid_source")))?;
-    let waiter = match native {
-        NativeLockEvidence::Postgres(point) => &point.waiter,
-        NativeLockEvidence::MssqlBlockingSession(point) => &point.waiter,
-        NativeLockEvidence::MssqlObject(point) => &point.waiter,
-        NativeLockEvidence::MysqlMetadata(point) => &point.subject,
-    };
+    let waiter = native.waiter();
     if lock.session != waiter.session.id || !native.is_valid_for_lock(waiter, lock) {
         return Err(Error::invalid(t!("collection.invalid_source")));
     }

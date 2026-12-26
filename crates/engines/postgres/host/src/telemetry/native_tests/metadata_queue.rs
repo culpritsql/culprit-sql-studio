@@ -1,7 +1,7 @@
 //! Actual owned relation-lock queues through the existing provider/factory/sealed-parent path.
 
 use culprit_core::{
-    blocking::{MetadataQueueResource, NativeLockEvidence},
+    blocking::{NativeLockEvidence, NativeLockResource},
     telemetry::*,
 };
 use culprit_model::blocking::MetadataQueueStatus;
@@ -122,7 +122,7 @@ fn assert_native_cascade(fixture: &MaintenanceFixture, report: &culprit_core::Bl
     assert_eq!(case.holders[0].granted_modes, ["AccessShareLock"]);
     assert_eq!(case.affected[0].actor.session, *fixture.relation_identity(RelationQueueRole::Affected));
     assert_eq!(case.affected[0].requested_mode, "AccessShareLock");
-    let MetadataQueueResource::PostgresRelation(tag) = &case.resource else {
+    let NativeLockResource::Postgres(tag) = &case.resource else {
         panic!("expected PostgreSQL relation");
     };
     assert_eq!(tag.database_oid, fixture.relation_database_oid());
@@ -158,7 +158,7 @@ fn assert_native_parallel_refusal(
         .unwrap()
         .iter()
         .find_map(|resource| match resource.native.as_deref() {
-            Some(NativeLockEvidence::Postgres(point)) => Some(point.as_ref()),
+            Some(NativeLockEvidence::Postgres(point)) => Some(point),
             _ => None,
         })
         .unwrap();

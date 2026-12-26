@@ -54,9 +54,6 @@ impl NativeIncidentReports for Mssql {
         wait_type: &str,
         lock: &crate::blocking::LockWait,
     ) -> Option<(culprit_model::i18n::Message, culprit_model::i18n::Message)> {
-        culprit_mssql::activity::locks::focused_lock_guidance(head, wait_type, lock, |native| match native {
-            crate::blocking::NativeLockEvidence::MssqlObject(point) => Some(point.as_ref()),
-            _ => None,
-        })
+        culprit_mssql::activity::locks::focused_lock_guidance(head, wait_type, lock)
     }
 }

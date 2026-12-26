@@ -83,7 +83,7 @@ impl RequestSession for Session {
 pub(super) struct Lock;
 
 impl ActivityLock for Lock {
-    fn is_valid_for_lock(&self, _: &ActivityKey, _: &LockWait<Self>) -> bool {
+    fn is_valid_for_lock<Native>(&self, _: &ActivityKey, _: &LockWait<Native>) -> bool {
         true
     }
 }

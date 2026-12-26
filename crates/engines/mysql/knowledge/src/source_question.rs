@@ -74,7 +74,7 @@ impl<Focus> MysqlPrerequisite<Focus> {
 #[serde(deny_unknown_fields)]
 #[derive(culprit_model::EngineOwners)]
 #[engine_owners(api = culprit_model, id = culprit_model::EngineId, fixed = crate::ID)]
-pub struct MetadataLockContextAnswer<Evidence> {
+pub struct MetadataLockContextAnswer {
     pub basis: DiagnosticEvidenceRef,
     pub basis_context: NativeReadContext,
     pub result: DiagnosticCaptureRef,
@@ -82,17 +82,17 @@ pub struct MetadataLockContextAnswer<Evidence> {
     pub source_state: SourceState,
     /// Whole authenticated selected Activity cohort, including zero rows for an ended original.
     pub observations: Vec<DiagnosticEvidenceRef>,
-    pub evidence: Evidence,
+    pub evidence: MetadataQueueEvidence<MetadataQueueCandidate>,
 }
 
-impl<Evidence> culprit_protocol::source_read::SeenWork for MetadataLockContextAnswer<Evidence> {
+impl culprit_protocol::source_read::SeenWork for MetadataLockContextAnswer {
     /// It is about the locks of one session.
     fn saw_work_at(&self) -> Option<&str> {
         None
     }
 }
 
-impl<Resource> MetadataLockContextAnswer<MetadataQueueEvidence<Resource, MetadataQueueCandidate>> {
+impl MetadataLockContextAnswer {
     pub fn is_valid(&self) -> bool {
         let NativeRecordIdentity::Activity(subject) = &self.basis.native_key else { return false };
         let mut record_ids = BTreeSet::new();
@@ -115,7 +115,7 @@ impl<Resource> MetadataLockContextAnswer<MetadataQueueEvidence<Resource, Metadat
         read: SnapshotReceipts,
         declared_rows: u32,
         observations: Vec<DiagnosticEvidenceRef>,
-        evidence: MetadataQueueEvidence<Resource, MetadataQueueCandidate>,
+        evidence: MetadataQueueEvidence<MetadataQueueCandidate>,
     ) -> culprit_model::Result<Self> {
         if declared_rows > MAX_BLOCKING_PARTICIPANTS {
             return Err(culprit_model::locate_error!(CollectionStop::InvalidPage.error()));
@@ -136,7 +136,7 @@ impl<Resource> MetadataLockContextAnswer<MetadataQueueEvidence<Resource, Metadat
     }
 }
 
-impl<Evidence> MetadataLockContextAnswer<Evidence> {
+impl MetadataLockContextAnswer {
     pub fn references(&self) -> impl Iterator<Item = &DiagnosticEvidenceRef> {
         std::iter::once(&self.basis).chain(&self.observations)
     }
@@ -149,18 +149,18 @@ impl<Evidence> MetadataLockContextAnswer<Evidence> {
 #[derive(Serialize, Deserialize, TS, Clone, Debug, PartialEq, Eq, culprit_model::EngineOwners)]
 #[serde(tag = "kind", content = "answer", rename_all = "kebab-case", deny_unknown_fields)]
 #[engine_owners(api = culprit_model, id = culprit_model::EngineId, fixed = crate::ID)]
-pub enum MysqlAnswer<Evidence> {
-    MetadataLockContext(Box<MetadataLockContextAnswer<Evidence>>),
+pub enum MysqlAnswer {
+    MetadataLockContext(Box<MetadataLockContextAnswer>),
 }
 
-impl<Evidence> MysqlAnswer<Evidence> {
+impl MysqlAnswer {
     pub fn question(&self) -> MysqlQuestion {
         match self {
             Self::MetadataLockContext(_) => MysqlQuestion::MetadataLockContext,
         }
     }
 
-    pub fn metadata_lock(&self) -> &MetadataLockContextAnswer<Evidence> {
+    pub fn metadata_lock(&self) -> &MetadataLockContextAnswer {
         match self {
             Self::MetadataLockContext(answer) => answer,
         }

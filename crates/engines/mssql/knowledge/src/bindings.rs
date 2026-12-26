@@ -38,6 +38,7 @@ fn export_engine_declarations() {
     crate::catalog::tables::MssqlTableIndexOperation::export(&config).unwrap();
     crate::own_reports::MssqlReportKind::export(&config).unwrap();
     crate::diagnostic_incident::MssqlDiagnosticIncident::export(&config).unwrap();
+    crate::activity::locks::MssqlActivityLock::export(&config).unwrap();
     crate::activity::locks::MssqlBlockingSessionPoint::export(&config).unwrap();
     crate::activity::locks::MssqlLockTransaction::export(&config).unwrap();
     crate::activity::locks::MssqlObjectLockAvailability::export(&config).unwrap();

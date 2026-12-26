@@ -24,19 +24,19 @@ use culprit_protocol::{
     },
 };
 
-type Report<Lock, Command, Wait, Resource, Candidate, Relation> = BlockingReport<
+type Report<Lock, Command, Wait, Resource, Relation> = BlockingReport<
     Lock,
     MaintenanceProgressEntry<Command, Wait>,
-    MetadataQueueReport<Resource, Candidate>,
+    MetadataQueueReport<Resource>,
     OutputBlockingReport<Relation>,
 >;
 
 impl<S: NativeSessionDetails + Clone, L: ActivityLock + Clone, Source>
     FocusedClosure<'_, '_, RequestPoint<S, L>, Source>
 {
-    pub fn incident<Command, Wait, Resource, Candidate, Relation>(
+    pub fn incident<Command, Wait, Resource, Relation>(
         self,
-        report: Report<L, Command, Wait, Resource, Candidate, Relation>,
+        report: Report<L, Command, Wait, Resource, Relation>,
         profile: &Profile,
         native_guidance: impl FnOnce(&ActivityKey, &str, &LockWait<L>) -> Option<(Message, Message)>,
     ) -> Result<IncidentExplanation> {
@@ -133,10 +133,10 @@ pub(super) fn progress_cause() -> Message {
 }
 
 // An exact output-retention case precedes an overlapping metadata queue.
-fn specialized<'a, Resource, Candidate, Relation>(
+fn specialized<'a, Resource, Relation>(
     waiter: &ActivityKey,
     output: &'a OutputBlockingReport<Relation>,
-    queue: &'a MetadataQueueReport<Resource, Candidate>,
+    queue: &'a MetadataQueueReport<Resource>,
 ) -> Option<&'a BlockingExplanation> {
     if let Some(case) = output.evidence.cases.iter().find(|case| &case.waiter == waiter)
         && let Some(words) = output.explanations.iter().find(|words| words.key == case.key)

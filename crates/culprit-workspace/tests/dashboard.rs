@@ -307,13 +307,16 @@ async fn a_foreign_native_lock_is_refused_before_fallback_blocking_analysis() {
     let waiting = live.sessions.iter().find(|session| session.blocked_by.is_some()).unwrap();
     let lock = culprit_core::LockWait {
         session: waiting.id.clone(),
-        native: Some(Box::new(culprit_core::blocking::NativeLockEvidence::MssqlBlockingSession(Box::new(
-            culprit_mssql::activity::locks::MssqlBlockingSessionPoint {
-                observed_at: "2020-01-01T12:00:00Z".into(),
-                waiter: actor(&waiting.id),
-                owners: Vec::new(),
-            },
-        )))),
+        native: Some(Box::new(
+            culprit_mssql::activity::locks::MssqlActivityLock::BlockingSession(Box::new(
+                culprit_mssql::activity::locks::MssqlBlockingSessionPoint {
+                    observed_at: "2020-01-01T12:00:00Z".into(),
+                    waiter: actor(&waiting.id),
+                    owners: Vec::new(),
+                },
+            ))
+            .into(),
+        )),
         ..Default::default()
     };
     let locks = ListedLocks::without_cost(vec![lock]);

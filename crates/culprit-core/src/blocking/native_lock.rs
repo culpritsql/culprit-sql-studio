@@ -1,89 +1,17 @@
-//! Native lock-resource points. Mode interpretation stays with the native type, not engine-name branches in views.
-
-use crate::telemetry::*;
-use culprit_model::{ActivityKey, identity::NativeIdentity, time::ObservationBounds};
+//! What each engine recorded about the lock that a request waits for, and what that lock is about.
 use serde::{Deserialize, Serialize};
 use ts_rs::TS;
 
-use culprit_mssql::activity::locks::{MssqlBlockingSessionPoint, MssqlObjectLockPoint};
-use culprit_mysql_knowledge::metadata_locks::MysqlMetadataLockPoint;
-use culprit_postgres_knowledge::relation_locks::PostgresLockPoint;
+culprit_knowledge_roster::engine_locks! {
+    #[derive(Serialize, Deserialize, TS, Clone, Debug, PartialEq, Eq)]
+    #[serde(tag = "kind", content = "data", rename_all = "kebab-case", deny_unknown_fields)]
+    #[ts(export)]
+    #[derive(culprit_model::EngineOwners)]
+    pub enum NativeLockEvidence;
 
-#[derive(Serialize, Deserialize, TS, Clone, Debug, PartialEq, Eq)]
-#[serde(tag = "kind", content = "data", rename_all = "kebab-case", deny_unknown_fields)]
-#[ts(export)]
-#[derive(culprit_model::EngineOwners)]
-#[engine_owners(owner = Self::admission_owner)]
-pub enum NativeLockEvidence {
-    Postgres(Box<PostgresLockPoint>),
-    MssqlBlockingSession(Box<MssqlBlockingSessionPoint>),
-    MssqlObject(Box<MssqlObjectLockPoint>),
-    MysqlMetadata(Box<MysqlMetadataLockPoint>),
-}
-impl NativeLockEvidence {
-    fn admission_owner(&self) -> Option<culprit_model::EngineId> {
-        match self {
-            Self::Postgres(_) => Some(crate::engines::admission_ids::POSTGRES),
-            Self::MssqlBlockingSession(_) | Self::MssqlObject(_) => Some(crate::engines::admission_ids::MSSQL),
-            Self::MysqlMetadata(_) => Some(crate::engines::admission_ids::MYSQL),
-        }
-    }
-
-    pub fn is_valid_for(&self, key: &ActivityKey) -> bool {
-        match self {
-            Self::Postgres(point) => point.is_valid_for(key),
-            Self::MssqlBlockingSession(point) => point.is_valid_for(key),
-            Self::MssqlObject(point) => point.is_valid_for(key),
-            Self::MysqlMetadata(point) => point.is_valid_for(key),
-        }
-    }
-    pub fn is_valid_for_lock(&self, key: &ActivityKey, lock: &super::LockWait) -> bool {
-        match self {
-            Self::MssqlBlockingSession(point) => point.matches_lock(key, lock),
-            Self::MssqlObject(point) => point.matches_lock(key, lock),
-            Self::MysqlMetadata(point) => point.matches_lock_resource(key, lock.resource.as_deref()),
-            Self::Postgres(point) => point.matches_lock_resource(key, lock.resource.as_deref(), lock.mode.as_deref()),
-        }
-    }
-    pub fn accepts_source(&self, source: &CollectionDescription) -> bool {
-        match self {
-            Self::MysqlMetadata(point) => source.metadata_lock_context().is_some_and(|(snapshot, _, context)| {
-                point.fits_activity_capture(
-                    &source.target,
-                    &context.request.focus.original.key,
-                    &snapshot.observed_from,
-                    &snapshot.observed_until,
-                )
-            }),
-            Self::MssqlObject(point) => {
-                mssql_focus(source).is_some_and(|(statement, bounds)| point.fits_focus(statement, &bounds))
-            }
-            Self::MssqlBlockingSession(point) => {
-                mssql_focus(source).is_some_and(|(_, bounds)| point.observed_within(&bounds))
-            }
-            Self::Postgres(point) => source.observation.activity().is_some_and(|snapshot| {
-                point.fits_focused_blocking_capture(
-                    &source.target.engine(),
-                    source.observation.focused_blocking_result().is_some(),
-                    &snapshot.observed_from,
-                    &snapshot.observed_until,
-                )
-            }),
-        }
-    }
-}
-
-fn mssql_focus(source: &CollectionDescription) -> Option<(Option<&NativeIdentity>, ObservationBounds)> {
-    if source.target.engine() != culprit_mssql::ID {
-        return None;
-    }
-    let (snapshot, result) = source.observation.focused_blocking_result()?;
-    let bounds = ObservationBounds::new(&snapshot.observed_from, &snapshot.observed_until)?;
-    Some((result.focus.statement_identity.as_ref(), bounds))
-}
-
-impl culprit_protocol::activity::ActivityLock for NativeLockEvidence {
-    fn is_valid_for_lock(&self, key: &ActivityKey, lock: &super::LockWait) -> bool {
-        self.is_valid_for_lock(key, lock)
-    }
+    #[derive(Serialize, Deserialize, TS, Clone, Debug, PartialEq, Eq)]
+    #[serde(tag = "kind", content = "native", rename_all = "kebab-case", deny_unknown_fields)]
+    #[ts(export)]
+    #[derive(culprit_model::EngineOwners)]
+    pub enum NativeLockResource
 }

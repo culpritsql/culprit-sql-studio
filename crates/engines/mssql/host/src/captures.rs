@@ -106,13 +106,6 @@ pub(crate) fn bind_compilation_point(
 pub(crate) fn bind_activity_point(point: culprit_mssql::activity::MssqlActivityPoint) -> ActivityObservation {
     point.map_native(
         |context| context.map(|context| Box::new(context.map_native(SessionNativeContext::Mssql))),
-        |lock| match lock {
-            culprit_mssql::activity::locks::MssqlActivityLock::BlockingSession(point) => {
-                culprit_core::blocking::NativeLockEvidence::MssqlBlockingSession(point)
-            }
-            culprit_mssql::activity::locks::MssqlActivityLock::Object(point) => {
-                culprit_core::blocking::NativeLockEvidence::MssqlObject(point)
-            }
-        },
+        culprit_core::blocking::NativeLockEvidence::Mssql,
     )
 }

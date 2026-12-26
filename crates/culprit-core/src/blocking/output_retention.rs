@@ -1,28 +1,12 @@
-//! Bind the saved lock union to its native dependency and the selected engine's wait semantics.
-use super::NativeLockEvidence;
+//! Find the request that waits for unread output, with the selected engine's wait semantics.
+use super::NativeLockResource;
 use crate::telemetry::ActivityFrameEvidence;
-use culprit_model::{Result, blocking::OutputBlockingIssue, error_detail::CollectionStop};
-use culprit_postgres_knowledge::secondary_recovery::PostgresRelationLockTag;
-use culprit_protocol::ActivityWaitOwner;
-use culprit_protocol::blocking::output::{self, OutputLock, OutputPoint};
+use culprit_model::{Result, error_detail::CollectionStop};
+use culprit_protocol::blocking::output;
 
-pub type OutputBlockingDependency = output::OutputBlockingDependency<PostgresRelationLockTag>;
-pub type OutputBlockingCase = output::OutputBlockingCase<PostgresRelationLockTag>;
-pub type OutputBlockingEvidence = output::OutputBlockingEvidence<PostgresRelationLockTag>;
-
-impl OutputLock for NativeLockEvidence {
-    type Relation = PostgresRelationLockTag;
-    fn output_for(
-        &self,
-        owner: &ActivityWaitOwner,
-    ) -> std::result::Result<Option<OutputPoint<'_, Self::Relation>>, OutputBlockingIssue> {
-        match self {
-            Self::Postgres(point) => point.output_for(owner),
-            Self::MssqlBlockingSession(point) => Ok(point.output_for(owner)),
-            Self::MssqlObject(_) | Self::MysqlMetadata(_) => Ok(None),
-        }
-    }
-}
+pub type OutputBlockingDependency = output::OutputBlockingDependency<NativeLockResource>;
+pub type OutputBlockingCase = output::OutputBlockingCase<NativeLockResource>;
+pub type OutputBlockingEvidence = output::OutputBlockingEvidence<NativeLockResource>;
 
 pub fn output_blocking(frame: &ActivityFrameEvidence<'_>) -> Result<OutputBlockingEvidence> {
     output_blocking_for_owner(frame, frame.source().target.engine())

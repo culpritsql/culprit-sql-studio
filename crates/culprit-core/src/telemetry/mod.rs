@@ -80,7 +80,7 @@ pub use mssql::{
     PageWaitWriterObservation, RecordedChangeCaptureHistories, RequestMemorySnapshot, StatementGrantSnapshot,
     WaitCounterSnapshot,
 };
-pub use mysql::{MetadataLockContextDescription, MetadataLockContextReceipt};
+pub use mysql::MetadataLockContextDescription;
 #[cfg(test)]
 mod native_failures;
 mod native_range;

@@ -23,8 +23,8 @@ use ts_rs::TS;
 const EXCLUSIVE: &str = "EXCLUSIVE";
 const DURATIONS: [&str; 3] = ["STATEMENT", "TRANSACTION", "EXPLICIT"];
 
-pub(crate) fn valid_projection<Resource>(
-    evidence: &MetadataQueueEvidence<Resource, MetadataQueueCandidate>,
+pub(crate) fn valid_projection(
+    evidence: &MetadataQueueEvidence<MetadataQueueCandidate>,
     source_scope: &str,
     subject: &ActivityKey,
     cohort: &BTreeSet<&ActivityKey>,
@@ -114,14 +114,14 @@ fn known_duration(value: &str) -> bool {
 }
 
 /// Ticket selection needs the authenticated frame's membership and scope, never other activity rows.
-pub fn explain<Resource, Row: ActivityFrameEntry>(
+pub(super) fn explain<Row: ActivityFrameEntry>(
     point: Option<&MysqlMetadataLockPoint>,
     request_end: BlockingRequestState,
     read_complete: bool,
     qualified_original: bool,
     index: &ActivityIndex<'_, Row>,
     source_scope: &str,
-) -> Result<MetadataQueueEvidence<Resource, MetadataQueueCandidate>> {
+) -> Result<MetadataQueueEvidence<MetadataQueueCandidate>> {
     let mut issues = BTreeSet::new();
     if !read_complete {
         issues.insert(MetadataQueueIssue::IncompleteRead);

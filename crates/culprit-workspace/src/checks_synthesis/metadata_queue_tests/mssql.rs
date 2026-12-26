@@ -3,7 +3,7 @@
 use super::*;
 use crate::capture_fixtures::mssql_metadata_queue::MssqlMetadataQueueCase as Case;
 use crate::capture_fixtures::mssql_metadata_queue::mssql_metadata_queue_evidence;
-use culprit_core::blocking::{MetadataQueueResource, NativeLockEvidence};
+use culprit_core::blocking::{NativeLockEvidence, NativeLockResource};
 use culprit_model::plan::digest;
 use culprit_model::{
     CaptureIdentity,
@@ -11,6 +11,7 @@ use culprit_model::{
     coverage::StateSourceCoverage,
     identity::{DatabaseIdentity, SharedResourceKind},
 };
+use culprit_mssql::activity::locks::MssqlActivityLock;
 use culprit_protocol::{
     ActivityPopulation, ActivitySnapshotDescription, ActivityWaitOwner, CollectionTarget, DiagnosticEvidenceRef,
     SourcePartition, TelemetryStream,
@@ -31,7 +32,7 @@ async fn canonical_schema_queue_keeps_victim_gate_and_holder_sql_callers_and_cau
         assert_eq!(report.metadata_queue.evidence.status, MetadataQueueStatus::Observed, "{case:?}");
         let queue = &report.metadata_queue.evidence.cascades[0];
         assert!(
-            matches!(&queue.resource,MetadataQueueResource::MssqlObject(resource) if resource.database_id==7 && resource.associated_entity_id=="12345")
+            matches!(&queue.resource,NativeLockResource::Mssql(resource) if resource.database_id==7 && resource.associated_entity_id=="12345")
         );
         assert_eq!(queue.object_label.is_some(), case != Case::NoLabel);
         assert_eq!(queue.gatekeeper.session.id, "43");
@@ -106,7 +107,7 @@ fn actual_native_database_resource_namespace_and_both_endpoint_clocks_are_part_o
             }
             _ => {
                 let TelemetryRecord::Activity(actor) = &mut row else { panic!() };
-                let NativeLockEvidence::MssqlObject(point) =
+                let NativeLockEvidence::Mssql(MssqlActivityLock::Object(point)) =
                     actor.wait.as_mut().unwrap().resources.as_mut().unwrap()[0].native.as_deref_mut().unwrap()
                 else {
                     panic!()
@@ -191,7 +192,7 @@ async fn azure_mi_readonly_permission_and_non_escalated_object_locks_preserve_ex
             generation: Some(holder_obs.key.session.generation.clone()),
         };
         victim.wait.as_mut().unwrap().owners = vec![holder_owner.clone()];
-        let NativeLockEvidence::MssqlObject(point) =
+        let NativeLockEvidence::Mssql(MssqlActivityLock::Object(point)) =
             victim.wait.as_mut().unwrap().resources.as_mut().unwrap()[0].native.as_deref_mut().unwrap()
         else {
             panic!()

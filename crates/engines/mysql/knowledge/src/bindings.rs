@@ -46,8 +46,8 @@ fn export_engine_declarations() {
     crate::digest_history::MysqlDigestRegression::export(&config).unwrap();
     crate::source_question::MysqlQuestion::export(&config).unwrap();
     crate::source_question::MysqlPrerequisite::<()>::export(&config).unwrap();
-    crate::source_question::MysqlAnswer::<()>::export(&config).unwrap();
-    crate::source_question::MetadataLockContextAnswer::<()>::export(&config).unwrap();
+    crate::source_question::MysqlAnswer::export(&config).unwrap();
+    crate::source_question::MetadataLockContextAnswer::export(&config).unwrap();
     crate::capture_dataset::MysqlCaptureDataset::export(&config).unwrap();
     crate::member_history::ReplicationMemberCondition::export(&config).unwrap();
     crate::member_history::ReplicationMemberCounters::export(&config).unwrap();

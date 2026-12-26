@@ -369,6 +369,13 @@ macro_rules! ask_engines {
             _ => $none,
         }
     };
+    // A read of the engine's own that finds out who stands in the queue for a lock.
+    (lock_reads, [$($union:tt)+], $of:expr, |$fact:ident| $answer:expr, $none:expr) => {
+        match $of {
+            $($union)+::Mysql($fact) => $answer,
+            _ => $none,
+        }
+    };
     // Replicas and their links.
     (replication, [$($union:tt)+], $of:expr, |$fact:ident| $answer:expr, $none:expr) => {
         match $of {
@@ -2003,6 +2010,121 @@ macro_rules! engine_settings {
         impl From<$crate::mysql::settings::MysqlSettingsFormat> for $union {
             fn from(own: $crate::mysql::settings::MysqlSettingsFormat) -> Self {
                 Self::Mysql(own)
+            }
+        }
+    };
+}
+
+/// Declare two closed unions: what an engine recorded about the lock that a request waits for, and what the lock is
+/// about. The host saves both and names no engine.
+#[macro_export]
+macro_rules! engine_locks {
+    ($(#[$meta:meta])* $vis:vis enum $union:ident; $(#[$about:meta])* $seen:vis enum $resource:ident) => {
+        $(#[$meta])*
+        $vis enum $union {
+            Mssql($crate::mssql::activity::locks::MssqlActivityLock),
+            Postgres($crate::postgres::relation_locks::PostgresLockPoint),
+            Mysql($crate::mysql::metadata_locks::MysqlMetadataLockPoint),
+        }
+
+        $(#[$about])*
+        $seen enum $resource {
+            Mssql(<$crate::mssql::activity::locks::MssqlActivityLock as ::culprit_protocol::blocking::queue::QueueLock>::Resource),
+            Postgres(<$crate::postgres::relation_locks::PostgresLockPoint as ::culprit_protocol::blocking::queue::QueueLock>::Resource),
+            Mysql(<$crate::mysql::metadata_locks::MysqlMetadataLockPoint as ::culprit_protocol::blocking::queue::QueueLock>::Resource),
+        }
+
+        impl ::culprit_protocol::activity::ActivityLock for $union {
+            fn is_valid_for_lock<Native>(&self, key: &::culprit_model::ActivityKey, lock: &::culprit_protocol::activity::LockWait<Native>) -> bool {
+                match self { Self::Mssql(own) => ::culprit_protocol::activity::ActivityLock::is_valid_for_lock(own, key, lock), Self::Postgres(own) => ::culprit_protocol::activity::ActivityLock::is_valid_for_lock(own, key, lock), Self::Mysql(own) => ::culprit_protocol::activity::ActivityLock::is_valid_for_lock(own, key, lock), }
+            }
+        }
+
+        impl ::culprit_protocol::blocking::queue::QueueLock for $union {
+            type Resource = $resource;
+
+            fn queue_point(&self) -> ::std::option::Option<::culprit_protocol::blocking::queue::QueuePoint<$resource>> {
+                match self { Self::Mssql(own) => ::culprit_protocol::blocking::queue::QueueLock::queue_point(own).map(|point| point.map_resource($resource::Mssql)), Self::Postgres(own) => ::culprit_protocol::blocking::queue::QueueLock::queue_point(own).map(|point| point.map_resource($resource::Postgres)), Self::Mysql(own) => ::culprit_protocol::blocking::queue::QueueLock::queue_point(own).map(|point| point.map_resource($resource::Mysql)), }
+            }
+        }
+
+        impl ::culprit_protocol::blocking::output::OutputLock for $union {
+            type Relation = $resource;
+
+            fn output_for(&self, owner: &::culprit_protocol::activity::ActivityWaitOwner) -> ::std::result::Result<::std::option::Option<::culprit_protocol::blocking::output::OutputPoint<'_, $resource>>, ::culprit_model::blocking::OutputBlockingIssue> {
+                match self { Self::Mssql(own) => ::culprit_protocol::blocking::output::OutputLock::output_for(own, owner).map(|found| found.map(|point| point.map_relation($resource::Mssql))), Self::Postgres(own) => ::culprit_protocol::blocking::output::OutputLock::output_for(own, owner).map(|found| found.map(|point| point.map_relation($resource::Postgres))), Self::Mysql(own) => ::culprit_protocol::blocking::output::OutputLock::output_for(own, owner).map(|found| found.map(|point| point.map_relation($resource::Mysql))), }
+            }
+        }
+
+        impl ::culprit_protocol::blocking::own_lock::OwnLock for $union {
+            fn waiter(&self) -> &::culprit_model::ActivityKey {
+                match self { Self::Mssql(own) => ::culprit_protocol::blocking::own_lock::OwnLock::waiter(own), Self::Postgres(own) => ::culprit_protocol::blocking::own_lock::OwnLock::waiter(own), Self::Mysql(own) => ::culprit_protocol::blocking::own_lock::OwnLock::waiter(own), }
+            }
+            fn fits_read(&self, read: &::culprit_protocol::blocking::own_lock::LockRead<'_>) -> bool {
+                match self { Self::Mssql(own) => ::culprit_protocol::blocking::own_lock::OwnLock::fits_read(own, read), Self::Postgres(own) => ::culprit_protocol::blocking::own_lock::OwnLock::fits_read(own, read), Self::Mysql(own) => ::culprit_protocol::blocking::own_lock::OwnLock::fits_read(own, read), }
+            }
+        }
+
+        impl ::culprit_check_kit::lock_advice::OwnLockResource for $resource {
+            fn subject(&self) -> ::culprit_check_kit::lock_advice::QueueSubject<'_> {
+                match self { Self::Mssql(own) => ::culprit_check_kit::lock_advice::OwnLockResource::subject(own), Self::Postgres(own) => ::culprit_check_kit::lock_advice::OwnLockResource::subject(own), Self::Mysql(own) => ::culprit_check_kit::lock_advice::OwnLockResource::subject(own), }
+            }
+            fn redacted(&self, policy: ::culprit_model::disclosure::SqlDisclosure) -> ::serde_json::Value {
+                match self { Self::Mssql(own) => ::culprit_check_kit::lock_advice::OwnLockResource::redacted(own, policy), Self::Postgres(own) => ::culprit_check_kit::lock_advice::OwnLockResource::redacted(own, policy), Self::Mysql(own) => ::culprit_check_kit::lock_advice::OwnLockResource::redacted(own, policy), }
+            }
+        }
+
+        impl From<$crate::mssql::activity::locks::MssqlActivityLock> for $union {
+            fn from(own: $crate::mssql::activity::locks::MssqlActivityLock) -> Self {
+                Self::Mssql(own)
+            }
+        }
+
+        impl ::culprit_protocol::own_rows::Lends<$crate::mssql::activity::locks::MssqlActivityLock> for $union {
+            fn lend(&self) -> Option<&$crate::mssql::activity::locks::MssqlActivityLock> {
+                match self { Self::Mssql(own) => Some(own), _ => None }
+            }
+        }
+
+        impl ::culprit_protocol::blocking::own_lock::HostLock<$crate::mssql::activity::locks::MssqlActivityLock> for $union {
+            fn resource(own: <$crate::mssql::activity::locks::MssqlActivityLock as ::culprit_protocol::blocking::queue::QueueLock>::Resource) -> $resource {
+                $resource::Mssql(own)
+            }
+        }
+
+        impl From<$crate::postgres::relation_locks::PostgresLockPoint> for $union {
+            fn from(own: $crate::postgres::relation_locks::PostgresLockPoint) -> Self {
+                Self::Postgres(own)
+            }
+        }
+
+        impl ::culprit_protocol::own_rows::Lends<$crate::postgres::relation_locks::PostgresLockPoint> for $union {
+            fn lend(&self) -> Option<&$crate::postgres::relation_locks::PostgresLockPoint> {
+                match self { Self::Postgres(own) => Some(own), _ => None }
+            }
+        }
+
+        impl ::culprit_protocol::blocking::own_lock::HostLock<$crate::postgres::relation_locks::PostgresLockPoint> for $union {
+            fn resource(own: <$crate::postgres::relation_locks::PostgresLockPoint as ::culprit_protocol::blocking::queue::QueueLock>::Resource) -> $resource {
+                $resource::Postgres(own)
+            }
+        }
+
+        impl From<$crate::mysql::metadata_locks::MysqlMetadataLockPoint> for $union {
+            fn from(own: $crate::mysql::metadata_locks::MysqlMetadataLockPoint) -> Self {
+                Self::Mysql(own)
+            }
+        }
+
+        impl ::culprit_protocol::own_rows::Lends<$crate::mysql::metadata_locks::MysqlMetadataLockPoint> for $union {
+            fn lend(&self) -> Option<&$crate::mysql::metadata_locks::MysqlMetadataLockPoint> {
+                match self { Self::Mysql(own) => Some(own), _ => None }
+            }
+        }
+
+        impl ::culprit_protocol::blocking::own_lock::HostLock<$crate::mysql::metadata_locks::MysqlMetadataLockPoint> for $union {
+            fn resource(own: <$crate::mysql::metadata_locks::MysqlMetadataLockPoint as ::culprit_protocol::blocking::queue::QueueLock>::Resource) -> $resource {
+                $resource::Mysql(own)
             }
         }
     };

@@ -114,3 +114,24 @@ fn native_provenance_rejects_reused_actor_invalid_oids_contradictory_counts_and_
         ActivityWaitOwner::Transaction { owner: TransactionWaitOwner::Prepared, .. }
     ));
 }
+
+#[test]
+fn a_lock_belongs_only_to_the_read_that_was_asked_who_blocks_whom() {
+    use culprit_model::{DatabaseIdentity, EngineId, ObservationBounds};
+    use culprit_protocol::{
+        CollectionTarget,
+        blocking::own_lock::{LockQuestion, LockRead, OwnLock},
+    };
+    let point = point();
+    let target = |engine| CollectionTarget::from(DatabaseIdentity::server(engine, "shop", "server.test", 5432, None));
+    let [own, foreign] = [target(crate::ID), target(EngineId::from_static("test-extension"))];
+    let fits = |target: &CollectionTarget, from: &str, question| {
+        let bounds = ObservationBounds::new(from, "2020-01-01T12:00:02Z").unwrap();
+        point.fits_read(&LockRead { target, bounds, asked: &point.waiter, statement: None, question })
+    };
+    assert_eq!(point.waiter(), &key("42"));
+    assert!(fits(&own, &point.observed_at, LockQuestion::WhoBlocksWhom));
+    assert!(!fits(&own, &point.observed_at, LockQuestion::OwnOfEngine));
+    assert!(!fits(&foreign, &point.observed_at, LockQuestion::WhoBlocksWhom));
+    assert!(!fits(&own, "2020-01-01T12:00:01Z", LockQuestion::WhoBlocksWhom));
+}

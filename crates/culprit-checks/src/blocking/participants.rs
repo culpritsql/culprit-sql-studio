@@ -24,10 +24,10 @@ use culprit_protocol::{
 
 /// An incomplete reading can miss the request that waits. Then nothing says how the others relate to it, so none of them
 /// is named.
-pub(crate) fn around_the_waiter<N, L, Source, Resource, Candidate>(
+pub(crate) fn around_the_waiter<N, L, Source, Resource>(
     frame: &ActivityFrameEvidence<'_, RequestPoint<N, L>, Source>,
     result: &ActivityBlockingFocusResult<RequestPoint<N, L>>,
-    queue: &MetadataQueueEvidence<Resource, Candidate>,
+    queue: &MetadataQueueEvidence<Resource>,
     classifier: &impl BlockingClassifier,
 ) -> Result<DerivedParticipants>
 where
@@ -48,10 +48,10 @@ pub(crate) fn came_to_every_end(closure: &BlockingClosureDescription, read_compl
     read_complete && closure.status == BlockingClosureStatus::Observed
 }
 
-fn named<N: NativeSessionDetails + Clone, L: ActivityLock + Clone, Resource, Candidate>(
+fn named<N: NativeSessionDetails + Clone, L: ActivityLock + Clone, Resource>(
     seen: &SeenAt<'_, '_, RequestPoint<N, L>>,
     waiter: &ActivityKey,
-    queue: &MetadataQueueEvidence<Resource, Candidate>,
+    queue: &MetadataQueueEvidence<Resource>,
     read_complete: bool,
     classifier: &impl BlockingClassifier,
 ) -> Result<DerivedParticipants> {
@@ -160,7 +160,7 @@ mod tests {
 
     const AT: &str = "2026-11-13T11:00:00.1Z";
 
-    type Queue = MetadataQueueEvidence<(), ()>;
+    type Queue = MetadataQueueEvidence<()>;
 
     /// Everybody in a reading of these rows, around the wait of the first point.
     fn around(rows: &[Point], waiter: &Point, queue: &Queue, read_complete: bool) -> Option<DerivedParticipants> {

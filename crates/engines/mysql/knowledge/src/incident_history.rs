@@ -13,7 +13,6 @@ use culprit_model::{i18n::Message, message};
 use culprit_protocol::{
     NativeRecordIdentity,
     activity::{ActivityFrameEvidence, ActivityLock, NativeSessionDetails, RequestPoint},
-    blocking::queue::MetadataQueueEvidence,
     derived_diagnosis::{explanation::IncidentExplanation, participants::DerivedParticipant},
     reports::blocking::MetadataQueueReport,
 };
@@ -27,7 +26,7 @@ pub fn missing_metadata_lock_context() -> Message {
 }
 
 impl culprit_check_kit::lock_advice::MetadataTicket for MetadataQueueCandidate {
-    fn summary(count: u32) -> String {
+    fn summary(&self, count: u32) -> String {
         t!("view.metadata_queue.candidate.summary", count = count)
     }
 
@@ -59,12 +58,12 @@ fn role_of(case: &MetadataQueueCandidate, actor: &ActivityKey) -> Option<Role> {
     case.participants().any(|entry| &entry.actor == actor).then_some(Role::Context)
 }
 
-impl<Resource: PartialEq> MetadataLockContextAnswer<MetadataQueueEvidence<Resource, MetadataQueueCandidate>> {
+impl MetadataLockContextAnswer {
     /// A pending ticket or a granted holder adds context, never a proved blocker.
     /// Walk the authenticated source order, independent of how the graph grouped the actors.
     pub fn retained_explanation<Session: NativeSessionDetails + Clone, Lock: ActivityLock, Source>(
         &self,
-        report: MetadataQueueReport<Resource, MetadataQueueCandidate>,
+        report: MetadataQueueReport<MetadataQueueCandidate>,
         frame: &ActivityFrameEvidence<'_, RequestPoint<Session, Lock>, Source>,
     ) -> Result<IncidentExplanation> {
         if !self.is_valid()

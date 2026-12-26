@@ -1,6 +1,6 @@
 //! Bind original activity rows to the installed native source and lock checks.
 use super::{ActivityBlockingFocusResult, ActivityObservation, CollectionDescription};
-use culprit_protocol::activity::ActivityFrameSource;
+use culprit_protocol::{activity::ActivityFrameSource, blocking::own_lock::OwnLock};
 
 pub type ActivityFrameRow<'a> = culprit_protocol::activity::ActivityFrameRow<'a, ActivityObservation>;
 pub type ActivityFrameEvidence<'a> =
@@ -10,7 +10,7 @@ impl ActivityFrameSource<ActivityObservation> for CollectionDescription {
     type NativeLock = crate::blocking::NativeLockEvidence;
 
     fn accepts_activity_lock(&self, lock: &Self::NativeLock) -> bool {
-        lock.accepts_source(self)
+        self.lock_read().is_some_and(|read| lock.fits_read(&read))
     }
     fn validate_activity_row(&self, row: &ActivityObservation) -> culprit_model::Result<()> {
         super::SourceObservation::validate_activity_row(self, row)

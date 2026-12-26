@@ -14,6 +14,7 @@ pub mod clickhouse;
 mod failures;
 pub(crate) use failures::FailureHistory;
 pub use failures::NativeFailureRead;
+mod lock_reads;
 pub mod mssql;
 pub mod mysql;
 mod observation;

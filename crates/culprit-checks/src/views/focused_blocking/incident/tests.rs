@@ -59,7 +59,7 @@ fn unread(waiters: &[&str], status: OutputBlockingStatus, waited: Option<u64>) -
 }
 
 /// Requests behind one that waits to change the table itself.
-fn queued(waiters: &[&str]) -> MetadataQueueReport<(), ()> {
+fn queued(waiters: &[&str]) -> MetadataQueueReport<()> {
     let cascade = |waiter: &&str| MetadataQueueCascade {
         key: format!("queue-{waiter}"),
         observed_at: AT.into(),
@@ -248,7 +248,7 @@ fn asked_about_the_lock(taker: LockTaker, reads_slowly: bool) -> JudgedExplanati
         false => unread(&[], OutputBlockingStatus::NotEstablished, None),
     };
     let report = read().report(vec![], None, maintenance, None, queue, output).unwrap();
-    let said = read().incident::<(), (), _, _, _>(report, &PROFILE, |_, _, _| None).unwrap();
+    let said = read().incident::<(), (), _, _>(report, &PROFILE, |_, _, _| None).unwrap();
     // The poll comes first, with what the server said later about those whom it saw.
     let capture = receipts[0].capture_ref();
     let answers = [result.read(rows.iter().collect(), &source.snapshot.at, &capture)];

@@ -20,7 +20,7 @@ pub(crate) fn bind_plan(plan: PlanWire<OwnerFacts>) -> Result<BuiltinPlan> {
 }
 
 pub(crate) fn bind_backend_lock(lock: NativeLockWait<PostgresLockPoint>) -> LockWait {
-    lock.map_native(|point| NativeLockEvidence::Postgres(Box::new(point)))
+    lock.map_native(NativeLockEvidence::Postgres)
 }
 
 pub(crate) fn bind_sessions(owner: Engine, read: LiveSessions) -> LiveState {

@@ -1,7 +1,6 @@
 //! PostgreSQL relation lock tags, modes, and point-in-time blocker snapshots.
 use crate::secondary_recovery::{PostgresRelationLockMode, PostgresRelationLockTag};
-use culprit_model::{ActivityKey, blocking::OutputBlockingIssue, time::canonical_time};
-use culprit_protocol::blocking::output::{OutputBlockingDependency, OutputLock, OutputPoint};
+use culprit_model::{ActivityKey, time::canonical_time};
 use culprit_protocol::{
     MAX_BLOCKING_LOOKUPS, MAX_BLOCKING_PARTICIPANTS, MAX_NATIVE_RELATION_LOCK_MODES,
     activity::{ActivityWaitOwner, NativeBlockingOwnerContext, NativeRelationLockEdge, TransactionWaitOwner},
@@ -9,6 +8,8 @@ use culprit_protocol::{
 use serde::{Deserialize, Serialize};
 use std::collections::BTreeSet;
 use ts_rs::TS;
+
+mod own_lock;
 
 #[derive(Serialize, Deserialize, TS, Clone, Debug, PartialEq, Eq)]
 #[serde(deny_unknown_fields)]
@@ -56,7 +57,7 @@ impl PostgresLockBlocker {
 #[derive(Serialize, Deserialize, TS, Clone, Debug, PartialEq, Eq)]
 #[serde(deny_unknown_fields)]
 #[derive(culprit_model::EngineOwners)]
-#[engine_owners(api = culprit_model)]
+#[engine_owners(api = culprit_model, id = culprit_model::EngineId, fixed = crate::ID)]
 pub struct PostgresLockPoint {
     pub observed_at: String,
     /// Expected original selector; waiter_matches separately records the native generation guard.
@@ -72,91 +73,6 @@ pub struct PostgresLockPoint {
     pub blockers_complete: bool,
     pub blockers: Vec<PostgresLockBlocker>,
 }
-impl OutputLock for PostgresLockPoint {
-    type Relation = PostgresRelationLockTag;
-    fn output_for(
-        &self,
-        owner: &ActivityWaitOwner,
-    ) -> Result<Option<OutputPoint<'_, Self::Relation>>, OutputBlockingIssue> {
-        if !self.waiter_matches || !self.single_backend || !self.blockers_complete {
-            return Err(OutputBlockingIssue::LockEvidenceLimited);
-        }
-        let Some(blocker) = self.blockers.iter().find(|blocker| &blocker.owner() == owner) else {
-            return Ok(None);
-        };
-        if !blocker.single_backend {
-            return Err(OutputBlockingIssue::PointChanged);
-        }
-        let context = blocker.output_context.as_ref().ok_or(OutputBlockingIssue::OwnerContextMissing)?;
-        let kind = match self.edge(blocker) {
-            NativeRelationLockEdge::GrantedConflict => OutputBlockingDependency::GrantedRelation {
-                resource: self.resource.clone().ok_or(OutputBlockingIssue::PointChanged)?,
-                requested_mode: self.requested_mode.as_ref().ok_or(OutputBlockingIssue::PointChanged)?.native().into(),
-                granted_modes: blocker.granted_modes.iter().map(|mode| mode.native().into()).collect(),
-            },
-            NativeRelationLockEdge::Unknown if blocker.waiting_mode.is_none() => {
-                OutputBlockingDependency::NativeSession
-            }
-            _ => return Err(OutputBlockingIssue::PointChanged),
-        };
-        Ok(Some(OutputPoint { observed_at: &self.observed_at, owner: context, kind }))
-    }
-}
-
-impl PostgresLockPoint {
-    pub fn fits_focused_blocking_capture(
-        &self,
-        engine: &culprit_model::EngineId,
-        has_focused_blocking: bool,
-        observed_from: &str,
-        observed_until: &str,
-    ) -> bool {
-        *engine == crate::ID
-            && has_focused_blocking
-            && culprit_model::time::ObservationBounds::new(observed_from, observed_until)
-                .is_some_and(|bounds| bounds.contains(&self.observed_at))
-    }
-
-    pub fn queue_point<Resource: From<PostgresRelationLockTag>>(
-        &self,
-    ) -> culprit_protocol::blocking::queue::QueuePoint<Resource> {
-        use culprit_protocol::blocking::queue::{QueueEdge, QueuePoint};
-
-        QueuePoint {
-            observed_at: self.observed_at.clone(),
-            object_label: None,
-            settled_at: None,
-            participant_matches: self.waiter_matches && self.single_backend,
-            unavailable_issue: None,
-            resource: self.resource.clone().map(Resource::from),
-            requested_mode: self.requested_mode.as_ref().map(|mode| mode.native().into()),
-            // The read has no limit that could hide a lock.
-            snapshot_rows: self.snapshot_rows,
-            snapshot_limit: self.snapshot_rows,
-            snapshot_complete: true,
-            blockers_complete: self.blockers_complete,
-            blockers: self
-                .blockers
-                .iter()
-                .map(|owner| QueueEdge {
-                    actor: owner.actor.clone(),
-                    native_owner: owner.owner(),
-                    waiting_mode: owner.waiting_mode.as_ref().map(|mode| mode.native().into()),
-                    conflicting_granted_modes: owner
-                        .granted_modes
-                        .iter()
-                        .filter(|mode| {
-                            self.requested_mode.as_ref().and_then(|wanted| wanted.conflicts_with(mode)) == Some(true)
-                        })
-                        .map(|mode| mode.native().into())
-                        .collect(),
-                    relation: self.edge(owner),
-                })
-                .collect(),
-        }
-    }
-}
-
 impl PostgresLockPoint {
     pub fn is_valid_for(&self, key: &ActivityKey) -> bool {
         &self.waiter == key
@@ -173,14 +89,6 @@ impl PostgresLockPoint {
             && self.blockers.iter().all(PostgresLockBlocker::is_valid)
             && self.blockers.iter().map(|owner| &owner.native_pid).collect::<BTreeSet<_>>().len() == self.blockers.len()
     }
-    pub fn matches_lock_resource(&self, key: &ActivityKey, resource: Option<&str>, mode: Option<&str>) -> bool {
-        self.is_valid_for(key)
-            && self
-                .requested_mode
-                .as_ref()
-                .is_none_or(|requested| resource == Some("relation") && mode == Some(requested.native()))
-    }
-
     pub fn edge(&self, owner: &PostgresLockBlocker) -> NativeRelationLockEdge {
         if !self.waiter_matches
             || !self.single_backend
@@ -224,12 +132,6 @@ fn postgres_actor(key: &ActivityKey) -> bool {
 
 #[cfg(test)]
 mod tests;
-
-impl culprit_protocol::activity::ActivityLock for PostgresLockPoint {
-    fn is_valid_for_lock(&self, key: &ActivityKey, lock: &culprit_protocol::activity::LockWait<Self>) -> bool {
-        self.matches_lock_resource(key, lock.resource.as_deref(), lock.mode.as_deref())
-    }
-}
 
 pub fn focused_locks_query<R: culprit_protocol::NativeRow>(
     frame: &crate::backend_activity::ActivityFrame<R>,

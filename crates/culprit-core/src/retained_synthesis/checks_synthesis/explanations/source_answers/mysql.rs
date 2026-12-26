@@ -2,6 +2,8 @@
 use super::{Explanation, IncidentJournal, Result};
 use crate::facts::MysqlFact;
 use crate::telemetry::{MysqlAnswer, MysqlPrerequisite};
+use culprit_checks::views::focused_blocking::metadata_queue;
+use culprit_model::error_detail::CollectionStop;
 use culprit_protocol::own_explanations::{ExplainsAnswers, Reopened};
 
 impl ExplainsAnswers<IncidentJournal> for MysqlFact {
@@ -16,7 +18,8 @@ impl ExplainsAnswers<IncidentJournal> for MysqlFact {
             return Ok(incident);
         }
         let activity = crate::retained_synthesis::activity::recorded(original)?;
-        let (report, frame) = crate::retained_synthesis::activity::blocking(&activity, reopened.roster)?;
-        answer.metadata_lock().retained_explanation(report.metadata_queue, &frame)
+        let (_, frame) = crate::retained_synthesis::activity::blocking(&activity, reopened.roster)?;
+        let (_, _, read) = frame.source().metadata_lock_context().ok_or_else(|| CollectionStop::InvalidPage.error())?;
+        answer.metadata_lock().retained_explanation(metadata_queue::report(read.queue(&frame)?), &frame)
     }
 }

@@ -1,7 +1,5 @@
 //! One selected metadata-ticket question preserves candidates and the native pending-edge limitation.
-use crate::blocking::MetadataQueueEvidence;
 use crate::facts::EngineFact;
-use crate::telemetry::MetadataLockContextReceipt;
 use crate::telemetry::source_read::{VerifiedRead, invalid};
 use crate::telemetry::{
     ActivityCaptureHeader, ActivityFrameEvidence, ActivityFrameRow, ActivityObservation, ActivityRequestFocus,
@@ -40,8 +38,7 @@ impl MetadataLockScope<ActivityObservation> for EngineFact {
     }
 }
 
-pub type MetadataLockContextAnswer =
-    culprit_mysql_knowledge::source_question::MetadataLockContextAnswer<MetadataQueueEvidence>;
+pub use culprit_mysql_knowledge::source_question::MetadataLockContextAnswer;
 
 pub(super) fn matches(read: VerifiedRead<'_>, answer: &MetadataLockContextAnswer, complete: bool) -> Result<bool> {
     if read.rows.declared() as usize != answer.observations.len() {
@@ -77,13 +74,6 @@ pub(super) fn answer(read: VerifiedRead<'_>) -> Result<MetadataLockContextAnswer
         borrowed.push(ActivityFrameRow { observation, reference: Some(row.reference) });
     }
     let frame = ActivityFrameEvidence::new(source, &borrowed, true)?;
-    if !result.accepts_frame(&frame) {
-        return Err(culprit_model::locate_error!(invalid()));
-    }
-    MetadataLockContextAnswer::from_receipts(
-        read.receipts,
-        declared,
-        observations,
-        crate::blocking::metadata_queue(&frame)?,
-    )
+    let queue = result.queue(&frame).map_err(|error| culprit_model::locate_error!(error))?;
+    MetadataLockContextAnswer::from_receipts(read.receipts, declared, observations, queue)
 }

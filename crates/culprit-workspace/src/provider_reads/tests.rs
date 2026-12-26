@@ -719,7 +719,9 @@ async fn dashboard_checks_frame_structure_then_census_ownership() {
     };
     row.wait.as_mut().unwrap().resources = Some(vec![culprit_core::LockWait {
         session: row.key.session.id.clone(),
-        native: Some(Box::new(culprit_core::blocking::NativeLockEvidence::MssqlBlockingSession(Box::new(native)))),
+        native: Some(Box::new(
+            culprit_mssql::activity::locks::MssqlActivityLock::BlockingSession(Box::new(native)).into(),
+        )),
         ..Default::default()
     }]);
     assert!(row.is_valid(), "the lock fits the row, while its source owns a different engine");

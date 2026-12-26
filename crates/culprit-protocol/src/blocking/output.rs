@@ -49,8 +49,22 @@ pub struct OutputPoint<'a, Relation> {
     pub kind: OutputBlockingDependency<Relation>,
 }
 
+impl<'a, Relation> OutputPoint<'a, Relation> {
+    /// The same point, with the relation in the form that the host keeps for all engines.
+    pub fn map_relation<Host>(self, host: impl FnOnce(Relation) -> Host) -> OutputPoint<'a, Host> {
+        let kind = match self.kind {
+            OutputBlockingDependency::NativeSession => OutputBlockingDependency::NativeSession,
+            OutputBlockingDependency::GrantedRelation { resource, requested_mode, granted_modes } => {
+                OutputBlockingDependency::GrantedRelation { resource: host(resource), requested_mode, granted_modes }
+            }
+        };
+        OutputPoint { observed_at: self.observed_at, owner: self.owner, kind }
+    }
+}
+
 pub trait OutputLock: ActivityLock {
     type Relation;
+    /// What this lock recorded about `owner`, whose results may be waiting for their client. `None` if it's nothing.
     fn output_for(
         &self,
         owner: &ActivityWaitOwner,

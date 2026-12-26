@@ -77,17 +77,10 @@ fn focused_membership<'a>(
     frame: &ActivityFrameEvidence<'_>,
 ) -> Result<&'a ActivityBlockingFocusResult> {
     validate_activity_owners(source.target.engine(), frame)?;
-    if let Some((_, result)) = source.observation.focused_blocking_result()
-        && frame.accepts_focused_blocking(result)
-    {
-        Ok(result)
-    } else if let Some((_, _, result)) = source.metadata_lock_context()
-        && result.accepts_frame(frame)
-    {
-        Ok(&result.request)
-    } else {
-        Err(locate_error!(CollectionStop::InvalidPage.error()))
-    }
+    source
+        .activity_blocking_result()
+        .filter(|_| source.accepts_blocking_frame(frame))
+        .ok_or_else(|| locate_error!(CollectionStop::InvalidPage.error()))
 }
 
 #[derive(culprit_model::EngineOwners)]

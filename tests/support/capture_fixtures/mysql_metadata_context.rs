@@ -7,8 +7,8 @@ use super::SourceReadPrerequisite;
 use super::{
     ActivityBlockingFocusResult, ActivityFrameEvidence, ActivityFrameRow, ActivityObservation, ActivitySessionContext,
     ActivityWait, CollectionDescription, DiagnosticActivityRow, DiagnosticEpisode, DiagnosticSignal, ExportedRecord,
-    MetadataLockContextDescription, MetadataLockContextReceipt, SessionNativeContext, SourceObservation,
-    SourceReadExecutionScope, SourceReadFocus, SourceReadQuestion, TelemetryRecord, observe_diagnostic_activity,
+    MetadataLockContextDescription, SessionNativeContext, SourceObservation, SourceReadExecutionScope, SourceReadFocus,
+    SourceReadQuestion, TelemetryRecord, observe_diagnostic_activity,
 };
 use crate::capture_fixtures::{
     Recovery,
@@ -165,7 +165,7 @@ pub fn metadata_lock_context_result(
         resource: Some("METADATA".into()),
         object: None,
         index: None,
-        native: Some(Box::new(NativeLockEvidence::MysqlMetadata(Box::new(point)))),
+        native: Some(Box::new(NativeLockEvidence::Mysql(point))),
     }]);
     let mut rows = vec![root, gate, holder];
     if case == EndedRequest {

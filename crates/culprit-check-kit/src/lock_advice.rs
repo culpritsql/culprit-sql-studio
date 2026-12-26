@@ -4,6 +4,7 @@ use culprit_model::{
     Profile, ServerInfo,
     catalog::Setting,
     derived_diagnosis::{DerivedClaimKind, DerivedTransactionStart},
+    disclosure::SqlDisclosure,
     format,
     i18n::{Message, MessageValue},
     message, t,
@@ -16,8 +17,29 @@ use crate::{evidence::LockAdvice, workload_finding::runs_of};
 
 /// The native ticket source supplies its own candidate wording. A ticket is not a proved queue edge.
 pub trait MetadataTicket {
-    fn summary(count: u32) -> String;
+    fn summary(&self, count: u32) -> String;
     fn explanation(&self) -> culprit_model::reports::blocking_explanations::BlockingExplanation;
+}
+
+/// How the words name what a queue waits for. It decides only the name and how a reader looks it up.
+pub enum QueueTarget<'a> {
+    Object { database: u32, object: &'a str },
+    Relation { database: &'a str, relation: &'a str },
+}
+
+/// What an engine can say about a queue in front of a lock.
+pub enum QueueSubject<'a> {
+    /// The server says who waits for whom, and this is what they wait for.
+    Target(QueueTarget<'a>),
+    /// The server only lists who has a lock and who wants one, so the engine words it as a guess.
+    Ticket(&'a dyn MetadataTicket),
+}
+
+/// What an engine's lock is about.
+pub trait OwnLockResource {
+    fn subject(&self) -> QueueSubject<'_>;
+    /// The same for a reader who may not see the original.
+    fn redacted(&self, policy: SqlDisclosure) -> serde_json::Value;
 }
 
 pub struct LockHolder {

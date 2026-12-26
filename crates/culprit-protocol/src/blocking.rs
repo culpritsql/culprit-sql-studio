@@ -16,6 +16,7 @@ mod client;
 mod earlier_texts;
 mod long_runs;
 pub mod output;
+pub mod own_lock;
 pub mod queue;
 mod recorded;
 mod recurring;

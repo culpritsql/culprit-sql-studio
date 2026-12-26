@@ -1,8 +1,9 @@
 //! Controlled SQL Server native originals for transport/pure/Gold conformance. No runtime or cost qualification.
 
 use culprit_mssql::activity::locks::{
-    MssqlBlockingSessionPoint, MssqlLockTransaction, MssqlObjectLockAvailability, MssqlObjectLockBlocker,
-    MssqlObjectLockMode, MssqlObjectLockPoint, MssqlObjectLockResource, MssqlObjectLockWaitEdge,
+    MssqlActivityLock, MssqlBlockingSessionPoint, MssqlLockTransaction, MssqlObjectLockAvailability,
+    MssqlObjectLockBlocker, MssqlObjectLockMode, MssqlObjectLockPoint, MssqlObjectLockResource,
+    MssqlObjectLockWaitEdge,
 };
 
 use super::{
@@ -10,8 +11,8 @@ use super::{
     CollectionDescription, ExportedRecord, SourceObservation, TelemetryRecord,
 };
 use crate::capture_fixtures::{Recovery, activity::activity_observation};
+use culprit_core::LockWait;
 pub use culprit_core::telemetry::fixture::cases::MssqlMetadataQueueCase;
-use culprit_core::{LockWait, blocking::*};
 use culprit_model::MeasurementScope;
 use culprit_model::{
     ActivityKey, ActivityScopeBasis, NativeActivityIdentity,
@@ -192,7 +193,7 @@ pub fn mssql_metadata_queue_evidence(case: MssqlMetadataQueueCase) -> (Collectio
                     resource: None,
                     object: None,
                     index: None,
-                    native: Some(Box::new(NativeLockEvidence::MssqlBlockingSession(Box::new(point)))),
+                    native: Some(Box::new(MssqlActivityLock::BlockingSession(Box::new(point)).into())),
                 },
             );
         }
@@ -390,6 +391,6 @@ fn set_point(row: &mut ActivityObservation, point: MssqlObjectLockPoint, label: 
         resource: Some("OBJECT".into()),
         object: label.then(|| "dbo.orders".into()),
         index: None,
-        native: Some(Box::new(NativeLockEvidence::MssqlObject(Box::new(point)))),
+        native: Some(Box::new(MssqlActivityLock::Object(Box::new(point)).into())),
     }]);
 }

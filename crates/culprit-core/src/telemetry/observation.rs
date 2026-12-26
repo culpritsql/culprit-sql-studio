@@ -2,9 +2,9 @@
 #[cfg(test)]
 export_bindings!(CollectionDescription,);
 
-use crate::telemetry::MetadataLockContextReceipt;
 use culprit_protocol::{
     activity::AskedChain,
+    blocking::own_lock::{LockQuestion, LockRead},
     source_observation::{SampleScope, ScopeProof},
 };
 
@@ -14,7 +14,11 @@ use super::{
     SnapshotCompletionHeader, SnapshotDataset, SourceCompletion, SourceReadExecutionScope, SourceReadFocus,
     StateSnapshotDescription, TS,
 };
-use culprit_model::{error_detail::CollectionStop, runtime_measurement::NativeMeasurementKey, time::SourceContinuity};
+use culprit_model::{
+    error_detail::CollectionStop,
+    runtime_measurement::NativeMeasurementKey,
+    time::{ObservationBounds, SourceContinuity},
+};
 use culprit_protocol::{CollectionTarget, SourcePartition};
 
 #[cfg(test)]
@@ -84,14 +88,41 @@ impl CollectionDescription {
         if let Some((_, focus)) = self.observation.focused_blocking_result() {
             return frame.accepts_focused_blocking(focus);
         }
-        self.metadata_lock_context().is_some_and(|(_, _, context)| context.accepts_frame(frame))
+        self.own_lock_read().is_some_and(|(read, _)| read.accepts_lock_frame(frame))
     }
 
     pub fn activity_blocking_result(&self) -> Option<&ActivityBlockingFocusResult> {
         self.observation
             .focused_blocking_result()
             .map(|(_, result)| result)
-            .or_else(|| self.metadata_lock_context().map(|(_, _, context)| &context.request))
+            .or_else(|| self.own_lock_read().map(|(_, asked)| asked))
+    }
+
+    /// The engine's own read of who queues for a lock, and what it found out about the request it was asked about.
+    pub(crate) fn own_lock_read(&self) -> Option<(&crate::facts::EngineFact, &ActivityBlockingFocusResult)> {
+        let SourceObservation::Activity {
+            header: Some(ActivityCaptureHeader::SourceRead(_)), scope: Some(scope), ..
+        } = &self.observation
+        else {
+            return None;
+        };
+        Some((scope, scope.asked_lock_wait()?))
+    }
+
+    /// The read that recorded the locks of this capture. `None` if it wasn't about one request that waits.
+    pub(crate) fn lock_read(&self) -> Option<LockRead<'_>> {
+        let snapshot = self.observation.activity()?;
+        let (result, question) = match self.observation.focused_blocking_result() {
+            Some((_, result)) => (result, LockQuestion::WhoBlocksWhom),
+            None => (self.own_lock_read()?.1, LockQuestion::OwnOfEngine),
+        };
+        Some(LockRead {
+            target: &self.target,
+            bounds: ObservationBounds::new(&snapshot.observed_from, &snapshot.observed_until)?,
+            asked: &result.focus.original.key,
+            statement: result.focus.statement_identity.as_ref(),
+            question,
+        })
     }
 
     pub fn focus(&self) -> Option<&ActivityRequestFocus> {

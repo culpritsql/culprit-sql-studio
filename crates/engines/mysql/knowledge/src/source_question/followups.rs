@@ -1,12 +1,11 @@
 //! When MySQL's question about a metadata lock is due, what justifies it and what its answer says.
 use super::{MysqlAnswer, MysqlMetadataLockFocus, MysqlPrerequisite, MysqlQuestion};
-use crate::{facts::MysqlFact, metadata_locks::queue::MetadataQueueCandidate};
+use crate::facts::MysqlFact;
 use culprit_model::{Result, i18n::Message};
 use culprit_protocol::{
     CollectionTarget, DiagnosticCaptureRef, DiagnosticEvidenceRef, DiagnosticOriginalRow, ExportedRecord,
     NativeReadContext, TelemetryStream,
     activity::{ActivityLock, ActivityRequestFocus, RequestPoint, RequestSession},
-    blocking::queue::MetadataQueueEvidence,
     own_followups::{
         FollowupCapture, FollowupHost, FollowupIncident, FollowupRecord, Nomination, OwnFollowups, ReadResponse,
         RecordedAnswer, RecordedProof, StartsFrom,
@@ -138,9 +137,7 @@ where
     }
 }
 
-impl<Host: FollowupHost, Resource> RecordedAnswer<Host>
-    for MysqlAnswer<MetadataQueueEvidence<Resource, MetadataQueueCandidate>>
-{
+impl<Host: FollowupHost> RecordedAnswer<Host> for MysqlAnswer {
     fn is_valid(&self) -> bool {
         self.metadata_lock().is_valid()
     }

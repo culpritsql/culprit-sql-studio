@@ -3,13 +3,13 @@ use super::{
     IncidentJournal, Result, VerifiedRead, invalid,
 };
 use crate::facts::MysqlFact;
+pub use culprit_mysql_knowledge::source_question::MysqlAnswer;
 use culprit_mysql_knowledge::source_question::MysqlQuestion;
 use culprit_protocol::own_followups::{FreshRead, Nomination, OwnAnswers};
 
 mod metadata_locks;
 pub use metadata_locks::MetadataLockContextAnswer;
 
-pub type MysqlAnswer = culprit_mysql_knowledge::source_question::MysqlAnswer<crate::blocking::MetadataQueueEvidence>;
 pub type MysqlPrerequisite = culprit_mysql_knowledge::source_question::MysqlPrerequisite<ActivityRequestFocus>;
 
 impl OwnAnswers<IncidentJournal> for MysqlFact {

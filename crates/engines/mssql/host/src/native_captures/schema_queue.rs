@@ -79,7 +79,7 @@ async fn prove(fixture: &mut PageFixture<'_>, cancellation: &CancellationToken) 
         return Err(unexpected());
     }
     let case = &report.metadata_queue.evidence.cascades[0];
-    let MetadataQueueResource::MssqlObject(resource) = &case.resource else {
+    let NativeLockResource::Mssql(resource) = &case.resource else {
         return Err(unexpected());
     };
     if resource.associated_entity_id != object.to_string()

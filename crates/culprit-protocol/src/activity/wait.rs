@@ -20,12 +20,15 @@ pub struct ActivityWait<Native> {
     pub resources: Option<Vec<LockWait<Native>>>,
 }
 
+/// What an engine recorded about a lock that a request waits for.
 pub trait ActivityLock: Sized {
-    fn is_valid_for_lock(&self, key: &ActivityKey, lock: &LockWait<Self>) -> bool;
+    /// Whether it can stand beside this wait of this request. The host keeps the evidence of all engines in one type, so
+    /// nobody looks at the evidence that the wait itself holds.
+    fn is_valid_for_lock<Native>(&self, key: &ActivityKey, lock: &LockWait<Native>) -> bool;
 }
 
 impl ActivityLock for std::convert::Infallible {
-    fn is_valid_for_lock(&self, _: &ActivityKey, _: &LockWait<Self>) -> bool {
+    fn is_valid_for_lock<Native>(&self, _: &ActivityKey, _: &LockWait<Native>) -> bool {
         match *self {}
     }
 }

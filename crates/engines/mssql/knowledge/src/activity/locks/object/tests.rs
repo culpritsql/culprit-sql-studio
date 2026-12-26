@@ -134,3 +134,35 @@ fn changed_epoch_actor_transaction_pointer_visibility_mars_conversion_or_unknown
     idle.blockers[0].context.actor.as_mut().unwrap().transaction = None;
     assert_eq!(idle.edge(&idle.blockers[0]), NativeRelationLockEdge::Unknown);
 }
+
+#[test]
+fn a_lock_belongs_only_to_the_read_that_was_asked_who_blocks_this_statement() {
+    use crate::activity::locks::{MssqlActivityLock, MssqlBlockingSessionPoint};
+    use culprit_model::{DatabaseIdentity, EngineId, ObservationBounds};
+    use culprit_protocol::{
+        CollectionTarget,
+        blocking::own_lock::{LockQuestion, LockRead, OwnLock},
+    };
+    let object = point();
+    let statement = NativeIdentity::new("original-statement").qualified("database_id", "7");
+    let waiter = object.waiter.clone();
+    let session = MssqlBlockingSessionPoint {
+        observed_at: "2020-01-01T12:00:01Z".into(),
+        waiter: waiter.clone(),
+        owners: vec![],
+    };
+    let target = |engine| CollectionTarget::from(DatabaseIdentity::server(engine, "shop", "server.test", 1433, None));
+    let [own, foreign] = [target(crate::ID), target(EngineId::from_static("test-extension"))];
+    let fits = |lock: &MssqlActivityLock, target: &CollectionTarget, until: &str, question| {
+        let bounds = ObservationBounds::new("2020-01-01T12:00:00Z", until).unwrap();
+        lock.fits_read(&LockRead { target, bounds, asked: &waiter, statement: Some(&statement), question })
+    };
+    let late = "2020-01-01T12:00:02Z";
+    for lock in [MssqlActivityLock::Object(Box::new(object)), MssqlActivityLock::BlockingSession(Box::new(session))] {
+        assert_eq!(lock.waiter(), &waiter);
+        assert!(fits(&lock, &own, late, LockQuestion::WhoBlocksWhom));
+        assert!(!fits(&lock, &own, late, LockQuestion::OwnOfEngine));
+        assert!(!fits(&lock, &foreign, late, LockQuestion::WhoBlocksWhom));
+        assert!(!fits(&lock, &own, "2020-01-01T12:00:00.5Z", LockQuestion::WhoBlocksWhom));
+    }
+}

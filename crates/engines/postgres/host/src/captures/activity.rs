@@ -23,7 +23,5 @@ pub fn bind_postgres_activity(
 
 /// A participant that a focused read has asked for its locks as well.
 pub fn bind_locked_point(point: backend_activity::BackendPoint) -> ActivityObservation {
-    bind_backend(point, SessionNativeContext::Postgres, |lock| {
-        culprit_core::blocking::NativeLockEvidence::Postgres(Box::new(lock))
-    })
+    bind_backend(point, SessionNativeContext::Postgres, culprit_core::blocking::NativeLockEvidence::Postgres)
 }
