@@ -11,6 +11,7 @@ use culprit_protocol::{
     OutboxLimits, SourcePartition, TelemetryStream, TransactionWaitOwner,
     collector_fleet::{ActivityPolicy, DiagnosticAnalysisIssue},
 };
+use std::ops::RangeInclusive;
 
 pub(super) fn observation() -> ActivityObservation {
     let mut observation: ActivityObservation = serde_json::from_value(serde_json::json!({"key":{"session":{"id":"61","generation":"2020-01-01T05:58:00.0000000"},"request":{"id":"0","generation":"2020-01-01T05:58:01.0000000"}},"blocking_status":"known","idle":false,"scope":"request-database","state":"running","open_transactions":0,"elapsed_ms":"420000","session_counters":{},"request_counters":{},"statement":{"state":"unavailable","reason":"not-collected"}})).unwrap();
@@ -34,19 +35,22 @@ pub(super) fn pending_update(input: &DiagnosticInput, step: &str) -> DiagnosticU
             _ => None,
         })
         .collect::<Vec<_>>();
+    // Nobody analyzes a poll before it was taken.
+    let polled_at = input.source.observation.activity().map_or("", |poll| &poll.observed_until);
+    let analyzed_at = polled_at.max("2020-01-01T06:03:00Z");
     let update = observe_diagnostic_activity(
         &input.source,
         &input.parent,
         &rows,
         input.checkpoint.as_ref(),
         &ActivityPolicy::default(),
-        "2020-01-01T06:03:00Z",
+        analyzed_at,
     )
     .unwrap();
     DiagnosticUpdate {
         historical_episodes: vec![],
         step_id: digest(step.as_bytes()),
-        analyzed_at: culprit_model::UtcInstant::parse("2020-01-01T06:03:00Z").unwrap(),
+        analyzed_at: culprit_model::UtcInstant::parse(analyzed_at).unwrap(),
         revisions: update.revisions,
         checkpoint: update.checkpoint,
     }
@@ -86,11 +90,12 @@ async fn checkpoint(store: &dyn RecoveryStore<culprit_core::evidence::NativeRang
 /// One incident as two archived diagnoses saw it, and what a new disk restored of each.
 struct Restored {
     focus: DiagnosticFocusPlan,
-    /// What the complete poll said that no longer saw its request.
+    /// What the complete poll said that ended it.
     end: DiagnosticEpisode,
     open: Vec<DiagnosticEpisode>,
 }
-async fn restored_after_a_complete_empty_poll(observation: ActivityObservation) -> Restored {
+/// The incident ends with the last of these polls, which no longer see its request.
+async fn restored_after_empty_polls(observation: ActivityObservation, minutes: RangeInclusive<u32>) -> Restored {
     let root = tempfile::tempdir().unwrap();
     let (store, owner, contract, mut original) = super::eviction::remote_box(root.path()).await;
     let partition = mssql_current_work_evidence(MssqlWorkCase::Observed).0.partition;
@@ -127,11 +132,21 @@ async fn restored_after_a_complete_empty_poll(observation: ActivityObservation) 
     let restored = outbox.diagnostic_checkpoints(DIAGNOSTIC_CONTROLLER_VERSION, None, 10).await.unwrap();
     assert_eq!(restored.checkpoints[0].episodes, std::slice::from_ref(&prior));
 
-    super::eviction::activity_in_partition(&mut original, "2020-01-01T06:01:00Z", None, partition).await;
-    let input = original.next_diagnostic_input(DIAGNOSTIC_CONTROLLER_VERSION).await.unwrap().unwrap();
-    let mut update = pending_update(&input, "end");
-    assert_eq!(update.revisions.len(), 1, "the poll ends the incident");
-    let end = update.revisions.remove(0).episode;
+    let mut end = None;
+    for minute in minutes.clone() {
+        let at = format!("2020-01-01T06:{minute:02}:00Z");
+        super::eviction::activity_in_partition(&mut original, &at, None, partition.clone()).await;
+        let input = original.next_diagnostic_input(DIAGNOSTIC_CONTROLLER_VERSION).await.unwrap().unwrap();
+        let update = pending_update(&input, &at);
+        if minute == *minutes.end() {
+            let [revision] = update.revisions.as_slice() else { panic!("the poll ends the incident") };
+            end = Some(revision.episode.clone());
+        } else {
+            assert!(update.revisions.is_empty(), "after {minute} minutes it can still go on");
+            original.commit_diagnostics(input, update).await.unwrap();
+        }
+    }
+    let end = end.unwrap();
     archive_input_and_update(&mut original, &store, &owner, &contract).await;
     outbox.restore_diagnostics(checkpoint(&store).await).await.unwrap();
     let mut restored =
@@ -146,7 +161,7 @@ async fn restored_after_a_complete_empty_poll(observation: ActivityObservation) 
     Restored { focus, end, open: restored.remove(0).episodes }
 }
 #[tokio::test]
-async fn volume_loss_restores_native_episode_history_and_a_complete_empty_successor_preserves_owed_analysis() {
+async fn volume_loss_restores_native_episode_history_and_a_quiet_time_preserves_owed_analysis() {
     // The database's log limits can still be read when the request that waited for them has ended.
     let mut waits_for_the_log = observation();
     waits_for_the_log.elapsed_ms = Some(culprit_model::Counter::new(2_000));
@@ -158,7 +173,8 @@ async fn volume_loss_restores_native_episode_history_and_a_complete_empty_succes
         resources: None,
         owners: vec![],
     });
-    let restored = restored_after_a_complete_empty_poll(waits_for_the_log).await;
+    // Others can still wait for it, so it's over only when nobody has waited for 15 minutes.
+    let restored = restored_after_empty_polls(waits_for_the_log, 1..=15).await;
     let [episode] = restored.open.as_slice() else { panic!("the question is still owed") };
     assert_eq!(*episode, restored.end);
     assert_eq!(episode.analysis, DiagnosticAnalysisStatus::Pending);
@@ -166,7 +182,7 @@ async fn volume_loss_restores_native_episode_history_and_a_complete_empty_succes
 }
 #[tokio::test]
 async fn volume_loss_restores_no_question_about_a_request_that_a_complete_poll_saw_end() {
-    let restored = restored_after_a_complete_empty_poll(observation()).await;
+    let restored = restored_after_empty_polls(observation(), 1..=1).await;
     assert!(matches!(
         restored.focus,
         DiagnosticFocusPlan::Ready(focus) if matches!(focus.as_ref(), DiagnosticFocus::CurrentRequestWork { .. })
