@@ -26,6 +26,7 @@ use culprit_protocol::{
     connection::{AuthKind, ConnectionSpec},
 };
 use serde_json::{Value, json};
+use std::time::Instant;
 
 /// What the script passes. Passwords come only through the environment of this process.
 struct Settings(Value);
@@ -114,7 +115,10 @@ async fn every_declared_read_is_sent_through_its_installed_source() {
             };
             let mark = |edge: &str| format!("SELECT /* culprit cost {edge} {} {round} */ 1 AS mark", recipe.id);
             read(&marks, &mark("start")).await.unwrap();
-            let answer = Box::pin(answer(&reader, &asked, rights)).await;
+            let started = Instant::now();
+            let mut answer = Box::pin(answer(&reader, &asked, rights)).await;
+            // The server doesn't count how long a statement waits for a worker.
+            answer["elapsed_ms"] = json!(started.elapsed().as_millis() as u64);
             read(&marks, &mark("end")).await.unwrap();
             report(&recipe.id, round, answer);
         }

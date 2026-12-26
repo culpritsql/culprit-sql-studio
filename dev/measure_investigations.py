@@ -2,13 +2,18 @@
 """Measure what each SQL Server investigation costs the server, at three sizes, on a disposable server of its own.
 
 usage: python3 -B dev/measure_investigations.py OUTPUT.json [--sizes small,medium,large] [--rounds 5] [--reads ID,...] [--record]
+       ... --states calm,cpu_60,cpu_85,cpu_100,no_free_workers,query_memory_full,log_full --rounds 16 --reads ID,...
 
 The reads go through Culprit's own reader (`investigation_cost.rs` in SQL Server's host package), and the numbers are the server's own:
 an Extended Events session records each statement that Culprit sent. Nothing here judges a number: `--record` writes the worst
 ones to `measured_cost.json`, and the test beside that file holds each approval against them.
+
+With `--states` the reads are asked during one shortage after the other instead. The result has the lowest and the worst run of each
+state, and how often a read got no answer. The first run of a stage finds no page in memory and is told apart from the others.
 """
 
 import argparse
+from contextlib import contextmanager
 import json
 import os
 import platform
@@ -40,6 +45,8 @@ SIZES = {
 }
 RECORD = ROOT / "crates/engines/mssql/knowledge/src/capture_recipes/measured_cost.json"
 COMPILATION = ("mssql.focused-compiler-admission", "mssql.focused-shared-compiler-admission")
+# These ask about a request that waits for memory.
+MEMORY = ("mssql.focused-request-memory",)
 # What the server writes down: everything that Culprit's reader sends, and what this script sends again in its place.
 CULPRIT = "(sqlserver.client_app_name = N'culprit' OR sqlserver.client_hostname = N'again')"
 EVENTS = """
@@ -48,7 +55,8 @@ CREATE EVENT SESSION measured ON SERVER {events}
  ADD TARGET package0.event_file(SET filename = N'/var/opt/mssql/log/{name}.xel', max_file_size = 200)
  WITH (MAX_MEMORY = 16 MB, EVENT_RETENTION_MODE = ALLOW_SINGLE_EVENT_LOSS, MAX_DISPATCH_LATENCY = 1 SECONDS);
 ALTER EVENT SESSION measured ON SERVER STATE = START;"""
-ALWAYS = ("sqlserver.rpc_completed", "sqlserver.sql_batch_completed", "sqlserver.sort_warning", "sqlserver.hash_warning", "sqlserver.attention")
+ALWAYS = ("sqlserver.rpc_completed", "sqlserver.sql_batch_completed", "sqlserver.sort_warning", "sqlserver.hash_warning", "sqlserver.attention",
+          "sqlserver.transaction_log")
 # A showplan of each statement and each lock on a table cost too much to be there while the cost is measured.
 DETAIL = ("sqlserver.query_post_execution_showplan",)
 LOCKS = " AND resource_type = 5 AND mode > 1 AND database_id = {database} AND object_id > 1000"
@@ -57,7 +65,8 @@ READ_EVENTS = """SET NOCOUNT ON;
 SELECT REPLACE(REPLACE(IIF(plan_at = 0, line, STUFF(line, plan_at, CHARINDEX(N'</data>', line, plan_at) - plan_at, N'')), CHAR(10), N'&#10;'), CHAR(13), N'')
 FROM (SELECT event_data AS line, CHARINDEX(N'<data name="showplan_xml"', event_data) AS plan_at
       FROM sys.fn_xe_file_target_read_file(N'/var/opt/mssql/log/{name}*.xel', NULL, NULL, NULL)) events"""
-NUMBERS = ("cpu_time", "duration", "logical_reads", "physical_reads", "writes", "row_count", "dop", "object_id")
+NUMBERS = ("cpu_time", "duration", "logical_reads", "physical_reads", "writes", "row_count", "dop", "object_id", "log_record_size", "database_id")
+TEMPDB = 2
 
 
 def parsed(line):
@@ -71,6 +80,8 @@ def parsed(line):
             **{name: int(values.get(name) or 0) for name in NUMBERS}}
 
 
+# As long as a statement of an investigation may take.
+STATEMENT_SECONDS = "4"
 # What the reader sets on each of its sessions.
 SETTINGS = "SET LOCK_TIMEOUT 2000; SET DEADLOCK_PRIORITY LOW; SET TRANSACTION ISOLATION LEVEL READ UNCOMMITTED;"
 
@@ -110,7 +121,7 @@ class Server:
     def sql(self, text, *, database="master", check=True, variables=None, timeout=3600, host="measuring", exactly=False):
         given = [argument for name, value in (variables or {}).items() for argument in ("-v", f"{name}={value}")]
         done = subprocess.run(["docker", "exec", "-i", "-e", "SQLCMDPASSWORD", self.name, "/opt/mssql-tools18/bin/sqlcmd", "-C",
-                               "-S", "localhost", "-U", "sa", "-H", host, "-d", database, "-l", "5", "-y", "0", *(["-I", "-x"] if exactly else ["-b", *given])],
+                               "-S", "localhost", "-U", "sa", "-H", host, "-d", database, "-l", "30", "-y", "0", *(["-I", "-x", "-t", STATEMENT_SECONDS] if exactly else ["-b", *given])],
                               input=text, capture_output=True, text=True, timeout=timeout,
                               env={**os.environ, "SQLCMDPASSWORD": self.password})
         if done.returncode and check:
@@ -120,6 +131,19 @@ class Server:
 
     def value(self, text, **options):
         return self.sql(f"SET NOCOUNT ON; {text}", **options).strip()
+
+    def processor_seconds(self):
+        """What the whole container has used so far."""
+        said = subprocess.run(["docker", "exec", self.name, "cat", "/sys/fs/cgroup/cpu.stat"], check=True, capture_output=True, text=True).stdout
+        return int(re.search(r"^usage_usec (\d+)", said, re.M)[1]) / 1e6
+
+    @contextmanager
+    def processors(self, seen):
+        """How busy the server's processors are until the block ends, in percent of all that it has."""
+        count = int(self.value("SELECT cpu_count FROM sys.dm_os_sys_info"))
+        before, started = self.processor_seconds(), time.monotonic()
+        yield
+        seen["cpu_percent"] = round(100 * (self.processor_seconds() - before) / (time.monotonic() - started) / count)
 
     def prepare(self):
         """The measured database, a login for the marks, and one that has rights in this database only."""
@@ -259,6 +283,109 @@ def incident():
     ]
 
 
+def large_grants():
+    """So many statements that want as much query memory as one may have that some of them wait."""
+    return incident()[1]
+
+
+def small_grants():
+    """Statements with a grant so small that it comes from a queue of its own. They keep it, because they wait for a lock."""
+    return ("measured small grant", 30, "once", "SELECT b.id, l.value FROM app.big b JOIN app.locked l WITH (ROWLOCK) ON l.id = b.grp + 1 "
+                                                "WHERE b.id <= 1000 ORDER BY b.filler, b.id OPTION (MIN_GRANT_PERCENT = 1, MAXDOP 1)")
+
+
+def paced():
+    """Requests that work for 100 ms and then pause for as long as `pace` says."""
+    return ("measured pace", 4, "loop", "SET NOCOUNT ON; DECLARE @k int = 0, @rows int, @until datetime2, @pause varchar(12); WHILE @k >= 0 BEGIN "
+            "SET @until = DATEADD(ms, 100, SYSUTCDATETIME()); WHILE SYSUTCDATETIME() < @until BEGIN SET @k = (@k + 1) % 100000; "
+            "SELECT @rows = COUNT(*) FROM app.big WHERE id BETWEEN @k AND @k + 200; END; "
+            "SELECT @pause = pause FROM tempdb.dbo.measured_pace; IF @pause > '00:00:00.000' WAITFOR DELAY @pause; END")
+
+
+def endless():
+    """The request that keeps one processor busy with a single statement. SQL Server knows a plan only after its first complete run."""
+    text = "SELECT COUNT_BIG(*) FROM app.big a CROSS JOIN app.big b WHERE a.id <= @upto AND (a.id ^ b.id) % 7 = 3 OPTION (MAXDOP 1)"
+    return ("measured work", 1, "loop", "; ".join(f"EXEC sys.sp_executesql N'{text}', N'@upto int', {upto}" for upto in (1, 2147483647)))
+
+
+def pace(server, percent=None):
+    """Keep the processors this busy, or let them rest. For 100 percent nobody pauses, and the server takes what the computer gives it."""
+    pause = {None: 999, 100: 0}.get(percent, 200)
+    for _ in range(20):
+        server.sql(f"UPDATE tempdb.dbo.measured_pace SET pause = '00:00:00.{pause:03}'")
+        time.sleep(1)
+        with server.processors(seen := {}):
+            time.sleep(4)
+        busy = seen["cpu_percent"]
+        if percent in (None, 100) or abs(busy - percent) <= 3:
+            return
+        pause = min(999, max(0, round((100 + pause) * busy / percent - 100)))
+    raise RuntimeError(f"the processors are {busy} percent busy and not {percent}")
+
+
+def workers(limit):
+    return ("EXEC sys.sp_configure N'show advanced options', 1; RECONFIGURE WITH OVERRIDE; "
+            f"EXEC sys.sp_configure N'max worker threads', {limit}; RECONFIGURE WITH OVERRIDE;")
+
+
+FILL = "UPDATE app.fill SET text = REPLICATE(CHAR(65 + @k % 26), 7000)"
+# How often the reads are compiled again while the log is full.
+FIRSTS = 5
+# The server renews the statistics of a system table with the next statement that is compiled for it, once enough of its rows have changed.
+STATISTICS_DUE = """SET NOCOUNT ON; DECLARE @k int = 0, @sql nvarchar(max);
+WHILE @k < 1500 BEGIN SET @k += 1; SET @sql = CONCAT(N'CREATE TABLE app.passing_', @k, N'(id int PRIMARY KEY, a int NOT NULL DEFAULT 1, b int NOT NULL DEFAULT 2, c int UNIQUE);
+ DROP TABLE app.passing_', @k, N';'); EXEC (@sql); END;"""
+STATES = ("calm", "statistics_due", "cpu_60", "cpu_85", "cpu_100", "no_free_workers", "query_memory_full", "log_full")
+
+
+@contextmanager
+def shortage(server, program, state):
+    """One state of the server until the block ends. A full log stays full until the oldest transaction ends, so it comes last."""
+    if state.startswith("cpu_"):
+        with Load(server, program, [endless()]):
+            pace(server, int(state[4:]))
+            yield
+        pace(server)
+    elif state == "no_free_workers":
+        # Some never give their worker back, as in a chain of locks. The others give the next one a turn.
+        held = ("measured held", 60, "once", "UPDATE app.locked SET value = @n WHERE id = 1")
+        turns = ("measured turns", 150, "loop", "WAITFOR DELAY '00:00:00.200'")
+        server.sql(workers(128))
+        try:
+            with Load(server, program, [held, turns]):
+                yield
+        finally:
+            server.sql(workers(0))
+    elif state == "query_memory_full":
+        with Load(server, program, [large_grants(), small_grants()]):
+            time.sleep(10)
+            yield
+    elif state == "statistics_due":
+        server.sql(STATISTICS_DUE, database="measured")
+        yield
+    elif state == "log_full":
+        server.sql(STATISTICS_DUE, database="measured")
+        size = server.value("SELECT size * 8 FROM sys.database_files WHERE type = 1", database="measured")
+        limit = "ALTER DATABASE measured MODIFY FILE (NAME = N'measured_log', MAXSIZE = {});"
+        server.sql(limit.format(f"{size}KB"))
+        writes = ("measured writes", 8, "loop", f"SET NOCOUNT ON; DECLARE @k int = 0; WHILE @k < 100000 BEGIN SET @k += 1; BEGIN TRY {FILL} "
+                                                "WHERE id = @n; END TRY BEGIN CATCH WAITFOR DELAY '00:00:00.050'; END CATCH; END")
+        try:
+            with Load(server, program, [writes]):
+                until = time.monotonic() + 600
+                while server.sql(f"DECLARE @k int = 0; {FILL};", database="measured", check=False) is not None:
+                    if time.monotonic() > until:
+                        raise TimeoutError("the log has still room")
+                    time.sleep(2)
+                yield
+        finally:
+            # A full log refuses every other change of its database until it has a second file.
+            server.sql("ALTER DATABASE measured ADD LOG FILE (NAME = N'measured_room', FILENAME = N'/var/opt/mssql/data/measured_room.ldf', SIZE = 64MB);")
+            server.sql(limit.format("UNLIMITED"))
+    else:
+        yield
+
+
 def compilations():
     """Statements that take so much memory to compile that SQL Server lets only one of them go on at a time."""
     joins = " ".join(f"JOIN app.table_{n} t{n} ON t{n}.customer = t1.customer AND t{n}.state = t{n - 1}.state" for n in range(2, 60))
@@ -280,10 +407,14 @@ FROM sys.fulltext_indexes f JOIN sys.tables t ON t.object_id = f.object_id ORDER
     return {**json.loads(found), "full_text": json.loads(searched) if searched else None}
 
 
+# Query Store can't write while the log is full. What it wrote before still counts.
+FLUSH = "BEGIN TRY EXEC sys.sp_query_store_flush_db; END TRY BEGIN CATCH END CATCH;"
+
+
 def window(server):
     """The finished interval of Query Store with the most rows, or nothing yet. The history read takes one interval at a time."""
     edge = lambda time: f"CONVERT(varchar(19), SWITCHOFFSET({time}, '+00:00'), 126), 'Z'"
-    return server.value(f"""EXEC sys.sp_query_store_flush_db; SELECT TOP (1) CONCAT({edge("i.start_time")}, ' ', {edge("i.end_time")})
+    return server.value(f"""{FLUSH} SELECT TOP (1) CONCAT({edge("i.start_time")}, ' ', {edge("i.end_time")})
 FROM sys.query_store_runtime_stats_interval i JOIN sys.query_store_runtime_stats r ON r.runtime_stats_interval_id = i.runtime_stats_interval_id
 WHERE i.end_time <= SYSDATETIMEOFFSET() GROUP BY i.start_time, i.end_time ORDER BY COUNT(*) DESC""", database="measured").split()
 
@@ -329,23 +460,53 @@ WHILE @@FETCH_STATUS = 0 BEGIN SET @sql = CONCAT(N'DBCC FREEPROCCACHE(', CONVERT
 WORK = """SELECT CONCAT(ISNULL(SUM(s.execution_count), 0), ' ', ISNULL(SUM(s.total_worker_time), 0), ' ', ISNULL(SUM(s.total_elapsed_time), 0))
 FROM sys.dm_exec_query_stats s CROSS APPLY sys.dm_exec_sql_text(s.sql_handle) t WHERE t.text LIKE N'%app.big WHERE id BETWEEN%' AND t.text NOT LIKE N'%dm_exec%'
  AND SUBSTRING(t.text, s.statement_start_offset / 2 + 1, 20) LIKE N'SELECT @rows%'"""
-WATCH = """SET NOCOUNT ON; DROP TABLE IF EXISTS tempdb.dbo.measured_blocked; CREATE TABLE tempdb.dbo.measured_blocked(waited nvarchar(60), looks int);
+BLOCKED = """SET NOCOUNT ON; DROP TABLE IF EXISTS tempdb.dbo.measured_blocked; CREATE TABLE tempdb.dbo.measured_blocked(waited nvarchar(60), looks int);
 DROP TABLE IF EXISTS tempdb.dbo.measured_stop; DECLARE @looks int = 0;
 WHILE OBJECT_ID(N'tempdb.dbo.measured_stop') IS NULL BEGIN SET @looks += 1;
  INSERT tempdb.dbo.measured_blocked SELECT w.wait_type, 1 FROM sys.dm_os_waiting_tasks w JOIN sys.dm_exec_sessions s ON s.session_id = w.blocking_session_id
   WHERE s.program_name = N'culprit' AND w.session_id <> w.blocking_session_id; WAITFOR DELAY '00:00:00.100'; END;
 SELECT CONCAT(@looks, ' ', (SELECT COUNT(*) FROM tempdb.dbo.measured_blocked), ' ', (SELECT STRING_AGG(waited, ',') FROM (SELECT DISTINCT waited FROM tempdb.dbo.measured_blocked) d))"""
+# What was short, as the lowest and the highest number of all looks.
+SHORT = """SET NOCOUNT ON; DROP TABLE IF EXISTS tempdb.dbo.measured_stop;
+DECLARE @seen TABLE(workers int, waiting_for_worker int, ready_to_run int, waiting_for_memory int, log_percent real);
+WHILE OBJECT_ID(N'tempdb.dbo.measured_stop') IS NULL BEGIN
+ INSERT @seen SELECT SUM(current_workers_count), SUM(work_queue_count), SUM(runnable_tasks_count), (SELECT SUM(waiter_count) FROM sys.dm_exec_query_resource_semaphores),
+  (SELECT used_log_space_in_percent FROM sys.dm_db_log_space_usage) FROM sys.dm_os_schedulers WHERE status = N'VISIBLE ONLINE';
+ WAITFOR DELAY '00:00:00.250'; END;
+SELECT CONCAT('{"looks":', COUNT(*), ',"workers":[', MIN(workers), ',', MAX(workers), '],"waiting_for_worker":[', MIN(waiting_for_worker), ',', MAX(waiting_for_worker),
+ '],"ready_to_run":[', MIN(ready_to_run), ',', MAX(ready_to_run), '],"waiting_for_memory":[', MIN(waiting_for_memory), ',', MAX(waiting_for_memory),
+ '],"log_percent":[', CONVERT(int, MIN(log_percent)), ',', CONVERT(int, MAX(log_percent)), ']}') FROM @seen"""
 
 
-# The largest grant that each statement of Culprit got, and what the optimizer thinks that the statement costs, by the name
-# that Culprit gives its text. SQL Server lets only small and cheap statements pass the queue of a memory incident.
-GRANTS = """SET QUOTED_IDENTIFIER ON; SELECT CONCAT(template, ' ', MAX(max_grant_kb), ' ', MAX(max_used_grant_kb), ' ', MAX(max_spills), ' ',
- MAX(TRY_CONVERT(xml, p.query_plan).value('declare default element namespace "http://schemas.microsoft.com/sqlserver/2004/07/showplan";
-  max(//StmtSimple/@StatementSubTreeCost)', 'float')))
+class Watch:
+    """A session that looks at the server again and again until the block ends. It has its worker from the start."""
+
+    def __init__(self, server, sql):
+        self.server, self.sql = server, sql
+
+    def __enter__(self):
+        self.process = subprocess.Popen(["docker", "exec", "-i", "-e", "SQLCMDPASSWORD", self.server.name, "/opt/mssql-tools18/bin/sqlcmd", "-C", "-S",
+                                         "localhost", "-U", "sa", "-d", "measured", "-l", "30", "-y", "0"], stdin=subprocess.PIPE, stdout=subprocess.PIPE, text=True,
+                                        env={**os.environ, "SQLCMDPASSWORD": self.server.password})
+        self.process.stdin.write(self.sql)
+        self.process.stdin.close()
+        return self
+
+    def __exit__(self, *_):
+        self.server.sql("IF OBJECT_ID(N'tempdb.dbo.measured_stop') IS NULL SELECT 1 AS stop INTO tempdb.dbo.measured_stop")
+        self.said = self.process.stdout.read().strip()
+        self.process.wait()
+
+
+# What the server keeps of each statement of Culprit, by the name that Culprit gives its text: its grant, what it would have liked, its
+# processors, and what the optimizer thinks that it costs. SQL Server lets only small and cheap statements pass the queue of a memory incident.
+KEPT = """SET QUOTED_IDENTIFIER ON; SELECT CONCAT(template, ' ', MAX(max_grant_kb), ' ', MAX(max_used_grant_kb), ' ', MAX(max_spills), ' ',
+ ISNULL(MAX(TRY_CONVERT(xml, p.query_plan).value('declare default element namespace "http://schemas.microsoft.com/sqlserver/2004/07/showplan";
+  max(//StmtSimple/@StatementSubTreeCost)', 'float')), 0), ' ', MAX(max_ideal_grant_kb), ' ', MAX(max_dop))
 FROM sys.dm_exec_query_stats s CROSS APPLY sys.dm_exec_sql_text(s.sql_handle) t
 CROSS APPLY (SELECT CHARINDEX(N'culprit:template:', t.text) AS at) found CROSS APPLY (SELECT SUBSTRING(t.text, at + 17, 64) AS template) named
 OUTER APPLY sys.dm_exec_text_query_plan(s.plan_handle, s.statement_start_offset, s.statement_end_offset) p
-WHERE at > 0 AND template NOT LIKE N'%[^0-9a-f]%' AND s.max_grant_kb > 0 GROUP BY template"""
+WHERE at > 0 AND template NOT LIKE N'%[^0-9a-f]%' GROUP BY template"""
 
 
 def work_per_statement(server, before):
@@ -353,14 +514,19 @@ def work_per_statement(server, before):
     return {"statements": count, "cpu_us": round(cpu / max(count, 1), 1), "elapsed_us": round(elapsed / max(count, 1), 1)}
 
 
-def summary(events, answers, tables, grants):
-    """One read at one size: its worst run of each number, and what its rounds answered."""
-    runs = []
-    for events_of_run in events:
-        sent = [event for event in events_of_run if event["event"] in ("rpc_completed", "sql_batch_completed")]
-        runs.append({"statements": len(sent), **{field: sum(event[field] for event in sent)
-                                                 for field in ("cpu_time", "duration", "logical_reads", "physical_reads", "writes")},
-                     "slowest_us": max((event["duration"] for event in sent), default=0)})
+def used_by(events):
+    """What one run of a read used, over all of its statements."""
+    sent = [event for event in events if event["event"] in ("rpc_completed", "sql_batch_completed")]
+    logged = lambda tempdb: sum(event["log_record_size"] for event in events
+                                if event["event"] == "transaction_log" and (event["database_id"] == TEMPDB) == tempdb)
+    return {"statements": len(sent), **{field: sum(event[field] for event in sent)
+                                        for field in ("cpu_time", "duration", "logical_reads", "physical_reads", "writes")},
+            "slowest_us": max((event["duration"] for event in sent), default=0), "log_bytes": logged(False), "tempdb_log_bytes": logged(True),
+            "failed": any(event["event"] == "attention" or event["error"] for event in events)}
+
+
+def summary(events, answers, tables, kept):
+    """One read in one stage: what each run used, and what it answered."""
     worst = max(events, key=lambda run: sum(event["cpu_time"] for event in run), default=[])
     kinds = [event["event"] for events_of_run in events for event in events_of_run]
     plans = [event for events_of_run in events for event in events_of_run if event["event"] == "query_post_execution_showplan"]
@@ -368,37 +534,74 @@ def summary(events, answers, tables, grants):
              if event["event"] == "lock_acquired" and str(event["object_id"]) in tables]
     texts = {template[1]: re.sub(r"\s+", " ", re.sub(r"/\*.*?\*/|exec sp_executesql stmt=N'", "", event["text"]))[:110]
              for events_of_run in events for event in events_of_run if (template := re.search(r"culprit:template:(\w{64})", event["text"]))}
-    granted = [[text, *grants[template]] for template, text in texts.items() if grants.get(template, [0])[0]]
     refused = sorted({event["error"] for events_of_run in events for event in events_of_run if event["error"]})
-    return {"runs": runs, "server_errors": refused, "spills": kinds.count("sort_warning") + kinds.count("hash_warning"), "gave_up": kinds.count("attention"),
-            "grants": granted,
-            "dop": max((event["dop"] for event in plans), default=None),
-            "query_hashes": sorted({event["query_hash"] for event in plans}), "table_locks": sorted({(event["mode"], event["object_id"]) for event in locks}),
+    return {"runs": [used_by(run) for run in events], "server_errors": refused, "spills": kinds.count("sort_warning") + kinds.count("hash_warning"),
+            "gave_up": kinds.count("attention"), "templates": sorted(texts),
+            "grants": [[text, *kept[template]] for template, text in texts.items() if kept.get(template, [0])[0]],
+            # The server keeps no statistics of a very cheap statement. Its plan is only recorded in the stage with the details.
+            "workers": max([*(round(kept[template][5]) for template in texts if template in kept), *(max(plan["dop"], 1) for plan in plans)], default=None),
+            "plans": len(plans),
+            "table_locks": sorted({(event["mode"], event["object_id"]) for event in locks}),
             "statements_of_worst": [[re.sub(r"\s+", " ", re.sub(r"/\*.*?\*/|exec sp_executesql stmt=N'", "", event["text"]))[:110], event["cpu_time"], event["duration"],
                                      event["logical_reads"], event["row_count"]] for event in worst if event["event"].endswith("_completed")],
             "answers": [{**answer, "metrics": None, "bytes": sum(int(sent["charged_value_bytes"]) for sent in (answer.get("metrics") or {}).get("templates", []))}
                         for answer in answers]}
 
 
+def was_refused(answer):
+    """Whether the read's own check of the load stopped it."""
+    return bool((answer.get("error") or {}).get("pressure"))
+
+
 def worst(stages):
     """The dearest run of one read at one size, or nothing if it was never sent. A showplan costs time, so the stage that
     records them says nothing about time."""
-    timed = [stages[name] for name in ("quiet", "beside", "busy", "again") if name in stages]
-    seen = timed + [stages["detail"]] if "detail" in stages else timed
-    runs = [run for stage in timed for run in stage["runs"] if run["statements"]]
+    timed = [stage for name, stage in stages.items() if name != "detail" and not name.startswith("rights_")]
+    seen = [*timed, *([stages["detail"]] if "detail" in stages else [])]
+    # The first run of a stage compiles its statements and reads its pages again. If a column has no statistics yet, the server creates them
+    # then, and that is written to the log.
+    cold = [run for stage in timed for run in stage["runs"][:1] if run["statements"]]
+    warm = [run for stage in timed for run in stage["runs"][1:] if run["statements"]]
+    runs = cold + warm
     if not runs:
         return None
-    most = lambda field: max(run[field] for run in runs)
+    most = lambda field, of=runs: max((run[field] for run in of), default=0)
     grants = [grant for stage in seen for grant in stage["grants"]]
-    asked = [answer for stage in timed for answer in stage["answers"] if "not_asked" not in answer]
-    let_in = [answer for answer in asked if not (answer.get("error") or {}).get("pressure")]
+    calm = [answer for name, stage in stages.items() if name in ("quiet", "beside", "busy", "calm") for answer in stage["answers"]]
+    let_in = [answer for answer in calm if "not_asked" not in answer and not was_refused(answer)]
+    used = [stage["workers"] for stage in seen if stage["workers"] is not None]
+    # Without the plans of all statements nobody knows whether one of them ran in parallel.
+    all_plans = bool(stages.get("detail", {"plans": 0})["plans"])
     return {"statements": most("statements"), "cpu_ms": round(most("cpu_time") / 1000), "duration_ms": round(most("duration") / 1000),
-            "logical_reads": most("logical_reads"), "bytes": max(answer["bytes"] for answer in asked),
-            "grant_kb": round(max((grant[1] for grant in grants), default=0)), "price": round(max((grant[4] for grant in grants), default=0), 3),
+            "logical_reads": most("logical_reads"), "physical_reads": most("physical_reads", warm), "cold_physical_reads": most("physical_reads", cold),
+            "log_bytes": most("log_bytes", warm), "cold_log_bytes": most("log_bytes", cold), "tempdb_log_bytes": most("tempdb_log_bytes"),
+            "bytes": max((answer["bytes"] for answer in calm if "bytes" in answer), default=0),
+            "grant_kb": round(max((grant[1] for grant in grants), default=0)), "asked_grant_kb": round(max((grant[5] for grant in grants), default=0)),
+            "price": round(max((grant[4] for grant in grants), default=0), 3),
             "spills": sum(stage["spills"] for stage in seen) + round(max((grant[3] for grant in grants), default=0)),
-            "tempdb_kb": stages["detail"]["tempdb_kb"] or 0, "workers": max(stages["detail"]["dop"] or 1, 1),
-            "locks_application_tables": bool(stages["detail"]["table_locks"]),
+            "tempdb_kb": max((stage["tempdb_kb"] or 0 for stage in seen), default=0), "workers": max(used) if used and all_plans else None,
+            "locks_application_tables": any(stage["table_locks"] for stage in seen),
             "answered": bool(let_in) and not any(answer.get("error") or answer.get("stopped") for answer in let_in)}
+
+
+def told(stage):
+    """One read in one state: how often it was asked and had no answer, its first run, and the lowest and the worst of the others."""
+    asked = [answer for answer in stage["answers"] if "not_asked" not in answer]
+    runs = [run for run in stage["runs"] if run["statements"]]
+    refused = sum(map(was_refused, asked))
+    lost = sum(bool(answer.get("error") or answer.get("stopped")) for answer in asked) - refused if asked else sum(run["failed"] for run in runs)
+    fields = {"cpu_ms": ("cpu_time", 1000), "duration_ms": ("duration", 1000), "logical_reads": ("logical_reads", 1), "physical_reads": ("physical_reads", 1),
+              "log_bytes": ("log_bytes", 1), "tempdb_log_bytes": ("tempdb_log_bytes", 1)}
+    of = lambda pick, some: {name: round(pick(run[field] for run in some) / unit, 1) for name, (field, unit) in fields.items()} if some else None
+    answered = [answer["elapsed_ms"] for answer in asked if "elapsed_ms" in answer and not answer.get("error") and not answer.get("stopped")]
+    return {"asked": len(asked) or len(runs), "stopped_by_its_check": refused, "no_answer": lost, "not_asked": len(stage["answers"]) - len(asked),
+            "without_a_row": sum(answer.get("rows") == 0 and not answer.get("error") and not answer.get("stopped") for answer in asked),
+            "first": of(max, runs[:1]), "lowest": of(min, runs[1:]), "worst": of(max, runs[1:]), "answered_after_ms": [min(answered), max(answered)] if answered else None,
+            "grant_kb": round(max((grant[1] for grant in stage["grants"]), default=0)), "asked_grant_kb": round(max((grant[5] for grant in stage["grants"]), default=0)),
+            "workers": stage["workers"], "tempdb_kb": stage["tempdb_kb"], "cpu_percent": stage["cpu_percent"],
+            "why": sorted({*stage["server_errors"], *((answer.get("error") or {}).get("message") or str(answer["stopped"]) for answer in asked
+                                                      if answer.get("error") or answer.get("stopped")),
+                           *(answer["not_asked"] for answer in stage["answers"] if "not_asked" in answer)})}
 
 
 def record(result):
@@ -408,82 +611,133 @@ def record(result):
     for size, measured in result["sizes"].items():
         for read, stages in measured["reads"].items():
             if cost := worst(stages):
-                kept["reads"].setdefault(read, {}).setdefault("sizes", {})[size] = cost
+                entry = kept["reads"].setdefault(read, {})
+                entry.pop("not_measured", None)
+                entry.setdefault("sizes", {})[size] = cost
+            busy = [told(stages[state]) for state in ("cpu_85", "cpu_100") if state in stages]
+            if busy and all(state["worst"] for state in busy):
+                entry["at_high_cpu"] = {"server_cpu_percent": min(state["cpu_percent"] for state in busy),
+                                        "cpu_ms": round(max(max(state["first"]["cpu_ms"], state["worst"]["cpu_ms"]) for state in busy))}
     lines = [f'  {json.dumps(read)}: {json.dumps(kept["reads"][read])}' for read in sorted(kept["reads"])]
     head = "".join(f"{json.dumps(name)}: {json.dumps(kept[name])}, " for name in ("server", "measured_on", "emulated_cpu"))
     RECORD.write_text("{" + head + '"reads": {\n' + ",\n".join(lines) + "\n}}\n")
 
 
-def tempdb_kb(server, hashes):
+def tempdb_kb(server, templates):
     """The most tempdb that one of these statements ever used, as Query Store saw it."""
-    listed = ", ".join(f"CONVERT(binary(8), CONVERT(bigint, CONVERT(decimal(20), {value}) - IIF({value} > 9223372036854775807, 18446744073709551616, 0)))"
-                       for value in hashes if value.isdigit() and value != "0")
-    if not listed:
+    if not templates:
         return None
-    most = server.value(f"""EXEC sys.sp_query_store_flush_db; SELECT MAX(r.max_tempdb_space_used) * 8 FROM sys.query_store_query q
-JOIN sys.query_store_plan p ON p.query_id = q.query_id JOIN sys.query_store_runtime_stats r ON r.plan_id = p.plan_id WHERE q.query_hash IN ({listed})""",
+    named = " OR ".join(f"t.text LIKE N'%culprit:template:{template}%'" for template in templates)
+    most = server.value(f"""{FLUSH} SELECT MAX(r.max_tempdb_space_used) * 8 FROM sys.query_store_query q
+JOIN sys.query_store_plan p ON p.query_id = q.query_id JOIN sys.query_store_runtime_stats r ON r.plan_id = p.plan_id
+WHERE q.query_hash IN (SELECT s.query_hash FROM sys.dm_exec_query_stats s CROSS APPLY sys.dm_exec_sql_text(s.sql_handle) t WHERE {named})""",
                         database="measured")
     return int(most) if most.isdigit() else None
 
 
-def measure(server, harness, program, size, reads, rounds, measured_rights, keep):
-    """All stages of one size. `keep` gets what is known after each of them, for a run that is stopped."""
-    ordinary = {read: read not in COMPILATION for read in reads}
-    compiling = {read: read in COMPILATION for read in reads}
-    found, sent = {}, {}
+class Stages:
+    """Sends the reads in one stage after the other. `found` has what each of them cost there, and `keep` gets it after each stage, for a
+    run that is stopped."""
 
-    def stage(name, chosen, count, detail=False, login="sa"):
+    def __init__(self, server, harness, keep):
+        self.server, self.harness, self.keep, self.found, self.sent = server, harness, keep, {}, {}
+
+    def run(self, name, chosen, rounds, *, detail=False, login="sa", past_the_check=False):
+        """Send the chosen reads through Culprit, or what they sent before once more, past the check that stops them on a busy server."""
         if not any(chosen.values()):
             return
+        server = self.server
         forget_culprit(server)
         file = f"measured_{name}_{secrets.token_hex(3)}"
         server.record(file, detail)
-        answers = again(server, sent, count) or [] if name == "again" else send(server, harness, chosen, count, login)
+        with server.processors(busy := {}):
+            answers = again(server, {read: self.sent[read] for read in chosen}, rounds) or [] if past_the_check else send(server, self.harness, chosen, rounds, login)
         events = server.recorded(file)
-        grants = {row[0]: [float(number) for number in row[1:]] for row in map(str.split, server.value(GRANTS).splitlines())}
-        if name == "beside":
-            for (read, _), own in events.items():
-                sent[read] = [as_sent(event["text"]) for event in own if event["event"] == "rpc_completed"]
+        kept = {row[0]: [float(number) for number in row[1:]] for row in map(str.split, server.value(KEPT).splitlines())}
         for read in (read for read, wanted in chosen.items() if wanted):
             own = [events[key] for key in sorted(events) if key[0] == read]
-            found.setdefault(read, {})[name] = summary(own, [row["answer"] for row in answers if row["read"] == read], server.tables, grants)
-        keep({"reads": found})
-        print(f"  {name}: {sum(len(events[key]) for key in events)} events of {len(events)} runs", flush=True)
+            stage = summary(own, [row["answer"] for row in answers if row["read"] == read], server.tables, kept)
+            self.found.setdefault(read, {})[name] = {**stage, **busy, "tempdb_kb": tempdb_kb(server, stage["templates"])}
+        self.keep({"reads": self.found})
+        print(f"  {name}: {sum(len(events[key]) for key in events)} events of {len(events)} runs, processors {busy['cpu_percent']} percent busy", flush=True)
+        return events
 
+    def remember(self, events):
+        for (read, _), own in (events or {}).items():
+            self.sent[read] = [as_sent(event["text"]) for event in own if event["event"] == "rpc_completed"]
+
+    def refused(self, name):
+        """The reads that their own check of the load stopped in this stage, and that can be sent again."""
+        return {read: True for read, stages in self.found.items()
+                if read in self.sent and any(map(was_refused, stages.get(name, {"answers": []})["answers"]))}
+
+
+def measure(server, harness, program, size, reads, rounds, measured_rights, keep):
+    """All stages of one size."""
+    ordinary = {read: read not in COMPILATION for read in reads}
+    compiling = {read: read in COMPILATION for read in reads}
+    stages = Stages(server, harness, keep)
     with Load(server, program, [("measured idle", size["sessions"], "idle", "SELECT 1")]):
-        stage("quiet", ordinary, rounds)
+        stages.run("quiet", ordinary, rounds)
         if measured_rights:
-            stage("rights_quiet", ordinary, 1, login="reader")
+            stages.run("rights_quiet", ordinary, 1, login="reader")
         with Load(server, program, light(size)):
-            stage("beside", ordinary, rounds)
+            stages.remember(stages.run("beside", ordinary, rounds))
         with Load(server, program, light(size) + incident()):
             before = server.value(WORK)
             time.sleep(30)
             alone, before = work_per_statement(server, before), server.value(WORK)
-            watch = subprocess.Popen(["docker", "exec", "-i", "-e", "SQLCMDPASSWORD", server.name, "/opt/mssql-tools18/bin/sqlcmd", "-C", "-S",
-                                      "localhost", "-U", "sa", "-y", "0"], stdin=subprocess.PIPE, stdout=subprocess.PIPE, text=True,
-                                     env={**os.environ, "SQLCMDPASSWORD": server.password})
-            watch.stdin.write(WATCH)
-            watch.stdin.close()
-            stage("busy", ordinary, rounds)
-            server.sql("SELECT 1 AS stop INTO tempdb.dbo.measured_stop")
-            workload = {"alone": alone, "beside_culprit": work_per_statement(server, before), "waited_for_culprit": watch.stdout.read().strip()}
-            watch.wait()
-            stopped = [read for read, stages in found.items() if any((answer.get("error") or {}).get("pressure") for answer in stages["busy"]["answers"])]
-            sent = {read: statements for read, statements in sent.items() if read in stopped}
-            stage("again", dict.fromkeys(sent, True), rounds)
-            stage("detail", ordinary, 1, detail=True)
+            with Watch(server, BLOCKED) as watch:
+                stages.run("busy", ordinary, rounds)
+            workload = {"alone": alone, "beside_culprit": work_per_statement(server, before), "waited_for_culprit": watch.said}
+            stages.run("again", stages.refused("busy"), rounds, past_the_check=True)
+            stages.run("detail", ordinary, 1, detail=True)
             if measured_rights:
-                stage("rights_busy", ordinary, 1, login="reader")
+                stages.run("rights_busy", ordinary, 1, login="reader")
         with Load(server, program, compilations()):
-            stage("busy", compiling, rounds)
-            stage("detail", compiling, 1, detail=True)
+            stages.run("busy", compiling, rounds)
+            stages.run("detail", compiling, 1, detail=True)
             if measured_rights:
-                stage("rights_busy", compiling, 1, login="reader")
-    for stages in found.values():
-        if "detail" in stages:
-            stages["detail"]["tempdb_kb"] = tempdb_kb(server, stages["detail"]["query_hashes"])
-    return {"workload": workload, "reads": found}
+                stages.run("rights_busy", compiling, 1, login="reader")
+    return {"workload": workload, "reads": stages.found}
+
+
+def measure_states(server, harness, program, size, reads, states, rounds, keep):
+    """The reads during one shortage after the other. The sessions that they ask about stay the same all the time, so what a read sent on
+    the calm server also fits later, when its own check stops it."""
+    stages, conditions = Stages(server, harness, lambda found: keep({"conditions": conditions, **found})), {}
+    server.sql("""DROP TABLE IF EXISTS app.fill; CREATE TABLE app.fill(id int PRIMARY KEY, text char(7000) NOT NULL);
+INSERT app.fill SELECT value, 'x' FROM app.series(0, 7); CHECKPOINT; DBCC SHRINKFILE(N'measured_log', 128) WITH NO_INFOMSGS;
+IF FILE_IDEX(N'measured_room') IS NOT NULL BEGIN DBCC SHRINKFILE(N'measured_room', EMPTYFILE) WITH NO_INFOMSGS; ALTER DATABASE measured REMOVE FILE measured_room; END;
+DROP TABLE IF EXISTS tempdb.dbo.measured_pace; CREATE TABLE tempdb.dbo.measured_pace(pause varchar(12) NOT NULL);
+INSERT tempdb.dbo.measured_pace VALUES('00:00:00.999');""", database="measured")
+    blocker, waiters, _ = light(size)
+    chosen = {read: read not in MEMORY for read in reads}
+    about_memory = {read: read in MEMORY for read in reads}
+    with Load(server, program, [("measured idle", size["sessions"], "idle", "SELECT 1"), blocker, waiters, paced()]):
+        for state in states:
+            with shortage(server, program, state):
+                with Watch(server, SHORT) as watch:
+                    events = stages.run(state, chosen, rounds)
+                    if state == "calm":
+                        stages.remember(events)
+                    stages.run(f"{state}_past_the_check", stages.refused(state), rounds, past_the_check=True)
+                    if state == "query_memory_full":
+                        stages.run(state, about_memory, rounds)
+                    # Only a statement that isn't compiled yet finds out that the statistics are due and can't be written.
+                    for again_first in range(FIRSTS if state == "log_full" else 0):
+                        stages.run(f"{state}_first_{again_first + 1}", chosen, 1)
+                conditions[state] = json.loads(watch.said)
+                if state != "query_memory_full" and any(about_memory.values()):
+                    with Load(server, program, [large_grants()]):
+                        stages.run(state, about_memory, rounds)
+                if state == "calm":
+                    stages.run("detail", chosen, 1, detail=True)
+                    with Load(server, program, [large_grants()]):
+                        stages.run("detail", about_memory, 1, detail=True)
+            print(f"  {state}: {watch.said}", flush=True)
+    return {"conditions": conditions, "reads": stages.found,
+            "told": {read: {state: told(stage) for state, stage in found.items() if state != "detail"} for read, found in stages.found.items()}}
 
 
 def built(arguments):
@@ -499,12 +753,15 @@ def main():
     parser.add_argument("--sizes", default="small,medium,large")
     parser.add_argument("--rounds", type=int, default=5)
     parser.add_argument("--reads", help="only these recipes, also the regular reads of a schedule. Without it, every investigation")
+    parser.add_argument("--states", type=lambda text: text.split(","), help=f"ask the reads during these shortages instead: {', '.join(STATES)}")
     parser.add_argument("--record", action="store_true", help="write the worst numbers to the file that the approvals are held against")
     parser.add_argument("--image", default=IMAGE)
     parser.add_argument("--attach", help="a running container, with its password in CULPRIT_COST_SA_PASSWORD")
     parser.add_argument("--harness", help="the built test program of culprit-mssql-host")
     parser.add_argument("--sessions", help="the built mssql_workload example")
     chosen = parser.parse_args()
+    if chosen.states and (unknown := set(chosen.states) - set(STATES)):
+        parser.error(f"no such state: {', '.join(sorted(unknown))}")
     resource.setrlimit(resource.RLIMIT_NOFILE, (4096, resource.getrlimit(resource.RLIMIT_NOFILE)[1]))
     harness = chosen.harness or built(["test", "--locked", "-p", "culprit-mssql-host", "--lib", "--no-run"])
     program = chosen.sessions or built(["build", "--locked", "-p", "culprit-mssql-provider", "--example", "mssql_workload"])
@@ -528,7 +785,12 @@ def main():
             print(f"{name}: growing", flush=True)
             server.grow(SIZES[name])
             print(f"{name}: grown in {time.monotonic() - started:.0f} s", flush=True)
-            keep(measure(server, harness, program, SIZES[name], reads, chosen.rounds, name == "small", keep))
+            if chosen.states:
+                # What a read sends is learned on the calm server, and nothing empties a full log.
+                states = [state for state in STATES if state == "calm" or state in chosen.states]
+                keep(measure_states(server, harness, program, SIZES[name], reads, states, chosen.rounds, keep))
+            else:
+                keep(measure(server, harness, program, SIZES[name], reads, chosen.rounds, name == "small", keep))
             print(f"{name}: measured after {time.monotonic() - started:.0f} s", flush=True)
         if chosen.record:
             record(result)
