@@ -166,8 +166,7 @@ fn every_recipe_of_every_engine_reaches_a_check_or_says_why_not() {
 fn every_source_of_a_capture_that_the_checks_read_reaches_one_or_says_why_not() {
     // Rows that are saved and that could give findings. No name can be added: a new source comes with its check, or with
     // the reason why it needs none. A line without a check is a source that no check exists for.
-    const AWAITS_CHECK: &[(&str, &str, &[&str])] =
-        &[("postgres", "shared memory allocations", &[]), ("yugabyte", "pg_stat_database", &[])];
+    const AWAITS_CHECK: &[(&str, &str, &[&str])] = &[("yugabyte", "pg_stat_database", &[])];
 
     let roster = culprit_portable_roster::builtin_roster();
     let pipeline = Pipeline::builtin();

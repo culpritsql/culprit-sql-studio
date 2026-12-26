@@ -68,7 +68,8 @@ const DECIDED: &[(&str, RowUse)] = &[
     // The read of the statements asks for the same counter at its own moment, and the coverage of its ranking says how
     // often statements were removed.
     (STATEMENTS_INFO_SOURCE, RowUse::EvidenceOnly(EvidenceUse::OtherCaptures)),
-    (memory::SOURCE_NAME, RowUse::AwaitsCheck(&[])),
+    // The parts of the server's shared memory. It takes them when it starts, so nothing in them grows towards a limit.
+    (memory::SOURCE_NAME, RowUse::EvidenceOnly(EvidenceUse::SharedResource)),
     (retention::read::Kind::Session.source(), CLEANUP),
     (retention::read::Kind::Prepared.source(), CLEANUP),
     (RetentionCoverage::SOURCE, CLEANUP),
