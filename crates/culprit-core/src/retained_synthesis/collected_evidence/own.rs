@@ -121,11 +121,6 @@ impl<'a> Beside<'a> {
     ) -> Result<Self> {
         Ok(Self { before: preceding_replication(selection)?, history: history_beside(selection)?, earlier })
     }
-
-    /// How full the limits were that the same source read before.
-    pub fn levels(&self, original: &NativeProjection<'_>) -> Result<Option<EarlierLevels>> {
-        self.earlier.map(|earlier| Ok(levels_before(&read_of(original)?, earlier))).transpose()
-    }
 }
 
 /// An engine's saved captures, without the type of its facts.
@@ -711,6 +706,14 @@ pub fn server_of(source: &CollectionDescription) -> Result<Option<String>> {
         SourcePartition::InstanceLocal { member: Some(member), .. } => member.telemetry_id().map(Some),
         SourcePartition::InstanceLocal { member: None, .. } | SourcePartition::Target => Ok(None),
     }
+}
+
+/// How full the limits were that the same source read before.
+pub(super) fn earlier_levels(
+    original: &NativeProjection<'_>,
+    earlier: Option<&EarlierPages>,
+) -> Result<Option<EarlierLevels>> {
+    earlier.map(|earlier| Ok(levels_before(&read_of(original)?, earlier))).transpose()
 }
 
 /// Where and when a capture was read, for the pages of the ledger. What a history says of its own IDs and of its

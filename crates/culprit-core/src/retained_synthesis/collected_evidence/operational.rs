@@ -111,7 +111,7 @@ pub(crate) fn analyze_operational_original_registered(
     let mut contributions = culprit_check_kit::Contributions { whole_server, ..Default::default() };
     let mut measured = OperationalEvidence::bind(original);
     let mut hours = Vec::new();
-    let levels = beside.levels(original)?;
+    let levels = super::own::earlier_levels(original, beside.earlier)?;
     let captures = super::own::captures_of(&engine.owner().id());
     if let Some(projection) = meaning {
         let verified = CapturedRows::<crate::Observation>::reconstruct(original)?;

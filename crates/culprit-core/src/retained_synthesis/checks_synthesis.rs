@@ -130,7 +130,13 @@ impl ChecksSynthesizer {
         let context = CatalogContext::project_selection(catalog.selection, &engine.id(), projection)?;
         let (standalone_catalog, catalogs) = match role {
             culprit_protocol::synthesis_catalog::CatalogRole::Primary => {
-                let report = collected_evidence::catalog_findings::analyze_selected(primary, context, builder, engine)?;
+                let report = collected_evidence::catalog_findings::analyze_selected(
+                    primary,
+                    context,
+                    earlier.hours,
+                    builder,
+                    engine,
+                )?;
                 (Some(Box::new(report)), CatalogContext::default())
             }
             culprit_protocol::synthesis_catalog::CatalogRole::Companion => (None, context),

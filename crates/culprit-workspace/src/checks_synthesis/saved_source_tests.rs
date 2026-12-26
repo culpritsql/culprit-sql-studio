@@ -10,6 +10,7 @@ use culprit_core::{
 use culprit_model::{
     Capability, CheckEngines, Counter, DatabaseIdentity, Engine, EngineId, MeasurementScope, NativeIdentity,
     SharedResourceIdentity, SharedResourceKind, StateSourceCoverage,
+    catalog::{NativeCatalogCounters, NativeCatalogDefinition},
     check_evidence::CheckStatus,
     derived_diagnosis::{DerivedOutputCoverage, EvidenceUse},
     ledger::{EarlierPages, HourPage},
@@ -529,6 +530,58 @@ async fn a_saved_sequence_is_reported_weeks_before_its_end_if_the_days_before_sh
     // Nobody keeps the hours of a capture that somebody opens.
     let (_, found) = published(mssql_sequence("1300000000")).await;
     assert!(found.is_empty(), "{found:?}");
+}
+
+/// The saved sequences of a PostgreSQL database, with one that has given out this number.
+fn postgres_sequence(current: i64) -> Capture {
+    const SOURCE: &str = culprit_postgres_knowledge::catalog_scan::SEQUENCES_SOURCE;
+    let (mut source, _) = cleanup_evidence(CleanupCase::QualifiedEmptyRetention);
+    let snapshot = source.observation.snapshot().unwrap().clone();
+    source.source = "postgres-sequences".into();
+    source.observation = SourceObservation::plain_snapshot(StateSnapshotDescription {
+        dataset: SnapshotDataset::Sequences,
+        records: 1,
+        sources: vec![StateSourceCoverage::collected(SOURCE.into(), 1)],
+        ..snapshot
+    });
+    let identity = NativeIdentity::new("16442").qualified("database_oid", "16384");
+    let current = current.to_string();
+    let properties = [
+        ("name", "public.order_no"),
+        ("current_value", &current),
+        ("step", "1"),
+        ("min_value", "1"),
+        ("max_value", "2147483647"),
+        ("cycle", "false"),
+    ];
+    let catalog = NativeCatalogDefinition {
+        identity: identity.clone(),
+        object_type: culprit_postgres_knowledge::catalog_scan::SEQUENCE_OBJECT.into(),
+        properties: properties.map(|(name, value)| (name.into(), value.into())).into(),
+        definition: None,
+        predicate: None,
+    };
+    let counters = NativeCounterSet {
+        identity,
+        scope: MeasurementScope::Database,
+        counters: vec![],
+        properties: [("native_source".into(), SOURCE.into())].into(),
+        ratios: vec![],
+        ratio_gaps: vec![],
+    };
+    let key = catalog.key().unwrap();
+    let body = ObservationBody::CatalogCounters(Box::new(NativeCatalogCounters { catalog, counters }));
+    (source, vec![TelemetryRecord::Operational(Observation::sample(SOURCE, key, body))])
+}
+
+/// PostgreSQL's sequences have a capture of their own, which is read like a catalog. The days before count there too.
+#[tokio::test]
+async fn a_capture_that_has_only_sequences_is_compared_with_the_days_before_too() {
+    let month = async |per_day| after_a_month(|day| postgres_sequence(1_300_000_000 - day * per_day)).await;
+    let found = month(20_000_000).await;
+    let [finding] = found.as_slice() else { panic!("{}", found.len()) };
+    assert_eq!(finding.title, "public.order_no reaches its numeric limit in about 43 days");
+    assert!(month(1_000_000).await.is_empty(), "there are years left");
 }
 
 #[tokio::test]

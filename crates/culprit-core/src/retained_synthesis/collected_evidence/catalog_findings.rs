@@ -7,7 +7,7 @@ use culprit_check_kit::Contributions;
 use culprit_evidence::original_projection::analysis::report_limitations;
 use culprit_evidence::original_projection::catalog::provenance::CatalogProvenance;
 use culprit_model::derived_diagnosis::CollectedAnalysisLimitation;
-use culprit_model::{derived_diagnosis::DerivedContextIssue, locate_error};
+use culprit_model::{derived_diagnosis::DerivedContextIssue, ledger::EarlierPages, locate_error};
 use culprit_protocol::derived_diagnosis::DerivedFindingScope;
 
 pub struct RetainedCatalogAnalysis {
@@ -33,12 +33,14 @@ pub fn analyze_catalog_originals_in(
     let (context, engine) = catalogs::CatalogContext::select_catalog_primary(primary, originals, || {
         RetainedAccess::bind(roster, owner, primary.source().target.engine())
     })?;
-    analyze_selected(primary, context, pipeline, engine)
+    analyze_selected(primary, context, None, pipeline, engine)
 }
 
+/// `earlier` is what the same source read before. `None` where nobody keeps it.
 pub(in crate::retained_synthesis) fn analyze_selected(
     primary: &NativeProjection<'_>,
     context: catalogs::CatalogContext,
+    earlier: Option<&EarlierPages>,
     pipeline: &dyn crate::retained_synthesis::report_parts::ReportPartsBuilder,
     engine: RetainedAccess<'_>,
 ) -> Result<RetainedCatalogAnalysis> {
@@ -64,7 +66,11 @@ pub(in crate::retained_synthesis) fn analyze_selected(
     let companion_inputs = context.inputs().iter().copied().filter(|&idx| idx > 0).collect();
     let issues = context.issues().to_vec();
     let provenance = context.apply_primary(&mut snapshot, engine.owner().tables_dataset_proves_statistics_coverage());
-    let contributions = Contributions { captured: Some(super::described(source, [])), ..Contributions::default() };
+    let contributions = Contributions {
+        captured: Some(super::described(source, [])),
+        earlier_levels: super::own::earlier_levels(primary, earlier)?,
+        ..Contributions::default()
+    };
     let report = engine.run_with_contributions(pipeline, snapshot, &contributions)?;
     let report = finish_retained_report(report, AnalysisOrigin::RetainedInput, &mut limitations);
     Ok(RetainedCatalogAnalysis { report, limitations, companion_inputs, issues, provenance })
