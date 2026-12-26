@@ -1160,6 +1160,19 @@ async fn forged_quarantine_rows_are_validated_and_distinct_rule_counts_are_bound
     assert!(!body.contains("collector::file:12"));
 }
 
+/// A sample that waits for its diagnosis keeps the version of the controller that was to make it, and no other one ever
+/// takes it. So a new controller needs a journal in which nothing waits yet.
+#[test]
+fn a_new_controller_version_comes_with_a_new_journal_version() {
+    use repository::JOURNAL_VERSION;
+    // The version of the controller and of the journal. Add a line for each change of one of them.
+    const TOGETHER: &[(u32, i64)] = &[(25, 46), (25, 47)];
+    let told =
+        "DIAGNOSTIC_CONTROLLER_VERSION may only change together with JOURNAL_VERSION, or what waits is never diagnosed";
+    assert_eq!(TOGETHER.last(), Some(&(DIAGNOSTIC_CONTROLLER_VERSION, JOURNAL_VERSION)), "{told}. Add both here");
+    assert!(TOGETHER.windows(2).all(|pair| pair[0].1 < pair[1].1), "{told}");
+}
+
 #[tokio::test]
 async fn the_previous_journal_format_is_refused_before_any_capture_read() {
     let home = tempfile::tempdir().unwrap();
