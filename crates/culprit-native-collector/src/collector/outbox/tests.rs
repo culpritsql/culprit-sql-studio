@@ -34,7 +34,7 @@ mod informational;
 mod inspection;
 mod requests;
 mod restored_diagnostics;
-mod synthesis;
+pub(in crate::collector) mod synthesis;
 
 pub(super) fn request() -> CollectionRequest {
     CollectionRequest {

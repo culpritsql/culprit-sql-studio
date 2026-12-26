@@ -15,7 +15,7 @@ use culprit_core::{
 use culprit_model::{derived_diagnosis::DerivedParticipantRole, plan::DefinitionPayload};
 use culprit_protocol::DiagnosticRecoveryProof;
 
-pub(super) type SeenIncidents = Arc<Mutex<Vec<Analyzed>>>;
+pub(in crate::collector) type SeenIncidents = Arc<Mutex<Vec<Analyzed>>>;
 
 /// One analysis: its incidents, how many earlier answers it knew, and the rows of its capture.
 type Analyzed = (Vec<DerivedIncident>, usize, Vec<ExportedRecord>);
@@ -65,7 +65,7 @@ impl Synthesizer for RealAnalysis {
     }
 }
 
-pub(super) fn real_rules(seen: &SeenIncidents) -> impl Synthesizer + use<> {
+pub(in crate::collector) fn real_rules(seen: &SeenIncidents) -> impl Synthesizer + use<> {
     let checks =
         ChecksSynthesizer::new(Arc::new(culprit_core::analysis::Pipeline::builtin()), "queue-answers-1").unwrap();
     RealAnalysis { checks, seen: seen.clone() }

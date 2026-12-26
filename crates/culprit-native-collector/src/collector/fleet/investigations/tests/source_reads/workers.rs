@@ -19,6 +19,8 @@ use culprit_protocol::{
     collector_fleet::DiagnosticAnalysisIssue,
 };
 
+mod told;
+
 pub(in crate::collector::fleet::investigations) fn frame(
     focus: &SourceReadFocus,
     execution: &SourceReadExecutionScope,

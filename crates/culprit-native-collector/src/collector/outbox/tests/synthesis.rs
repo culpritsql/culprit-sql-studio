@@ -474,4 +474,4 @@ async fn individually_valid_rows_over_the_aggregate_allowance_are_rejected_befor
     assert_eq!(outbox.status(10, None).await.unwrap().captures, 1);
 }
 
-mod automatic;
+pub(in crate::collector) mod automatic;

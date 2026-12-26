@@ -3,7 +3,9 @@ use crate::{
     CollectionTarget, DiagnosticAnalysisStatus, DiagnosticCaptureRef, DiagnosticEvidenceRef, EvidenceOrigin,
     NativeRecordIdentity, REPRESENTATION_VERSION, SourcePartition, TelemetryStream, batch_id,
     blocking::CaseLink,
-    diagnostic_revision::{EarlierIncident, EpisodeRevision, NotFollowed, ReadLacks, Told, TransitionViolation, UnseenEnd},
+    diagnostic_revision::{
+        EarlierIncident, EpisodeRevision, NotFollowed, ReadLacks, Told, TransitionViolation, UnseenEnd,
+    },
     diagnostic_scope::{DiagnosticPopulation, DiagnosticScope},
 };
 use culprit_model::{

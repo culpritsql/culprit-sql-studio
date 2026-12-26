@@ -124,11 +124,11 @@ fn damage(root: &Path, manifest: &CollectionManifest) {
     bytes.push(b'x');
     fs::write(path, bytes).unwrap();
 }
-async fn install(outbox: &mut Outbox, automatic: &AutomaticSynthesis) {
+pub(in crate::collector) async fn install(outbox: &mut Outbox, automatic: &AutomaticSynthesis) {
     let operation = OperationGuard::new(CompletedCaptureBudget::default().timeout).unwrap();
     outbox.register_automatic_synthesis(automatic, operation.handle(), ()).await.unwrap();
 }
-async fn turn(outbox: &Outbox, automatic: &AutomaticSynthesis) -> SynthesisTurn {
+pub(in crate::collector) async fn turn(outbox: &Outbox, automatic: &AutomaticSynthesis) -> SynthesisTurn {
     let operation = OperationGuard::new(CompletedCaptureBudget::default().timeout).unwrap();
     outbox.delivery().synthesize_pending(automatic, operation.handle(), ()).await.unwrap()
 }
@@ -1175,7 +1175,7 @@ async fn malformed_terminal_health_cannot_be_reported_as_an_empty_healthy_queue(
     assert!(outbox.delivery().synthesis_backlog(operation.handle(), ()).await.is_err());
 }
 
-mod answers;
+pub(in crate::collector) mod answers;
 mod counter_incidents;
 mod failed_without_a_lock;
 mod failures;
