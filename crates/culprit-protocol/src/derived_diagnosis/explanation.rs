@@ -1,8 +1,8 @@
 //! What one answer says of an incident: its words, its limits, and who and what took part. An engine makes one for each
 //! read. `culprit-checks` puts the answers of one case together and decides what they amount to.
 use super::{
-    CaseVerdict, DerivedCase, DerivedClaim, DerivedDiagnosisDescription, DerivedIncident, DerivedParticipants,
-    messages::DerivedIncidentMessages, responsibility::StatementEvidence,
+    CaseVerdict, DerivedCase, DerivedClaim, DerivedDiagnosisDescription, DerivedIncident, DerivedMachines,
+    DerivedParticipants, messages::DerivedIncidentMessages, responsibility::StatementEvidence,
 };
 use crate::{
     IncidentDatabaseSelector,

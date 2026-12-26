@@ -1273,6 +1273,7 @@ fn an_explanation_joins_the_words_and_the_participants_of_its_answers() {
         shares: Vec::new(),
         over_day: Vec::new(),
         doubts: Vec::new(),
+        machines: None,
     };
     let mut told = CaseExplanation::default();
     assert!(!told.has_claims());
