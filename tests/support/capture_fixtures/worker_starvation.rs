@@ -14,7 +14,6 @@ use culprit_model::MeasurementScope;
 use culprit_model::{
     ActivityScopeBasis, CaptureIdentity, CaptureRevision,
     coverage::StateSourceCoverage,
-    identity::NativeIdentity,
     plan::{DefinitionPayload, digest},
     time::SourceContinuity,
 };
