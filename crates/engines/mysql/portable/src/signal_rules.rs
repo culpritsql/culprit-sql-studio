@@ -1,11 +1,7 @@
-//! MySQL and MariaDB pressure signal and index-note metadata.
+//! MySQL and MariaDB pressure signal metadata.
 
 use culprit_model::catalog_key;
-use culprit_model::i18n::CatalogKey;
 use culprit_model::resources::{SignalRule, signal_id};
-
-/// Message key (`since`, `key`) explaining why InnoDB requires an unread foreign-key backing index.
-pub const REQUIRED_FOREIGN_KEY_NOTE: CatalogKey<'static> = catalog_key!("view.index_notes.foreign_key_innodb");
 
 /// MySQL/MariaDB-declared pressure signal rules used by portable health normalization.
 pub(super) const SIGNAL_RULES: &[SignalRule] = &[

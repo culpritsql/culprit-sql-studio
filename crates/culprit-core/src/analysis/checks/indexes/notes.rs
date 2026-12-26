@@ -20,12 +20,7 @@ pub(crate) fn index_notes(
 ) -> Vec<IndexNote> {
     let catalog = diagnosis::catalog_review(snapshot, engine.profile());
     let since = crate::analysis::support::since_phrase_in(snapshot, engine);
-    let required = engine
-        .profile()
-        .foreign_key_requires_backing_index()
-        .then(|| crate::own_policies(&engine.resolved().id()).foreign_key_index_note)
-        .flatten();
-    portable::index_notes(&catalog, &since, required, findings)
+    portable::index_notes(&catalog, &since, findings)
 }
 
 /// The period the index usage counters cover, as the notes say it; empty when the scan read no index usage.
@@ -251,7 +246,7 @@ mod tests {
                 culprit_model::engine_access::EngineAccess::admitted(owner)
             })[0]
                 .text
-                .ends_with("fk_orders_customer: InnoDB requires it")
+                .ends_with("fk_orders_customer: the server requires it")
         );
     }
 
@@ -433,7 +428,7 @@ disabled ix_off_6: Disabled: unavailable to the optimizer and not maintained
 unused ix_orders_customer: Never read in the 10 days since the server last restarted, yet every write to orders maintains it; it also backs foreign key fk_orders_customer, so deletes and updates of customers rows rely on it
 unused ix_orders_status: Never read in the 10 days since the server last restarted, yet every write to orders maintains it
 fk ix_orders_customer_small: Never read in the 10 days since the server last restarted, but it backs foreign key fk_orders_customer: without it, deleting or updating a customers row scans orders
-fk mysql ix_orders_customer_small: Never read since userstat was turned on or its statistics last flushed, but it backs foreign key fk_orders_customer: InnoDB requires it
+fk mysql ix_orders_customer_small: Never read since userstat was turned on or its statistics last flushed, but it backs foreign key fk_orders_customer: the server requires it
 kept ix_new: Not read yet, but it may be new (it existed by Oct 9): too soon to call it unused
 kept ux_orders_number: Never read in the 10 days since the server last restarted; it still enforces uniqueness
 kept cx_orders: Never read in the 10 days since the server last restarted; it holds the table's rows

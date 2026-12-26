@@ -212,7 +212,7 @@ fn a_note_is_as_severe_as_the_finding_it_opens() {
             fields.taken_at.as_str(),
             scan.engine().spec(),
         );
-        let mut notes = index_notes(&review, "in 10 days", None, &findings);
+        let mut notes = index_notes(&review, "in 10 days", &findings);
         assert_eq!(notes.len(), 1, "{notes:?}");
         let note = notes.remove(0);
         (note.tone, note.finding.map(culprit_model::FindingId::into_string))

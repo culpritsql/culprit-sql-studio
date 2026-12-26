@@ -24,7 +24,6 @@ pub static ENGINE: OwnEngine = OwnEngine {
         waits: &wait_policy::WAITS,
         history_wording: None,
         partitions: Some(PartitionPolicy::TableBloat(family::partition_bound::BOUNDS)),
-        foreign_key_index_note: None,
         jobs: Some(&timescale::jobs::JOBS_SECTION),
         generic_sections: || &[],
         cleanup: None,
@@ -34,12 +33,7 @@ pub static ENGINE: OwnEngine = OwnEngine {
             queue: None,
         }),
         connection_outcomes: Some(connection_outcomes::profile),
-        counters: CounterPolicy {
-            owns: None,
-            admits: None,
-            known_property: Some(memory::known_counter_property),
-            samples_space: false,
-        },
+        counters: CounterPolicy { owns: None, admits: None, known_property: Some(memory::known_counter_property) },
         statement_error: None,
         statement_member: None,
         replication: Some(ReplicationPolicy {

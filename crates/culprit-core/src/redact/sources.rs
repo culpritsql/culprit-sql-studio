@@ -67,7 +67,7 @@ impl ShareRows for SourceLabels {
     type Row = Observation;
 
     fn observation(&mut self, observation: &mut Observation) {
-        if !observation.is_valid_sample_for(self.profile.id, &self.own.counters) {
+        if !observation.is_valid_sample_for(self.profile.id) {
             observation.key.clear();
             observation.window = None;
         } else if observation.body.has_provider_sample_key() {

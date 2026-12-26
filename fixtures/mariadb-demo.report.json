@@ -7637,7 +7637,7 @@
         "index": "fk_items_product",
         "schema": "shop",
         "table": "order_items",
-        "text": "Never read since the server started or its performance_schema counters were last reset, but it backs foreign key fk_items_product: InnoDB requires it",
+        "text": "Never read since the server started or its performance_schema counters were last reset, but it backs foreign key fk_items_product: the server requires it",
         "tone": "low"
       },
       {

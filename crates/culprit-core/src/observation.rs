@@ -9,7 +9,6 @@
 #[cfg(test)]
 export_bindings!(Observation, ObservationBody, DeclaredSample,);
 
-use culprit_check_kit::own_policies::CounterPolicy;
 use culprit_protocol::StatementObservation;
 use serde::{Deserialize, Serialize};
 use ts_rs::TS;
@@ -232,14 +231,13 @@ impl Observation {
         }
     }
 
-    pub(crate) fn is_valid_sample_for(&self, engine: &culprit_model::EngineId, counters: &CounterPolicy) -> bool {
-        // The owner walk includes the registered counter-set claim as well as nested native facts.
+    pub(crate) fn is_valid_sample_for(&self, engine: &culprit_model::EngineId) -> bool {
+        // The owner walk includes the registered counter-set claim as well as every fact and size that has an owner.
         if culprit_model::OwnerVisitor::walk(self, &mut |owner| owner == engine).is_err() {
             return false;
         }
         match &self.body {
             ObservationBody::Engine(fact) if fact.engine() != *engine => false,
-            ObservationBody::OperationalSpace(_) if !counters.samples_space => false,
             // Every other body is checked by its own rule, which names them all.
             _ => self.is_valid_sample(),
         }

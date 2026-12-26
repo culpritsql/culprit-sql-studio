@@ -12764,7 +12764,7 @@
   "view.index_notes.covered": "Covered by {other}: it leads with the same keys",
   "view.index_notes.disabled": "Disabled: unavailable to the optimizer and not maintained",
   "view.index_notes.exclusion": "Never read {since}; it still enforces an exclusion constraint",
-  "view.index_notes.foreign_key_innodb": "Never read {since}, but it backs foreign key {key}: InnoDB requires it",
+  "view.index_notes.foreign_key_required": "Never read {since}, but it backs foreign key {key}: the server requires it",
   "view.index_notes.foreign_key_scan": "Never read {since}, but it backs foreign key {key}: without it, deleting or updating a {parent} row scans {table}",
   "view.index_notes.ignored": "Ignored by the optimizer; still maintained by writes",
   "view.index_notes.incomplete_read_members": "Zero recorded reads do not establish that this index is unused: usage coverage of every member that served reads throughout the counter period is not established.",

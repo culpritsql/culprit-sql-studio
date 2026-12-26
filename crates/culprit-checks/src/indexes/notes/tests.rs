@@ -26,7 +26,7 @@ fn key() -> ForeignKey {
 fn notes(rows: &[IndexStat], keys: &[ForeignKey], usage: Usage) -> Vec<String> {
     let search = rows.iter().map(|row| SearchIndex::from_catalog(row, KeyLayout::Ordered)).collect();
     let review = CatalogReview::new(search, keys, usage, ScanFixture::TAKEN_AT, &PROFILE);
-    let notes = index_notes(&review, SINCE, None, &[] as &[Finding]);
+    let notes = index_notes(&review, SINCE, &[] as &[Finding]);
     notes.into_iter().map(|note| note.text).collect()
 }
 

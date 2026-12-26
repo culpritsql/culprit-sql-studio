@@ -11,7 +11,7 @@ use crate::wait_policy::WaitPolicy;
 use crate::worker_queue::WorkerPressureWords;
 use culprit_model::catalog::Setting;
 use culprit_model::coverage::StateSourceCoverage;
-use culprit_model::i18n::{CatalogKey, Message};
+use culprit_model::i18n::Message;
 use culprit_model::identity::{NativeQueryIdentity, SharedResourceIdentity};
 use culprit_model::native_counters::NativeCounterSet;
 use culprit_model::replication::NativeReplicationSample;
@@ -55,8 +55,6 @@ pub struct OwnPolicies {
     pub history_wording: Option<HistoryWording>,
     /// How the catalog says where the last partition of a table ends.
     pub partitions: Option<PartitionPolicy>,
-    /// Why an index that nothing reads has to stay if a foreign key rests on it.
-    pub foreign_key_index_note: Option<CatalogKey<'static>>,
     pub jobs: Option<&'static JobsDecl>,
     /// The report sections that are only labels and values.
     pub generic_sections: fn() -> &'static [&'static GenericDecl],
@@ -78,7 +76,7 @@ pub struct OwnPolicies {
     pub dashboard: Option<DashboardPolicy>,
 }
 
-/// The counters and sizes that the engine's own reads sample.
+/// The counters that the engine's own reads sample.
 #[derive(Clone, Copy)]
 pub struct CounterPolicy {
     /// Whether one of its reads made this set of counters.
@@ -87,7 +85,6 @@ pub struct CounterPolicy {
     pub admits: Option<fn(&NativeCounterSet, &ObservedSample<'_>) -> bool>,
     /// Whether its reads write a property with this name beside a counter. A shared copy hides the value of any other.
     pub known_property: Option<fn(&str) -> bool>,
-    pub samples_space: bool,
 }
 
 /// What the engine's server says about its replicas and their links.

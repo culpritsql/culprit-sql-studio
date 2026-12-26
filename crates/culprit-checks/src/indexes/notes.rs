@@ -6,7 +6,6 @@ use super::catalog::{CatalogReview, IndexFinding, too_new};
 use culprit_check_kit::counter_period::CounterPeriod;
 use culprit_model::catalog::ForeignKey;
 use culprit_model::finding::{ForeignKeyIndex, IndexNote};
-use culprit_model::i18n::{self, Arg, CatalogKey};
 use culprit_model::{FindingId, IndexState, Severity, format, t};
 use std::collections::HashMap;
 
@@ -16,7 +15,6 @@ use std::collections::HashMap;
 pub fn index_notes(
     catalog: &CatalogReview<'_>,
     since: &str,
-    required_foreign_key_note: Option<CatalogKey<'static>>,
     findings: &[impl crate::refine::RefinableFinding],
 ) -> Vec<IndexNote> {
     let links = super::catalog::finding_links(findings);
@@ -47,14 +45,7 @@ pub fn index_notes(
         } else if row.index.reads == Some(0.0)
             && !row.index.is_primary_key
             && row.index.partition_of.is_none()
-            && let Some(text) = unread(
-                catalog,
-                position,
-                since,
-                required_foreign_key_note,
-                unused[position],
-                covered[position].is_some(),
-            )
+            && let Some(text) = unread(catalog, position, since, unused[position], covered[position].is_some())
         {
             let finding = if unused[position] { IndexFinding::Unused.link(&links, row.index) } else { None };
             note(text, finding);
@@ -89,14 +80,7 @@ fn disabled(state: Option<IndexState>, maintained: Option<bool>) -> String {
 /// also backs, as that finding's caveat does); otherwise why not: it serves a foreign key or uniqueness, it may be new,
 /// the counters haven't run a week, it holds the rows, it costs too little or its size is unknown. Nothing when a
 /// wider index covers it, or when it replaces another: the note at the one to drop says what to do.
-fn unread(
-    catalog: &CatalogReview<'_>,
-    position: usize,
-    since: &str,
-    required_foreign_key_note: Option<CatalogKey<'static>>,
-    unused: bool,
-    covered: bool,
-) -> Option<String> {
+fn unread(catalog: &CatalogReview<'_>, position: usize, since: &str, unused: bool, covered: bool) -> Option<String> {
     if catalog.usage.scope.is_none() {
         return Some(t!("view.index_notes.incomplete_read_members"));
     }
@@ -117,17 +101,16 @@ fn unread(
         });
     }
     if let Some(fk) = backing {
-        return Some(match required_foreign_key_note {
-            Some(note_key) => {
-                i18n::t(note_key, &[("since", Arg::Text(since.to_owned())), ("key", Arg::Text(fk.name.clone()))])
-            }
-            None => t!(
+        return Some(if catalog.foreign_keys_need_an_index() {
+            t!("view.index_notes.foreign_key_required", since = since, key = &fk.name)
+        } else {
+            t!(
                 "view.index_notes.foreign_key_scan",
                 since = since,
                 key = &fk.name,
                 parent = &fk.ref_table,
                 table = row.index.table.as_str()
-            ),
+            )
         });
     }
     if row.index.is_unique {

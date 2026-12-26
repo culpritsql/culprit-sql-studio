@@ -239,10 +239,14 @@ impl<'a> CatalogReview<'a> {
     }
 
     pub(crate) fn unused(&self) -> Vec<usize> {
-        let required = self.profile.foreign_key_requires_backing_index();
         unused(&self.rows, self.usage, self.taken_at, self.covered(), |position| {
-            required && self.backing_foreign_key(position).is_some()
+            self.foreign_keys_need_an_index() && self.backing_foreign_key(position).is_some()
         })
+    }
+
+    /// Whether the server refuses to drop the last index that a foreign key rests on.
+    pub(super) fn foreign_keys_need_an_index(&self) -> bool {
+        self.profile.foreign_key_requires_backing_index()
     }
 
     pub(crate) fn backing_foreign_key(&self, position: usize) -> Option<&'a ForeignKey> {

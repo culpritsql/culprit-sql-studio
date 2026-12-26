@@ -43,10 +43,9 @@ impl CapturedPopulation<crate::Observation> for CollectionDescription {
             return Err(culprit_model::locate_error!(invalid()));
         }
         let engine = self.target.engine();
-        let counters = &crate::own_policies(&engine).counters;
         let rules = captures_of(&engine);
         let rows = observations.into_iter().map(|row| {
-            if !row.is_valid_sample_for(&engine, counters) {
+            if !row.is_valid_sample_for(&engine) {
                 return Err(culprit_model::locate_error!(invalid()));
             }
             if matches!(row.body, crate::ObservationBody::DeclaredSample(_)) {
