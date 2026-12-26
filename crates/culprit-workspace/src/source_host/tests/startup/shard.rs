@@ -18,7 +18,10 @@ use culprit_evidence::delivery::{
     recovery::{CommittedRange, RecoveryOrder},
     sign_in::SignIn,
 };
-use culprit_model::{Error, ErrorCode, coverage::StateSourceCoverage, error::NamedRule};
+use culprit_model::{
+    Error, ErrorCode, NativeIdentity, SharedResourceIdentity, SharedResourceKind, coverage::StateSourceCoverage,
+    error::NamedRule,
+};
 use culprit_native_collector::collector::analytical::test_support::{QualificationFixture, QualificationFixtureCase};
 use culprit_native_collector::collector::delivery::file_sink::FileTelemetrySink;
 use culprit_native_collector::collector::delivery::recovery::RecoveryStore as _;
@@ -28,8 +31,8 @@ use culprit_native_collector::collector_service::OpenSink;
 use culprit_portable_roster::engine_ids;
 use culprit_protocol::{CollectionStatus, DiagnosisRefusal, HeldCaptures};
 use culprit_protocol::{
-    CollectionTarget, EventHistoryDescription, SampleHistoryDescription, SourceShutdown, StateSnapshotDescription,
-    TelemetryStream, source_observation::SourceObservation,
+    CollectionTarget, EventHistoryDescription, SampleHistoryDescription, SourcePartition, SourceShutdown,
+    StateSnapshotDescription, TelemetryStream, source_observation::SourceObservation,
 };
 use std::{
     collections::{BTreeMap, BTreeSet, HashMap},
@@ -386,6 +389,17 @@ fn empty_source(dataset: SnapshotDataset) -> &'static str {
     if dataset == SnapshotDataset::Cleanup { culprit_mssql::sources::OPEN_TRANSACTIONS.name } else { "fixture" }
 }
 
+/// SQL Server says whose transactions a cleanup read is about. The recorded activity is from a copy of another database.
+fn one_instance() -> SourcePartition {
+    let member = SharedResourceIdentity {
+        engine: engine_ids::MSSQL,
+        kind: SharedResourceKind::Instance,
+        namespace: NativeIdentity::new("fixture-machine"),
+        native: NativeIdentity::new("fixture-instance"),
+    };
+    SourcePartition::InstanceLocal { member: Some(member), epoch: Some("fixture-start".into()) }
+}
+
 /// What the databases answer.
 pub(super) struct Reads {
     activity: Recorded,
@@ -490,13 +504,19 @@ impl Reads {
                 match self.snapshots.iter().find(|(known, _)| known == dataset) {
                     Some((_, recorded)) => (source, rows) = recorded.clone(),
                     None => {
-                        source.observation = SourceObservation::plain_snapshot(StateSnapshotDescription {
+                        let snapshot = StateSnapshotDescription {
                             dataset: *dataset,
                             observed_from: at(1),
                             observed_until: at(0),
                             records: 0,
                             sources: vec![StateSourceCoverage::collected(empty_source(*dataset).into(), 0)],
-                        });
+                        };
+                        source.observation = if *dataset == SnapshotDataset::Cleanup {
+                            source.partition = one_instance();
+                            SourceObservation::local_resource(snapshot, true)
+                        } else {
+                            SourceObservation::plain_snapshot(snapshot)
+                        };
                     }
                 }
             }

@@ -308,17 +308,29 @@ impl Server {
         {
             return rows;
         }
+        // The wait was over, so this asks only what its page belongs to.
+        if let Some(page) = lone_page(parameters) {
+            return vec![self.row(&page_targets::header(0, page), now)];
+        }
         let context = self.row(&scripted::database_context(self.edition), now);
         match parameters.len() {
             0 if sql.contains("AS started_at_ticks") => vec![scripted::instance_epoch(self.started)],
             // A database of Azure SQL Database says how busy it is before some follow-ups, and this one isn't.
             0 if sql.contains("sys.dm_db_resource_stats") => vec![self.row(&scripted::catalog::pressure(), now)],
+            // Which database this is, for a read that isn't about a running session.
+            0 if sql.contains("sys.dm_user_db_resource_governance") => vec![context],
             0 => vec![self.row(&scripted::metadata_of(self.edition), now)],
             // The question about a page ends with the texts of everybody who waited for it.
             1 if sql == statement_texts::query() => texts(parameters),
             1 if self.chains_last && sql.contains("AS checked_session_id") => {
-                let named = sessions(parameters).into_iter().filter_map(|session| self.in_the_chain(session));
-                named.enumerate().map(|(at, row)| self.row(&page_targets::participant(at, row), now)).collect()
+                let [SqlParameter::Text(asked)] = parameters else { panic!("{parameters:?}") };
+                let number = |row: &str, name: &str| attribute(row, name).unwrap().parse::<i64>().unwrap();
+                let checked = |row: &str| {
+                    let found = self.in_the_chain(number(row, "session"))?;
+                    // The reader numbers its sessions by their place in the poll, and expects the same numbers back.
+                    Some(self.row(&page_targets::participant(number(row, "ordinal") as usize, found), now))
+                };
+                asked.split("<row ").skip(1).filter_map(checked).collect()
             }
             1 => {
                 let rights = [
@@ -405,6 +417,13 @@ impl Server {
 fn sessions(parameters: &[SqlParameter]) -> Vec<i64> {
     let [SqlParameter::Text(selected)] = parameters else { panic!("{parameters:?}") };
     selected.split("session=\"").skip(1).map(|row| row.split('"').next().unwrap().parse().unwrap()).collect()
+}
+
+/// The number of the page that a question names.
+fn lone_page(parameters: &[SqlParameter]) -> Option<i64> {
+    let [SqlParameter::Text(asked)] = parameters else { return None };
+    let page = asked.strip_prefix("<pages>").and_then(|pages| attribute(pages, " page"))?;
+    Some(page.parse().unwrap())
 }
 
 /// SQL Server still has every text.

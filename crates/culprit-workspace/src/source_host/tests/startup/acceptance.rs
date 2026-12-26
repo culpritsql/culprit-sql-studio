@@ -116,8 +116,15 @@ async fn works(collector: &Collector, seconds: u64) {
     shard::everything_is_delivered(&collector.runtime, &collector.config, &log).await;
 }
 
+/// Query Store knows no part of a second for the end of an hour. The clock of these tests counts nanoseconds, and a server
+/// that shortened such a moment wouldn't find its own hour again.
+fn in_seconds(seconds: i64) -> chrono::DateTime<chrono::Utc> {
+    use chrono::DurationRound;
+    (clock::now() + chrono::TimeDelta::seconds(seconds)).duration_trunc(chrono::TimeDelta::seconds(1)).unwrap()
+}
+
 fn history(queries: &[Query], hours: Vec<Vec<Work>>) -> RecordedHours {
-    let first_ends = clock::now() + chrono::TimeDelta::seconds(HOUR_ENDS);
+    let first_ends = in_seconds(HOUR_ENDS);
     let queries = queries.to_vec();
     RecordedHours { on_own_server: false, has_older: true, queries, first_ends, hours, shows_plans: true }
 }
@@ -146,10 +153,11 @@ fn runs(session: i64, sql: Query) -> Member {
 /// The last revision of the only incident with such a title.
 async fn incident(collector: &Collector, title: &str) -> Row {
     let delivered = collector.delivered().await;
+    let titles: Vec<_> = delivered.incidents.iter().map(|row| string(row, "Title").to_owned()).collect();
     let mut revisions: Vec<_> =
         delivered.incidents.into_iter().filter(|row| string(row, "Title").contains(title)).collect();
     revisions.sort_by_key(|row| string(row, "Revision").parse::<u32>().unwrap());
-    let last = revisions.pop().unwrap_or_else(|| panic!("no incident is about {title}"));
+    let last = revisions.pop().unwrap_or_else(|| panic!("no incident is about {title}, only {titles:?}"));
     assert!(revisions.iter().all(|row| row["EpisodeId"] == last["EpisodeId"]), "one case, not several");
     last
 }
@@ -278,7 +286,7 @@ async fn a_statement_in_a_procedure_or_with_parameters_is_called_responsible_too
     }
 }
 
-/// An idle session still has its lock. The server keeps its last batch, but that one can have come long after the lock.
+/// The poll saw the blocker, and it still runs when the collector asks who it is.
 #[tokio::test(start_paused = true)]
 async fn a_blocker_that_still_runs_shows_its_statement_and_the_procedure_around_it() {
     let mut server = Server::new(SHOP, vec![]);
@@ -298,6 +306,7 @@ async fn a_blocker_that_still_runs_shows_its_statement_and_the_procedure_around_
     assert_eq!(known["code"]["phase"], "running", "the statement is known, so nothing says why it isn't");
 }
 
+/// An idle session still has its lock. The server keeps its last batch, but that one can have come long after the lock.
 #[tokio::test(start_paused = true)]
 async fn the_last_batch_of_an_idle_session_is_only_suspected_and_only_if_its_transaction_began_in_it() {
     for (holder, status) in [(Holder::LastBatch, "candidates-only"), (Holder::OpenTransaction, "actor-only")] {
@@ -496,7 +505,7 @@ async fn late_numbers_a_correction_and_a_late_plan_improve_the_same_case_once_ea
         vec![ran(CLOSES_DAYS.id, 1_014, 9_000, lock_ms), others]
     };
     let mut hours = history(&[CLOSES_DAYS, COUNTS_STOCK], vec![work(4_000)]);
-    (hours.first_ends, hours.shows_plans) = (clock::now() + chrono::TimeDelta::seconds(CLOSES), false);
+    (hours.first_ends, hours.shows_plans) = (in_seconds(CLOSES), false);
     let closes = hours.first_ends;
     server.hours = Some(hours);
     let collector = collected(server, 150).await;
