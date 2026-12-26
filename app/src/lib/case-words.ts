@@ -30,7 +30,7 @@ import type { TransactionWaitOwner } from "../gen/TransactionWaitOwner";
 import type { WaitClass } from "../gen/WaitClass";
 import type { WorkMeasure } from "../gen/WorkMeasure";
 import { nativeTextPreview } from "../components/NativeObservationFields";
-import { count, duration, percent } from "./format";
+import { bytes, count, duration, percent } from "./format";
 import { key, t } from "./i18n";
 
 // The same messages as in the command line and the tools (`culprit_checks::case::words`). Nothing is decided here: every
@@ -130,6 +130,23 @@ const WORK: Record<Exclude<WorkMeasure["kind"], "wait">, string> = {
   "physical-reads": "physical_reads",
   calls: "other",
   rows: "other",
+  "log-bytes": "other",
+  "temporary-bytes": "other",
+  planning: "other",
+  io: "other",
+};
+const AMOUNT: Record<WorkMeasure["kind"], (value: number) => string> = {
+  elapsed: duration,
+  cpu: duration,
+  wait: duration,
+  planning: duration,
+  io: duration,
+  "log-bytes": bytes,
+  "temporary-bytes": bytes,
+  "logical-reads": count,
+  "physical-reads": count,
+  calls: count,
+  rows: count,
 };
 const WAITED_FOR: Record<WaitClass, string> = {
   lock: "lock",
@@ -182,7 +199,7 @@ function waitingWords({ observed_at: at, requests, at_least, longest_ms }: Deriv
 
 /** A share always stands with both amounts, because a large part of very little is little. */
 function shareWords({ measure, own, whole, from, until, calls, periods, expected_periods }: RecordedShare): string[] {
-  const amount = measure.kind === "elapsed" || measure.kind === "cpu" || measure.kind === "wait" ? duration : count;
+  const amount = AMOUNT[measure.kind];
   const of = t("check.work_share.of", { of: measure.kind === "wait" ? WAITED_FOR[measure.class] : WORK[measure.kind] });
   const had = t("view.case.impact.share", { from, until, share: percent(whole > 0 ? own / whole : 0), of, own: amount(own), whole: amount(whole) });
   return [
