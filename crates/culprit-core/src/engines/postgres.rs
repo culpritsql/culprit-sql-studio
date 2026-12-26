@@ -128,9 +128,9 @@ impl super::NativeStatementCounters for Postgres {
 }
 
 impl super::NativePressure for Postgres {
-    fn worker_pressure_words(&self) -> culprit_checks::worker_pressure::WordsPolicy {
+    fn worker_pressure_words(&self) -> culprit_check_kit::worker_queue::WorkerPressureWords {
         use culprit_postgres_knowledge::family::connection_limit_words as connections;
-        culprit_checks::worker_pressure::WordsPolicy {
+        culprit_check_kit::worker_queue::WorkerPressureWords {
             idle: Some(connections::idle),
             fix: Some(connections::fix),
             queue: None,
@@ -343,8 +343,8 @@ impl super::NativeReplication for Postgres {
         Some(&culprit_postgres_knowledge::replication::CHANNEL_TREND)
     }
 
-    fn lag_advice(&self) -> culprit_checks::replica_lag::NativeAdvice {
-        culprit_checks::replica_lag::NativeAdvice {
+    fn lag_advice(&self) -> culprit_check_kit::replication::LagAdvice {
+        culprit_check_kit::replication::LagAdvice {
             inspect_slot: Some(portable::advice_fragments::family::slot_inspection_sql),
             // Every supported version has pg_stat_replication.replay_lag.
             measures_seconds: Some(|_| true),

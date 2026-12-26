@@ -21,8 +21,8 @@ pub trait NativePressure: Send + Sync {
     }
 
     /// Engine-declared worker/connection pressure wording; unregistered engines use neutral portable defaults.
-    fn worker_pressure_words(&self) -> culprit_checks::worker_pressure::WordsPolicy {
-        culprit_checks::worker_pressure::WordsPolicy::NEUTRAL
+    fn worker_pressure_words(&self) -> culprit_check_kit::worker_queue::WorkerPressureWords {
+        culprit_check_kit::worker_queue::WorkerPressureWords::default()
     }
 
     /// Only the native source owner defines connection-counter populations and optional same-read clocks.

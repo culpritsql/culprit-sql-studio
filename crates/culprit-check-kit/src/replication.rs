@@ -186,3 +186,12 @@ pub struct ChannelTrend {
 
 /// The owner's rule for the state that one row of measurements shows. `None` if the row isn't one of its own.
 pub type SampleConditions = fn(&NativeSample<'_>) -> Option<Vec<ReplicationCondition>>;
+
+/// What the engine adds to the finding about a replica that is late or has stopped.
+#[derive(Clone, Copy, Default)]
+pub struct LagAdvice {
+    pub stopped: Option<fn() -> String>,
+    pub inspect_slot: Option<fn(&str) -> culprit_model::AdviceSql>,
+    /// Whether a server that feeds a copy is told by its engine how many seconds the copy is late.
+    pub measures_seconds: Option<fn(&culprit_model::ServerInfo) -> bool>,
+}

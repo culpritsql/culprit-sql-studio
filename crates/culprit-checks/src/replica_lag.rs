@@ -4,7 +4,7 @@ use std::sync::LazyLock;
 
 use culprit_check_kit::{
     Applicability, CheckDecl, Decision, Diagnosis, Evidence as CheckEvidence, Scan, SharedCheck, Verdict, Wording,
-    Words, evidence::requirements::Requirement, workload_finding::number,
+    Words, evidence::requirements::Requirement, replication::LagAdvice, workload_finding::number,
 };
 use culprit_model::finding::{
     Actionability, Category, Confidence, DashboardSignalSlot, FindingRole, Subject, SubjectKind,
@@ -16,14 +16,6 @@ use culprit_model::{
 };
 
 const FAR_BEHIND: f64 = REPLICA_BEHIND_BYTES as f64;
-
-#[derive(Clone, Copy, Default)]
-pub struct NativeAdvice {
-    pub stopped: Option<fn() -> String>,
-    pub inspect_slot: Option<fn(&str) -> culprit_model::AdviceSql>,
-    /// Whether a server that feeds a copy is told by its engine how many seconds the copy is late.
-    pub measures_seconds: Option<fn(&ServerInfo) -> bool>,
-}
 
 pub static DECLARATION: LazyLock<CheckDecl> = LazyLock::new(|| {
     let mut declaration = CheckDecl::new(
@@ -44,11 +36,11 @@ pub static DECLARATION: LazyLock<CheckDecl> = LazyLock::new(|| {
 
 pub struct ReplicaLagDiagnosis {
     owner: Engine,
-    advice: NativeAdvice,
+    advice: LagAdvice,
 }
 
 impl ReplicaLagDiagnosis {
-    pub fn bind(owner: Engine, advice: NativeAdvice) -> Self {
+    pub fn bind(owner: Engine, advice: LagAdvice) -> Self {
         Self { owner, advice }
     }
 }
@@ -165,7 +157,7 @@ enum Trouble<'s> {
     Copy(ReplicaStatus),
 }
 
-fn trouble<'s>(r: &'s Replica, server: &ServerInfo, advice: NativeAdvice) -> Option<Trouble<'s>> {
+fn trouble<'s>(r: &'s Replica, server: &ServerInfo, advice: LagAdvice) -> Option<Trouble<'s>> {
     match r.role {
         ReplicaRole::Slot if advice.inspect_slot.is_none() => None,
         ReplicaRole::Slot if r.wal_status.as_deref() == Some("lost") => Some(Trouble::LostSlot),
@@ -174,7 +166,7 @@ fn trouble<'s>(r: &'s Replica, server: &ServerInfo, advice: NativeAdvice) -> Opt
     }
 }
 
-fn cases<'s>(replicas: &'s [Replica], server: &ServerInfo, engine: Engine, advice: NativeAdvice) -> Vec<Lagging<'s>> {
+fn cases<'s>(replicas: &'s [Replica], server: &ServerInfo, engine: Engine, advice: LagAdvice) -> Vec<Lagging<'s>> {
     let kind = engine.spec().replica_lag_kind();
     let case = |r: &'s Replica| {
         Some(match trouble(r, server, advice)? {
@@ -198,7 +190,7 @@ pub struct Lasting<Row> {
 impl<Row> Lasting<Row> {
     /// A copy is often late for a moment. Saved captures come every few minutes, so there it becomes a finding only
     /// when the capture before shows it too.
-    pub fn between(before: &[Replica], now: Vec<(Row, Replica)>, server: &ServerInfo, advice: NativeAdvice) -> Self {
+    pub fn between(before: &[Replica], now: Vec<(Row, Replica)>, server: &ServerInfo, advice: LagAdvice) -> Self {
         let in_trouble = |copy: &Replica| trouble(copy, server, advice).is_some();
         let same = |a: &Replica, b: &Replica| (a.role, &a.name, &a.database) == (b.role, &b.name, &b.database);
         let known = |copy: &Replica| before.iter().any(|earlier| same(earlier, copy) && in_trouble(earlier));
@@ -223,7 +215,7 @@ fn stopped_or_behind(server: &ServerInfo, r: &Replica) -> Option<ReplicaStatus> 
 }
 
 /// Only the server that feeds a copy is told the seconds and whose consumer it is. A standby knows its bytes alone.
-fn is_unread(server: &ServerInfo, r: &Replica, kind: ReplicaLagKind, advice: NativeAdvice) -> bool {
+fn is_unread(server: &ServerInfo, r: &Replica, kind: ReplicaLagKind, advice: LagAdvice) -> bool {
     let no_seconds = r.lag_seconds.is_none() && advice.measures_seconds.is_some_and(|measures| measures(server));
     let no_database = r.logical.is_none_or(|logical| logical && r.database.is_none());
     r.role == ReplicaRole::Replica && (no_seconds || kind == ReplicaLagKind::WalSlots && no_database)
@@ -318,7 +310,7 @@ fn decision(case: Lagging<'_>) -> Decision<Lagging<'_>> {
     }
 }
 
-fn words(case: &Lagging<'_>, advice: NativeAdvice) -> Words {
+fn words(case: &Lagging<'_>, advice: LagAdvice) -> Words {
     let mut words = match case {
         Lagging::Replica { replica, status, kind, .. } => replica_words(replica, *status, *kind, advice),
         Lagging::Slot(slot) => slot_words(slot, advice),
@@ -333,7 +325,7 @@ fn words(case: &Lagging<'_>, advice: NativeAdvice) -> Words {
 }
 
 /// A replica, a logical consumer or this server, stopped or behind.
-fn replica_words(r: &Replica, status: ReplicaStatus, lag_kind: ReplicaLagKind, advice: NativeAdvice) -> Words {
+fn replica_words(r: &Replica, status: ReplicaStatus, lag_kind: ReplicaLagKind, advice: LagAdvice) -> Words {
     let measures_replay = lag_kind == ReplicaLagKind::WalSlots;
     let consumer = r.is_logical();
     let mut words = Words::default();
@@ -413,7 +405,7 @@ fn replica_words(r: &Replica, status: ReplicaStatus, lag_kind: ReplicaLagKind, a
 }
 
 /// An inactive replication slot that keeps WAL.
-fn slot_words(slot: &InactiveSlot<'_>, advice: NativeAdvice) -> Words {
+fn slot_words(slot: &InactiveSlot<'_>, advice: LagAdvice) -> Words {
     let InactiveSlot { slot: r, kept, logical, capped, cap_known, can_cap, .. } = *slot;
     let mut words = Words {
         title: if logical {
@@ -457,7 +449,7 @@ fn slot_words(slot: &InactiveSlot<'_>, advice: NativeAdvice) -> Words {
     words
 }
 
-fn lost_slot_words(slot: &Replica, advice: NativeAdvice) -> Words {
+fn lost_slot_words(slot: &Replica, advice: LagAdvice) -> Words {
     let mut words = Words { title: t!("check.replica_lag.title.lost_slot", name = &slot.name), ..Words::default() };
     words.summary = t!("check.replica_lag.summary.lost_slot");
     words.impact_label = t!("check.replica_lag.impact.lost_slot");

@@ -98,8 +98,8 @@ impl NativeReplication for Mssql {
         culprit_mssql::replication::samples::topology_coverage_valid(source, has_topology)
     }
 
-    fn lag_advice(&self) -> culprit_checks::replica_lag::NativeAdvice {
-        culprit_checks::replica_lag::NativeAdvice {
+    fn lag_advice(&self) -> culprit_check_kit::replication::LagAdvice {
+        culprit_check_kit::replication::LagAdvice {
             measures_seconds: Some(culprit_mssql::replication::measures_seconds),
             ..Default::default()
         }

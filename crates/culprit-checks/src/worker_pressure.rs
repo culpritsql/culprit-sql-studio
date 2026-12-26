@@ -2,8 +2,10 @@
 
 use culprit_check_kit::{
     Applicability, CheckDecl, Contributed, Decision, Diagnosis, Evidence, GradedSignal, MetricEvidence, MetricValue,
-    Scan, SharedCheck, Verdict, Wording, Words, evidence::requirements::Requirement, settings::uptime_words,
-    worker_queue::WorkerQueue,
+    Scan, SharedCheck, Verdict, Wording, Words,
+    evidence::requirements::Requirement,
+    settings::uptime_words,
+    worker_queue::{WorkerPressureWords, WorkerQueue},
 };
 use culprit_model::finding::{Actionability, Category, Confidence, Subject, SubjectKind};
 use culprit_model::resources::{Pressure as PortablePressure, signal_id};
@@ -36,26 +38,13 @@ pub static DECLARATION: LazyLock<CheckDecl> = LazyLock::new(|| {
     declaration
 });
 
-pub type QueueWords = fn(WorkerQueue, Option<f64>, &str) -> Words;
-
-#[derive(Clone, Copy, Default)]
-pub struct WordsPolicy {
-    pub idle: Option<fn() -> String>,
-    pub fix: Option<fn() -> String>,
-    pub queue: Option<QueueWords>,
-}
-
-impl WordsPolicy {
-    pub const NEUTRAL: Self = Self { idle: None, fix: None, queue: None };
-}
-
 pub struct WorkerPressureDiagnosis {
     queue: Option<Contributed<WorkerQueue>>,
-    policy: WordsPolicy,
+    policy: WorkerPressureWords,
 }
 
 impl WorkerPressureDiagnosis {
-    pub fn bind(queue: Option<Contributed<WorkerQueue>>, policy: WordsPolicy) -> Self {
+    pub fn bind(queue: Option<Contributed<WorkerQueue>>, policy: WorkerPressureWords) -> Self {
         Self { queue, policy }
     }
 }
@@ -221,7 +210,7 @@ fn neutral_queue_words(queue: WorkerQueue, uptime_hours: Option<f64>, engine: &s
     words
 }
 
-fn words(input: &WorkerCase, server: &ServerInfo, policy: &WordsPolicy) -> Words {
+fn words(input: &WorkerCase, server: &ServerInfo, policy: &WorkerPressureWords) -> Words {
     let profile = input.engine.spec();
     let engine = profile.product(&server.product).map_or_else(|| profile.label(), |product| product.label);
     let labels = metrics(&input.case).map(|(key, _, _)| culprit_model::i18n::t(key, &[])).collect();

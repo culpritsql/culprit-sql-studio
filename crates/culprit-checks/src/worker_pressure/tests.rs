@@ -14,7 +14,7 @@ fn connections(used: f64, peak: Option<f64>, seconds_ago: Option<f64>) -> Findin
     if let Some(seconds) = seconds_ago {
         scan = scan.signal(signal_id::MAX_USED_CONNECTIONS_AGO, seconds, SignalUnit::Seconds);
     }
-    findings(&scan.admit(), &WorkerPressureDiagnosis::bind(None, WordsPolicy::NEUTRAL)).remove(0)
+    findings(&scan.admit(), &WorkerPressureDiagnosis::bind(None, WorkerPressureWords::default())).remove(0)
 }
 
 /// Near the limit now is what counts. A busiest moment is told only when it has passed.
@@ -53,7 +53,7 @@ fn queue(waiting: f64, total: Option<f64>, history: bool) -> Finding {
         confidence: Confidence::High,
     };
     let scan = ScanFixture::healthy().pressure(|pressure| pressure.uptime_hours = Some(30.0)).admit();
-    let check = WorkerPressureDiagnosis::bind(Some(scan.contributed(queue)), WordsPolicy::NEUTRAL);
+    let check = WorkerPressureDiagnosis::bind(Some(scan.contributed(queue)), WorkerPressureWords::default());
     findings(&scan, &check).remove(0)
 }
 

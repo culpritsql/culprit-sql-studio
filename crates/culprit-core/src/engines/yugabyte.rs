@@ -124,9 +124,9 @@ impl super::NativeStatementCounters for Yugabyte {
 }
 
 impl super::NativePressure for Yugabyte {
-    fn worker_pressure_words(&self) -> culprit_checks::worker_pressure::WordsPolicy {
+    fn worker_pressure_words(&self) -> culprit_check_kit::worker_queue::WorkerPressureWords {
         use culprit_yugabyte_knowledge::family::connection_limit_words as connections;
-        culprit_checks::worker_pressure::WordsPolicy {
+        culprit_check_kit::worker_queue::WorkerPressureWords {
             idle: Some(connections::idle),
             fix: Some(connections::fix),
             queue: None,
@@ -218,8 +218,8 @@ impl super::NativeScan for Yugabyte {
 impl super::NativeSourceVocabulary for Yugabyte {}
 
 impl super::NativeReplication for Yugabyte {
-    fn lag_advice(&self) -> culprit_checks::replica_lag::NativeAdvice {
-        culprit_checks::replica_lag::NativeAdvice {
+    fn lag_advice(&self) -> culprit_check_kit::replication::LagAdvice {
+        culprit_check_kit::replication::LagAdvice {
             inspect_slot: Some(portable::advice_fragments::family::slot_inspection_sql),
             ..Default::default()
         }

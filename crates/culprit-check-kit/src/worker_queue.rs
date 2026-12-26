@@ -17,3 +17,13 @@ pub struct WorkerQueue {
 pub fn seen_once() -> String {
     t!("common.caveat.seen_once", waits = t!("core.dashboard.tile.waits"), now = t!("core.dashboard.tile.now"))
 }
+
+/// The engine's own words about connections that wait for a worker. `None` where the shared words are enough.
+#[derive(Clone, Copy, Default)]
+pub struct WorkerPressureWords {
+    pub idle: Option<fn() -> String>,
+    pub fix: Option<fn() -> String>,
+    pub queue: Option<QueueWords>,
+}
+
+pub type QueueWords = fn(WorkerQueue, Option<f64>, &str) -> crate::Words;

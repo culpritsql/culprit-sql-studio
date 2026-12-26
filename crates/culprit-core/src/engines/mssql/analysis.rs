@@ -200,8 +200,8 @@ impl NativePressure for Mssql {
         )
     }
 
-    fn worker_pressure_words(&self) -> culprit_checks::worker_pressure::WordsPolicy {
-        culprit_checks::worker_pressure::WordsPolicy {
+    fn worker_pressure_words(&self) -> culprit_check_kit::worker_queue::WorkerPressureWords {
+        culprit_check_kit::worker_queue::WorkerPressureWords {
             idle: None,
             fix: None,
             queue: Some(culprit_mssql::worker_queue::words),

@@ -28,7 +28,7 @@ fn reported_where(
     measures_seconds: Option<fn(&ServerInfo) -> bool>,
 ) -> Vec<Finding> {
     let scan = ScanFixture::of(profile).pressure(|pressure| pressure.replicas.push(copy)).admit();
-    let advice = NativeAdvice {
+    let advice = LagAdvice {
         stopped: (profile.reporting.replica_lag_kind != ReplicaLagKind::WalSlots).then_some(|| "Its own fix.".into()),
         inspect_slot: Some(inspect),
         measures_seconds,
@@ -217,7 +217,7 @@ fn a_slot_needs_its_owners_statement() {
         let mut slot = Replica::new("copy", ReplicaRole::Slot);
         slot.wal_status = Some("lost".into());
         let scan = ScanFixture::healthy().pressure(|pressure| pressure.replicas.push(slot)).admit();
-        let advice = NativeAdvice { inspect_slot, ..NativeAdvice::default() };
+        let advice = LagAdvice { inspect_slot, ..LagAdvice::default() };
         ReplicaLagDiagnosis::bind(scan.engine(), advice).run(&scan.scan()).unwrap().listed.len()
     };
     assert_eq!(lost(Some(inspect)), 1);
@@ -233,7 +233,7 @@ fn a_copy_counts_only_when_the_capture_before_was_in_trouble_too() {
     };
     let server = ScanFixture::of(&PROFILE).admit().scan().server().clone();
     let judged = |before: &[Replica], now: Replica| {
-        let lasting = Lasting::between(before, vec![((), now)], &server, NativeAdvice::default());
+        let lasting = Lasting::between(before, vec![((), now)], &server, LagAdvice::default());
         (lasting.copies.len(), lasting.unconfirmed)
     };
     let (kept, held_back) = ((1, false), (0, true));

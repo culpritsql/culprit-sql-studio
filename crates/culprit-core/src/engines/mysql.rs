@@ -136,9 +136,9 @@ impl super::NativeStatementCounters for Mysql {
 }
 
 impl super::NativePressure for Mysql {
-    fn worker_pressure_words(&self) -> culprit_checks::worker_pressure::WordsPolicy {
+    fn worker_pressure_words(&self) -> culprit_check_kit::worker_queue::WorkerPressureWords {
         use culprit_mysql_knowledge::connection_limit_words as connections;
-        culprit_checks::worker_pressure::WordsPolicy {
+        culprit_check_kit::worker_queue::WorkerPressureWords {
             idle: Some(connections::idle),
             fix: Some(connections::fix),
             queue: None,
@@ -222,8 +222,8 @@ impl super::NativeReplication for Mysql {
         Some(&culprit_mysql_knowledge::replication::CHANNEL_TREND)
     }
 
-    fn lag_advice(&self) -> culprit_checks::replica_lag::NativeAdvice {
-        culprit_checks::replica_lag::NativeAdvice {
+    fn lag_advice(&self) -> culprit_check_kit::replication::LagAdvice {
+        culprit_check_kit::replication::LagAdvice {
             stopped: Some(culprit_mysql_knowledge::checks::stopped_replica_advice),
             ..Default::default()
         }

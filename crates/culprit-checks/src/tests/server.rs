@@ -4,7 +4,7 @@ use culprit_check_kit::{
     engine_policy::{AnalysisPolicies, EngineAnalysisPolicy},
     test_support::profile::PROFILE,
     test_support::{ScanFixture, assert_reports, findings, severity},
-    worker_queue::WorkerQueue,
+    worker_queue::{WorkerPressureWords, WorkerQueue},
 };
 use culprit_model::{
     FileKind, Fix, MeasurementScope, Severity,
@@ -28,7 +28,7 @@ use crate::{
     sequence_capacity::{CapacityEvidence, SequenceCapacityDiagnosis},
     slow_storage::SlowStorageDiagnosis,
     untrusted_constraint::UntrustedConstraintDiagnosis,
-    worker_pressure::{WordsPolicy, WorkerPressureDiagnosis},
+    worker_pressure::WorkerPressureDiagnosis,
 };
 
 const GB: f64 = 1024.0 * 1024.0 * 1024.0;
@@ -136,7 +136,7 @@ fn connection_limit(used: f64, peak: f64) -> Vec<Finding> {
         .signal(signal_id::CONNECTIONS, used, SignalUnit::Percent)
         .signal(signal_id::MAX_USED_CONNECTIONS, peak, SignalUnit::Percent)
         .admit();
-    findings(&fixture, &WorkerPressureDiagnosis::bind(None, WordsPolicy::NEUTRAL))
+    findings(&fixture, &WorkerPressureDiagnosis::bind(None, WorkerPressureWords::default()))
 }
 
 /// `graphs` deadlocks dated within the report's `hours`.
@@ -333,7 +333,7 @@ fn a_worker_queue_is_told_by_what_was_seen() {
             confidence: Confidence::High,
         };
         let queue = fixture.contributed(seen);
-        findings(&fixture, &WorkerPressureDiagnosis::bind(Some(queue), WordsPolicy::NEUTRAL)).remove(0)
+        findings(&fixture, &WorkerPressureDiagnosis::bind(Some(queue), WorkerPressureWords::default())).remove(0)
     };
     let waiting = t!("check.worker_pressure.summary.waiting", n = 3, count = format::count(3.0));
     let both = queue(3.0, Some(60_000.0));

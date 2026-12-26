@@ -37,7 +37,7 @@ pub trait NativeReplication: Send + Sync {
     }
 
     /// Optional native actions for the replication populations this owner can report.
-    fn lag_advice(&self) -> culprit_checks::replica_lag::NativeAdvice {
+    fn lag_advice(&self) -> culprit_check_kit::replication::LagAdvice {
         Default::default()
     }
 
