@@ -194,17 +194,33 @@ fn scan_opt_ins_do_not_switch_to_background_reads() {
     assert_eq!(RecordedExecution::READ.target, Target::RecordedRequest);
 }
 
+/// Every login may ask them, and they list only what it may see.
+const OPEN: [&str; 3] = ["columns", "databases", "tables"];
+/// They leave out the tables of the application that the login may not see.
+const OF_TABLES: [&str; 7] =
+    ["distribution_queue", "merges", "mutations", "parts", "replicas", "replication_queue", "tables"];
+
 fn right_to_read(statements: &[&str]) -> String {
-    let words = statements
-        .iter()
-        .flat_map(|sql| sql.split(|letter: char| !(letter.is_alphanumeric() || "._".contains(letter))));
+    // The columns of a log are visible to whoever may read that log.
+    let statements = statements.iter().map(|sql| sql.replace("system.columns WHERE database='system'", ""));
+    let asked = statements.collect::<Vec<_>>().join("\n");
+    let words = asked.split(|letter: char| !(letter.is_alphanumeric() || "._".contains(letter)));
     // A column can follow its table.
     let tables: BTreeSet<_> = words.filter_map(|word| word.strip_prefix("system.")?.split('.').next()).collect();
-    format!("SELECT ON system.{}", tables.into_iter().collect::<Vec<_>>().join(" + "))
+    let shown = if tables.contains("columns") {
+        Some("SHOW COLUMNS")
+    } else if OF_TABLES.iter().any(|table| tables.contains(table)) {
+        Some("SHOW TABLES")
+    } else {
+        tables.contains("databases").then_some("SHOW DATABASES")
+    };
+    let read = tables.into_iter().filter(|table| !OPEN.contains(table)).collect::<Vec<_>>().join(" + ");
+    let read = (!read.is_empty()).then(|| format!("SELECT ON system.{read}"));
+    shown.map(str::to_owned).into_iter().chain(read).collect::<Vec<_>>().join(" + ")
 }
 
 #[test]
-fn a_source_and_a_recipe_name_the_tables_that_their_statements_read() {
+fn a_source_and_a_recipe_name_the_right_that_opens_what_their_statements_read() {
     for read in READS.iter().chain([&Activity::READ]) {
         let [right] = read.source.needs else { panic!("{} names {:?}", read.source.name, read.source.needs) };
         assert_eq!(right.right, right_to_read(read.statements), "{}", read.source.name);
@@ -238,7 +254,7 @@ fn coverage_distinguishes_permission_denied_partial_and_completed_zero() {
     let failure = Availability::settled_failure(culprit_protocol::SourceShutdown::Quiescent, &denied, source).unwrap();
     assert_eq!(failure.coverage(source).state, SourceState::Unavailable);
     assert_eq!(failure.coverage(source).error_code, Some(ErrorCode::PermissionDenied));
-    let right = MissingRight::Named { rights: vec!["SELECT ON system.replicas".into()] };
+    let right = MissingRight::Named { rights: vec!["SHOW TABLES + SELECT ON system.replicas".into()] };
     assert_eq!(failure.coverage(source).missing_right, Some(right), "only what this source needs");
     assert!(Availability::settled_failure(culprit_protocol::SourceShutdown::Unconfirmed, &denied, source).is_none());
     let empty = Availability::Observed { records: 0, complete: true }.coverage(source);

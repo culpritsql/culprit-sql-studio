@@ -691,6 +691,6 @@ fn denied_clickhouse_table_statistics_name_the_native_table() {
     assert_eq!(lock.capability, culprit_model::Capability::TableStats);
     assert_eq!(
         lock.reason.text(),
-        "Reading table statistics (system.tables) in full needs SELECT ON system.tables, which this login lacks."
+        "Reading table statistics (system.tables) in full needs SHOW TABLES, which this login lacks."
     );
 }

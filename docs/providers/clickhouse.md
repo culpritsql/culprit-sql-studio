@@ -29,11 +29,11 @@ culprit conn add ch-local --env dev --url 'clickhouse://culprit_reader@127.0.0.1
 Create a least-privilege ClickHouse reader and grant catalog visibility on the monitored database plus `SELECT` on the `system.*` tables you want Culprit to inspect:
 
 ```sql
--- Core catalog and query-history visibility
+-- The tables of the application. Without this right the server also leaves them out of its lists of parts and queues,
+-- and gives no error. Every login may read system.databases, system.tables and system.columns.
 GRANT SHOW TABLES, SHOW COLUMNS ON analytics.* TO culprit_reader;
-GRANT SELECT ON system.databases TO culprit_reader;
-GRANT SELECT ON system.tables TO culprit_reader;
-GRANT SELECT ON system.columns TO culprit_reader;
+
+-- Which queries ran
 GRANT SELECT ON system.query_log TO culprit_reader;
 
 -- Live requests and MergeTree / cluster operational health
