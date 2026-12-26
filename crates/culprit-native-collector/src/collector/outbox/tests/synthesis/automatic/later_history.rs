@@ -19,11 +19,11 @@ use culprit_mssql::{
 use culprit_protocol::derived_diagnosis::participants::DerivedHistoryMatch;
 use tokio_util::sync::CancellationToken;
 
-const TEXT: &str = "0900AB";
+pub(super) const TEXT: &str = "0900AB";
 const BATCH: &str = "0200CD";
 
 /// The slow update with the names that Query Store has for it.
-fn named_update() -> ActivityObservation {
+pub(super) fn named_update() -> ActivityObservation {
     let mut row = slow_update();
     let (query, plan) = (plan().query, plan());
     row.database = Some("fixture".into());

@@ -338,7 +338,7 @@ async fn an_incident_with_the_evidence_of_another_one_costs_only_itself() {
     assert!(goes_without_evidence(wrong) && wrong.blames_no_statement());
     let sessions = wrong.case.participants.entries.iter().map(|entry| entry.id()).collect::<Vec<_>>();
     assert_eq!(sessions, ["43"], "it shows what the poll saw, and never the other request");
-    assert!(wrong.captures().all(|capture| capture.capture == *own.basis.capture()));
+    assert!(wrong.case.captures().all(|capture| capture.capture == *own.basis.capture()));
 }
 
 mod relational_inputs;

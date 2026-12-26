@@ -27,7 +27,8 @@ pub(crate) fn with_its_case(
     seen: &[SeenWait],
 ) -> Result<(Finding, DerivedCase)> {
     make_room(&mut finding, &case::has_room_for);
-    let case = case::of_finding(&finding, &finding.facts.base, text, measured, looked_at, rule, seen)?;
+    let mut case = case::of_finding(&finding, &finding.facts.base, text, measured, looked_at, rule, seen)?;
+    case.name_kept(seen.iter().map(|wait| &wait.capture));
     finding.facts.base.recorded_statement = None;
     finding.facts.base.query_had_the_trouble = false;
     Ok((finding, case))

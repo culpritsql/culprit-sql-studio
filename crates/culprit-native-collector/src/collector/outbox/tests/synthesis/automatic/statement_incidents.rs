@@ -44,7 +44,7 @@ fn request_of(later: i64) -> CollectionRequest {
 }
 
 /// Unlike the shared fixture, this one names the instance that it was read from.
-fn owned_source(later: i64) -> CollectionDescription {
+pub(super) fn owned_source(later: i64) -> CollectionDescription {
     let mut source = source();
     let (from, until) = request_of(later).bounds().unwrap();
     let owner = NativeReadContext {
@@ -101,7 +101,7 @@ fn hour_of(source: &CollectionDescription) -> UtcHour {
     UtcHour::containing(&UtcInstant::parse(&source.query_history().unwrap().interval.from).unwrap())
 }
 
-fn recorded(query: NativeQueryIdentity) -> RecordedHour {
+pub(super) fn recorded(query: NativeQueryIdentity) -> RecordedHour {
     recorded_in(hour_of(&source()), query)
 }
 
@@ -208,11 +208,11 @@ fn policies() -> DiagnosticPolicies {
     DiagnosticPolicies::for_activity("fixture", CollectionSubject::Database, ActivityPolicy::default()).unwrap()
 }
 
-async fn follow(outbox: &mut Outbox) -> culprit_model::Result<bool> {
+pub(super) async fn follow(outbox: &mut Outbox) -> culprit_model::Result<bool> {
     follow_hour(outbox, &std::sync::Arc::new(policies())).await
 }
 
-async fn diagnose(outbox: &mut Outbox) {
+pub(super) async fn diagnose(outbox: &mut Outbox) {
     let policies = policies();
     assert_eq!(analyze_pending(outbox, &policies, &CancellationToken::new(), 1, None).await.unwrap(), 1);
 }

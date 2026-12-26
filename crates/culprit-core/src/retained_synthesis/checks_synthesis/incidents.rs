@@ -215,6 +215,8 @@ pub(super) fn project(
         let engine = replay.engine.id();
         let mut incident =
             explanation.finish(verdict, engine, entry, description, database.clone(), original_interval)?;
+        let kept = replay.polls.iter().flat_map(|page| &page.kept);
+        incident.case.name_kept(kept.map(|wait| &wait.capture));
         if let Some(earlier) = earlier {
             incident.take_over_from(earlier, description);
         }

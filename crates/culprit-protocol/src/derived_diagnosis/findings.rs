@@ -165,7 +165,12 @@ impl<F: RecordedFinding> DerivedFinding<F> {
         self.is_valid()
             && self.analysis_id == description.analysis_id
             && self.display == description.display
-            && self.referenced_evidence().all(|reference| description.contains_capture_for(reference))
+            && self.inputs.iter().all(|reference| description.contains_capture_for(reference))
+            && self
+                .case
+                .participants
+                .evidence()
+                .all(|reference| description.contains_capture_for(reference) || self.case.names_as_kept(reference))
     }
 }
 

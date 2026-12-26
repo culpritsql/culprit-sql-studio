@@ -51,7 +51,8 @@ impl Synthesizer for RealAnalysis {
                     analyzer: self.analyzer(),
                     rules_version: self.rules_version(),
                 };
-                let earlier = EarlierAnalyses { answers: Some(answers), ..EarlierAnalyses::default() };
+                let polls = input.seen_waits();
+                let earlier = EarlierAnalyses { answers: Some(answers), polls, ..EarlierAnalyses::default() };
                 analyze_originals_in(request, |selection, roster| self.checks.prepare(selection, roster, earlier))
                     .map(|replayed| replayed.diagnosis)
             })?;
@@ -63,11 +64,14 @@ impl Synthesizer for RealAnalysis {
     }
 }
 
-pub(super) fn real_analysis(seen: &SeenIncidents) -> AutomaticSynthesis {
+pub(super) fn real_rules(seen: &SeenIncidents) -> impl Synthesizer + use<> {
     let checks =
         ChecksSynthesizer::new(Arc::new(culprit_core::analysis::Pipeline::builtin()), "queue-answers-1").unwrap();
-    let analysis = RealAnalysis { checks, seen: seen.clone() };
-    AutomaticSynthesis::new(Arc::new(analysis), CompletedCaptureBudget::default()).unwrap()
+    RealAnalysis { checks, seen: seen.clone() }
+}
+
+pub(super) fn real_analysis(seen: &SeenIncidents) -> AutomaticSynthesis {
+    AutomaticSynthesis::new(Arc::new(real_rules(seen)), CompletedCaptureBudget::default()).unwrap()
 }
 
 const SQL: &str = "UPDATE parcel SET depot = @depot WHERE route = @route";

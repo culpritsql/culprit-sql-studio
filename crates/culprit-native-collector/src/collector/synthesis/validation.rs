@@ -5,7 +5,7 @@ use culprit_model::EngineRefusal;
 use culprit_model::{ComponentVersion, error_detail::DeliveryProblem};
 use culprit_model::{EngineId, Roster, locate_error};
 use culprit_protocol::DiagnosticEvidenceRef;
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, BTreeSet};
 
 pub(crate) struct AuthenticatedRows(BTreeMap<String, EngineId>);
 
@@ -25,6 +25,15 @@ impl IncidentWithOwner<'_> {
 impl AuthenticatedRows {
     fn owner(&self, reference: &DiagnosticEvidenceRef) -> Result<EngineId> {
         self.0.get(&reference.key()?).cloned().ok_or_else(|| locate_error!(DeliveryProblem::Integrity.error()))
+    }
+
+    /// The analysis read the row itself, or the collector had kept it for the analysis.
+    fn require(&self, reference: &DiagnosticEvidenceRef, kept: &BTreeSet<String>) -> Result<()> {
+        let key = reference.key()?;
+        if self.0.contains_key(&key) || kept.contains(&key) {
+            return Ok(());
+        }
+        Err(locate_error!(DeliveryProblem::Integrity.error(), "synthesis.evidence.never_kept"))
     }
 
     pub(crate) fn admit_diagnosis(&self, diagnosis: &DerivedDiagnosis, roster: &Roster) -> Result<()> {
@@ -76,21 +85,30 @@ impl SynthesisInput {
             }
         }
         let rows = AuthenticatedRows(authenticated_rows);
+        let polls = self.rows_of_polls()?;
         for incident in &diagnosis.incidents {
             let earlier = self.earlier_answer(incident)?;
             for reference in incident.referenced_evidence() {
                 let is_known =
                     || earlier.is_some_and(|answer| answer.referenced_evidence().any(|row| row == reference));
                 if !is_known() {
-                    rows.owner(reference)?;
+                    rows.require(reference, &polls)?;
                 }
             }
         }
-        let findings = diagnosis.findings.iter().flat_map(DerivedFinding::referenced_evidence);
-        for reference in findings.chain(diagnosis.changes.iter().flat_map(DerivedChange::referenced_evidence)) {
+        for reference in diagnosis.findings.iter().flat_map(DerivedFinding::referenced_evidence) {
+            rows.require(reference, &polls)?;
+        }
+        for reference in diagnosis.changes.iter().flat_map(DerivedChange::referenced_evidence) {
             rows.owner(reference)?;
         }
         Ok(rows)
+    }
+
+    /// Of the short waits, the collector kept what a poll said about everybody who took part, and nothing else of the poll.
+    fn rows_of_polls(&self) -> Result<BTreeSet<String>> {
+        let kept = self.seen_waits.iter().flat_map(|page| &page.kept);
+        kept.flat_map(|wait| wait.taken.evidence()).map(DiagnosticEvidenceRef::key).collect()
     }
 
     /// The answer that this one took something over from. Its rows were authenticated before it was saved, so it has to be

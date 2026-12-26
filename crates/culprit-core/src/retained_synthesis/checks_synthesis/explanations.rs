@@ -115,7 +115,7 @@ impl<'a> IncidentExplanations<'a> {
             }
             linked.push(capture);
         }
-        let has_more = earlier.captures().any(|capture| !linked.contains(&capture));
+        let has_more = earlier.case.captures().any(|capture| !linked.contains(&capture));
         Ok(has_more.then_some((earlier, Originals::AllAreHere)))
     }
 

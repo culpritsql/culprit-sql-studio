@@ -191,7 +191,8 @@ impl<'a> ShownClaim<'a> {
 }
 
 fn append_answer(answer: &DerivedAnswer, output: &mut ProjectedRow) -> Result<()> {
-    let DerivedCase { headline, status, confidence, impact, claims, participants } = &answer.case;
+    // Everybody who took part names the rows, so the details alone say from which captures they were kept.
+    let DerivedCase { headline, status, confidence, impact, claims, participants, kept_captures: _ } = &answer.case;
     let statement = answer.statement.as_ref();
     let ids = |list: fn(&AnsweredStatement) -> Vec<&str>| cell(&statement.map(list).unwrap_or_default());
     Answer {

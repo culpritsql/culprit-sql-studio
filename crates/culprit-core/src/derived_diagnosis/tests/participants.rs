@@ -1,5 +1,5 @@
 //! A saved incident carries its participants with their receipts, and shows no value of the customer.
-use super::{DerivedIncident, description, incident, reference};
+use super::{DerivedIncident, capture, description, incident, reference};
 use culprit_model::{
     ActivityKey, NativeIdentity, SharedResourceIdentity, SharedResourceKind,
     derived_diagnosis::{DerivedAttributionStatus, DerivedParticipantRole, DerivedSessionState},
@@ -138,6 +138,36 @@ fn a_participant_can_only_rest_on_what_the_analysis_read() {
     statement.history = Some(DerivedHistoryMatch::NoMatch { captures: vec![reference("another").capture_ref()] });
     let row = with(searched);
     assert!(row.is_valid() && !row.fits_description(&description()));
+}
+
+/// The collector remembers what a poll saw, and the analysis of a later original uses it without reading that poll.
+#[test]
+fn a_case_can_rest_on_what_the_collector_had_kept_if_it_says_so() {
+    let mut unread = holder();
+    unread.evidence[0] = reference("poll");
+    let mut row = with(unread);
+    let [poll, other] = ["poll", "other"].map(capture);
+    row.case.name_kept([&other]);
+    assert!(row.case.kept_captures.is_empty(), "it cites nothing of this one");
+    assert!(!row.fits_description(&description()));
+    row.case.name_kept([&other, &poll, &poll]);
+    assert_eq!(row.case.kept_captures, std::slice::from_ref(&poll));
+    assert!(row.fits_description(&description()));
+    assert_eq!(serde_json::from_value::<DerivedIncident>(serde_json::to_value(&row).unwrap()).unwrap(), row);
+
+    // What an earlier answer had read has to be named as that answer's, and what was kept hasn't.
+    let earlier = incident();
+    row.take_over_from(&earlier, &description());
+    assert_eq!(row.earlier, None);
+    row.case.name_kept([]);
+    row.take_over_from(&earlier, &description());
+    assert_eq!(row.earlier.as_ref().unwrap().captures, std::slice::from_ref(&poll));
+
+    row.earlier = None;
+    for named in [vec![poll.clone(), poll.clone()], vec![poll, other]] {
+        row.case.kept_captures = named;
+        assert!(!row.is_valid(), "each one once, and only those that the case cites");
+    }
 }
 
 #[test]

@@ -29,8 +29,9 @@ impl DerivedIncident {
     /// Says which answer a part of the evidence comes from, if this analysis couldn't read all of it itself.
     pub fn take_over_from(&mut self, earlier: &DerivedIncident, description: &DerivedDiagnosisDescription) {
         let mut captures = Vec::new();
-        for capture in self.captures() {
-            if !description.contains_capture(&capture) && !captures.contains(&capture) {
+        for capture in self.case.captures() {
+            let is_known = description.contains_capture(&capture) || self.case.kept_captures.contains(&capture);
+            if !is_known && !captures.contains(&capture) {
                 captures.push(capture);
             }
         }
@@ -41,21 +42,15 @@ impl DerivedIncident {
         });
     }
 
-    /// Everything it rests on was read by this analysis, or by the earlier one that it names.
+    /// Everything it rests on was read by this analysis or by the earlier one that it names, or the case names it as kept.
     pub(super) fn names_its_evidence(&self, description: &DerivedDiagnosisDescription) -> bool {
         let earlier = self.earlier.as_ref();
         earlier.is_none_or(|earlier| earlier.is_valid() && earlier.analysis_id != self.analysis_id)
             && description.contains_capture_for(&self.revision_reference)
-            && self.captures().all(|capture| {
+            && self.case.captures().all(|capture| {
                 description.contains_capture(&capture)
+                    || self.case.kept_captures.contains(&capture)
                     || earlier.is_some_and(|earlier| earlier.captures.contains(&capture))
             })
-    }
-
-    /// Where everybody who is named was seen, and where a statement was looked for.
-    pub fn captures(&self) -> impl Iterator<Item = DiagnosticCaptureRef> {
-        let participants = &self.case.participants;
-        let whole = participants.searched().chain(participants.answered_in());
-        participants.evidence().map(|reference| reference.capture_ref()).chain(whole.cloned())
     }
 }

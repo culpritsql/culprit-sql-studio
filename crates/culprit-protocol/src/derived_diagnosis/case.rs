@@ -1,7 +1,7 @@
 //! What is known of one case. An incident and a finding save it in the same form, so whoever reads one of them gets the
 //! same kind of answer. `culprit-checks` decides everything in it.
 use super::{DerivedParticipants, valid_derived_utc, validation::valid_prose};
-use crate::DiagnosticEvidenceRef;
+use crate::{DiagnosticCaptureRef, DiagnosticEvidenceRef};
 use culprit_model::{
     Counter, LocalizedText, NativeQueryIdentity,
     derived_diagnosis::{DerivedAttributionStatus, DerivedClaimKind},
@@ -91,12 +91,51 @@ pub struct DerivedCase {
     pub claims: Vec<DerivedClaim>,
     /// Who and what took part, and who waited for whom.
     pub participants: DerivedParticipants,
+    /// The captures from which the collector had kept what the case says about them. The analysis didn't read them itself.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    #[ts(as = "Option<Vec<DiagnosticCaptureRef>>", optional)]
+    pub kept_captures: Vec<DiagnosticCaptureRef>,
 }
 
 impl DerivedCase {
     pub fn new(verdict: CaseVerdict, claims: Vec<DerivedClaim>, participants: DerivedParticipants) -> Self {
         let CaseVerdict { status, headline, confidence, impact } = verdict;
-        Self { headline: headline.map(LocalizedText::new), status, confidence, impact, claims, participants }
+        let headline = headline.map(LocalizedText::new);
+        Self { headline, status, confidence, impact, claims, participants, kept_captures: Vec::new() }
+    }
+
+    /// Names those of the kept captures that the case cites.
+    pub fn name_kept<'a>(&mut self, kept: impl IntoIterator<Item = &'a DiagnosticCaptureRef>) {
+        let cited: Vec<_> = self.captures().collect();
+        let mut named = Vec::new();
+        for capture in kept {
+            if cited.contains(capture) && !named.contains(capture) {
+                named.push(capture.clone());
+            }
+        }
+        self.kept_captures = named;
+    }
+
+    /// Whether the case says that this row comes from what the collector had kept. Only the collector knows if that is true.
+    pub(super) fn names_as_kept(&self, reference: &DiagnosticEvidenceRef) -> bool {
+        self.kept_captures.iter().any(|capture| reference.belongs_to(capture))
+    }
+
+    /// Where everybody who is named was seen, and where a statement was looked for.
+    pub fn captures(&self) -> impl Iterator<Item = DiagnosticCaptureRef> {
+        let whole = self.participants.searched().chain(self.participants.answered_in());
+        self.participants.evidence().map(DiagnosticEvidenceRef::capture_ref).chain(whole.cloned())
+    }
+
+    fn cites_what_it_names_as_kept(&self) -> bool {
+        let kept = &self.kept_captures;
+        if kept.is_empty() {
+            return true;
+        }
+        let cited: Vec<_> = self.captures().collect();
+        let is_named_once = |(at, capture): (usize, &DiagnosticCaptureRef)| !kept[..at].contains(capture);
+        kept.iter().all(|capture| capture.is_valid() && cited.contains(capture))
+            && kept.iter().enumerate().all(is_named_once)
     }
 
     /// The text to show first. An ellipsis says where its source has cut it.
@@ -113,6 +152,7 @@ impl DerivedCase {
         self.participants.is_valid()
             && self.participants.allows(self.status)
             && self.impact.is_valid()
+            && self.cites_what_it_names_as_kept()
             && self.sentences().all(|text| valid_prose(text) && text.source().is_some() && text.source_matches_text())
     }
 
@@ -129,10 +169,10 @@ impl DerivedCase {
     /// For everybody who may not see a value of the customer's data. A new field doesn't compile until somebody has decided
     /// about it.
     pub fn redact_for_grammar(&mut self, grammar: &GrammarProfile) {
-        let Self { headline, status, confidence, impact, claims, participants } = self;
+        let Self { headline, status, confidence, impact, claims, participants, kept_captures } = self;
         let DerivedConfidence { level, reasons } = confidence;
         let DerivedImpact { score, waiting, shares, over_day } = impact;
-        public((status, level, score, waiting, shares, over_day));
+        public((status, level, score, waiting, shares, over_day, kept_captures));
         let claims = claims.iter_mut().map(|DerivedClaim { kind, text }| {
             public(kind);
             text

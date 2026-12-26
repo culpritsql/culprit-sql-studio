@@ -44,7 +44,8 @@ pub(super) struct Case<'a> {
 }
 impl<'a> Case<'a> {
     pub fn new(row: &'a DerivedCase) -> Self {
-        let DerivedCase { headline, status, confidence, impact, claims, participants: case } = row;
+        // Each participant already names the rows that show it.
+        let DerivedCase { headline, status, confidence, impact, claims, participants: case, kept_captures: _ } = row;
         let texts = headline.iter().chain(&confidence.reasons).chain(claims.iter().map(|claim| &claim.text));
         Self {
             headline: headline.as_deref().map(preview),
