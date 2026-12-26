@@ -110,6 +110,26 @@ culprit live shop-staging --json > /tmp/culprit-live.json
 culprit live shop-staging --cancel 42 --observation /tmp/culprit-live.json
 ```
 
+### A SQL Server login with rights on one database only
+
+On a SQL Server of your own, a right on a database shows what belongs to that database. Whatever the server keeps for all
+its databases needs a right on the server: `VIEW SERVER PERFORMANCE STATE` from SQL Server 2022 on, `VIEW SERVER STATE`
+before that. With `VIEW DATABASE STATE`, `VIEW DATABASE PERFORMANCE STATE` and `VIEW DEFINITION` alone, SQL Server 2022
+gives a scan this:
+
+| It reads | It refuses |
+|---|---|
+| Query Store: queries, plans and their waits | Open transactions, the waits of the server, performance counters |
+| Tables, indexes, columns, statistics and constraints | The queues for query memory, compiling and workers |
+| The settings of the database and the server | Cached statements and plans, missing-index suggestions |
+| The size of the data files, damaged pages | The speed of the files, the space in tempdb and in the log, the version store |
+| | The other logins, and sessions without encryption |
+
+The poll for active sessions is refused as a whole. So a collector with such a login never sees who is active or who blocks
+whom, and it opens no incident about that. The poll says so and names the missing right, on SQL Server 2022 and
+2025. In a scan each refused part says "Permission denied (code 300)" and never counts as healthy. On Azure SQL Database
+the right on the database is enough for the poll.
+
 ### SSH jump hosts
 
 Enable **SSH jump host** when adding a server connection, or open **SSH** on a saved connection's card. Enter a host such as `reader@bastion` or an alias from your OpenSSH configuration. The same settings work on connections added through Azure or AWS discovery. **Test connection** checks a draft with the saved database credentials before you save it.
