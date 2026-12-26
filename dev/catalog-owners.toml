@@ -2681,6 +2681,7 @@ keys = [
   "view.storage.scope",
   "view.synthesis.action_sql",
   "view.synthesis.context.acquisition_only",
+  "view.synthesis.context.all_changed",
   "view.synthesis.context.ambiguous_catalog",
   "view.synthesis.context.as_of",
   "view.synthesis.context.catalog_dropped",

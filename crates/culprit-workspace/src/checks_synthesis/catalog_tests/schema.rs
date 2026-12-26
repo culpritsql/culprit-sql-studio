@@ -263,11 +263,63 @@ async fn contradictory_parent_generation_or_object_kind_withdraws_schema_while_s
     }
 }
 
+fn table_record(table: MssqlTableSnapshot) -> TelemetryRecord {
+    use culprit_core::{
+        Observation, ObservationBody,
+        facts::{EngineFact, MssqlFact},
+    };
+    let key = table.identity.key().unwrap();
+    let body = ObservationBody::Engine(EngineFact::Mssql(MssqlFact::MssqlTable(Box::new(table))));
+    TelemetryRecord::Operational(Observation::sample(source_id::TABLES, key, body))
+}
+
+/// A capture that read exactly these rows and nothing less.
+async fn whole_capture(
+    mut source: CollectionDescription,
+    rows: Vec<TelemetryRecord>,
+    sequence: u64,
+    at: &str,
+    family: EvidenceFamily,
+) -> EvidenceCapture {
+    let SourceObservation::Snapshot { snapshot, .. } = &mut source.observation else { panic!() };
+    snapshot.records = rows.len() as u32;
+    snapshot.sources = vec![StateSourceCoverage::collected(snapshot.sources[0].source.clone(), rows.len() as u32)];
+    capture(source, rows, sequence, at, family).await
+}
+
+/// A nightly rebuild of all indexes gives every table a new time. Nothing is known then until both captures are newer.
+#[tokio::test]
+async fn a_rebuild_of_every_table_between_two_captures_says_how_many_rows_are_missing_and_why() {
+    let query = query().await;
+    let primary = query.verified_original().unwrap();
+    let mut rebuilt = native_table();
+    rebuilt.modified_without_offset = "2020-01-01T09:30:00.007".into();
+    let (tables, _) = table_rows(&primary, "2020-01-01T10:00:00Z", false);
+    let (indexes, mut of_indexes) = index_rows(&primary, "2020-01-01T10:01:00Z", false, false);
+    of_indexes.truncate(1);
+    let family = EvidenceFamily::OperationalSamples;
+    let tables = whole_capture(tables, vec![table_record(rebuilt)], 163, "2020-01-01T10:00:00Z", family).await;
+    let indexes = whole_capture(indexes, of_indexes, 164, "2020-01-01T10:01:00Z", family).await;
+    let captures = [&tables, &indexes].map(|capture| capture.verified_original().unwrap());
+    let (context, snapshot) = project(&primary, &[&primary, &captures[0], &captures[1]]);
+
+    assert!(snapshot.tables.is_empty() && snapshot.indexes.is_empty());
+    let issues = context.issues();
+    assert!(issues.contains(&DerivedContextIssue::ChangedCatalogSubject), "{issues:?}");
+    assert!(!issues.contains(&DerivedContextIssue::PartialCatalog), "both lists were read to their end: {issues:?}");
+    for source in ["tables", "indexes"] {
+        let read = snapshot.sources.iter().find(|read| read.source == source).unwrap();
+        assert_eq!(read.state, SourceState::Partial, "{source}");
+        let reason = read.reason.as_ref().unwrap().to_string();
+        assert!(reason.starts_with("The only row of this source is about a table that was changed"), "{reason}");
+    }
+}
+
 /// Before, one table that somebody changed between two captures silenced every check of the database's indexes.
 #[tokio::test]
 async fn one_changed_table_costs_only_itself_and_the_others_keep_their_own_options() {
     use culprit_core::{
-        Observation, ObservationBody,
+        ObservationBody,
         facts::{EngineFact, MssqlFact},
     };
     let query = query().await;
@@ -279,12 +331,7 @@ async fn one_changed_table_costs_only_itself_and_the_others_keep_their_own_optio
 
     // The changed table comes first, so what follows it is no longer where it was.
     let (tables, _) = table_rows(&primary, "2020-01-01T10:00:00Z", false);
-    let row = |table: MssqlTableSnapshot| {
-        let key = table.identity.key().unwrap();
-        let body = ObservationBody::Engine(EngineFact::Mssql(MssqlFact::MssqlTable(Box::new(table))));
-        TelemetryRecord::Operational(Observation::sample(source_id::TABLES, key, body))
-    };
-    let of_tables = vec![row(changed), row(invoices.clone())];
+    let of_tables = vec![table_record(changed), table_record(invoices.clone())];
 
     let (indexes, mut of_indexes) = index_rows(&primary, "2020-01-01T10:01:00Z", false, false);
     of_indexes.truncate(1);
@@ -311,15 +358,12 @@ async fn one_changed_table_costs_only_itself_and_the_others_keep_their_own_optio
     let of_triggers = vec![TelemetryRecord::ObjectDefinition(trigger)];
 
     let mut captures = Vec::new();
-    for (sequence, at, family, mut source, rows) in [
+    for (sequence, at, family, source, rows) in [
         (160, "2020-01-01T10:00:00Z", EvidenceFamily::OperationalSamples, tables, of_tables),
         (161, "2020-01-01T10:01:00Z", EvidenceFamily::OperationalSamples, indexes, of_indexes),
         (162, "2020-01-01T10:10:00Z", EvidenceFamily::ObjectDefinitions, triggers, of_triggers),
     ] {
-        let SourceObservation::Snapshot { snapshot, .. } = &mut source.observation else { panic!() };
-        snapshot.records = rows.len() as u32;
-        snapshot.sources = vec![StateSourceCoverage::collected(snapshot.sources[0].source.clone(), rows.len() as u32)];
-        captures.push(capture(source, rows, sequence, at, family).await);
+        captures.push(whole_capture(source, rows, sequence, at, family).await);
     }
     let captures = captures.iter().map(|capture| capture.verified_original().unwrap()).collect::<Vec<_>>();
     let mut originals = vec![&primary];

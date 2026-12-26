@@ -215,6 +215,9 @@ where
                 context.provenance.append(input, projected, &mut context.rows)?;
             }
         }
+        if !selected.is_whole() && selected.kept().next().is_none() {
+            context.coverage.record_all_changed(native, selected.original.records().len());
+        }
         Ok(())
     }
 

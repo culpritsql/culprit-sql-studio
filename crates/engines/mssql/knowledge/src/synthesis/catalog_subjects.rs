@@ -54,6 +54,15 @@ struct MssqlCatalogSubjects<'a> {
 
 impl<Request, Source, Row> MssqlFact<Request, Source, Row> {
     /// Each capture is read at another time. One table that somebody changed in between costs only the rows about it.
+    ///
+    /// What moves the `modify_date` of a table, the same on SQL Server 2022 and 2025:
+    ///
+    /// | another time | the same time |
+    /// |---|---|
+    /// | an index created, dropped, disabled or rebuilt | an index reorganized |
+    /// | a trigger created or disabled | statistics created or updated |
+    /// | a new foreign key, for both of its tables | rows inserted, the table truncated |
+    /// | a foreign key switched off, for the table that has it | |
     pub fn compare_captures(reads: &[CatalogRead<'_, Self>]) -> ChangedInBetween {
         let rows = || reads.iter().flat_map(|read| read.own().flatten());
         let mut subjects = MssqlCatalogSubjects::default();

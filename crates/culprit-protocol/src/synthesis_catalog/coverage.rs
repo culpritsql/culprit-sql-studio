@@ -130,6 +130,21 @@ impl<D> CatalogCoverage<DatasetFields<D>> {
         self.set_canonical(SourceId::from_static(source), empty, complete);
         self.record(dataset, input, complete);
     }
+
+    /// All rows of this capture are about something that changed before another capture was taken. They were read, but none
+    /// is left, and "read, and nothing there" would be a wrong answer.
+    pub fn record_all_changed(&mut self, native: &StateSnapshotDescription<DatasetFields<D>>, rows: usize) {
+        let count = culprit_model::format::count(rows as f64);
+        let reason = message!("view.synthesis.context.all_changed", n = rows, count = count);
+        let own = |source: &SourceId| {
+            native.sources.iter().any(|read| source.as_str() == read.source)
+                || canonical_sources(&native.dataset).contains(&source.as_str())
+        };
+        for outcome in self.native.iter_mut().chain(&mut self.canonical).filter(|outcome| own(&outcome.source)) {
+            outcome.state = SourceState::Partial;
+            outcome.reason = Some(LocalizedText::new(reason.clone()));
+        }
+    }
 }
 
 impl<D: PartialEq> CatalogCoverage<DatasetFields<D>> {
@@ -287,6 +302,38 @@ mod tests {
                 outcomes.get(2).map(|row| row.source.as_str()),
                 (foreign_keys && checks).then_some("constraints")
             );
+        }
+    }
+
+    #[test]
+    fn a_capture_whose_rows_all_changed_says_so_and_costs_the_other_captures_nothing() {
+        type Dataset = DatasetFields<()>;
+        let capture = |dataset, source: &str, rows| StateSnapshotDescription {
+            dataset,
+            observed_from: "2020-01-01T10:00:00Z".into(),
+            observed_until: "2020-01-01T10:00:01Z".into(),
+            records: rows,
+            sources: vec![StateSourceCoverage::collected(source.into(), rows)],
+        };
+        let (tables, settings) = (capture(Dataset::Tables, "tables", 1200), capture(Dataset::Settings, "settings", 3));
+        let mut read = CatalogCoverage::default();
+        read.record_native(&tables, 0, true).unwrap();
+        read.record_native(&settings, 1, true).unwrap();
+        let mut declared = CatalogCoverage::default();
+        declared.record_declared(Dataset::Tables, 0, true, false);
+        for mut coverage in [read, declared] {
+            coverage.record_all_changed(&tables, 1200);
+            let mut sources = vec![
+                read_outcome(&tables.sources[0], 1200, true).unwrap(),
+                read_outcome(&settings.sources[0], 3, true).unwrap(),
+            ];
+            coverage.apply_to(&mut sources);
+            assert_eq!(
+                sources.iter().map(|read| read.state).collect::<Vec<_>>(),
+                [SourceState::Partial, SourceState::Collected]
+            );
+            let reason = sources[0].reason.as_ref().unwrap().to_string();
+            assert!(reason.contains("1,200") && reason.contains("changed between two reads"), "{reason}");
         }
     }
 
