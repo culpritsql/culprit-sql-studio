@@ -264,7 +264,7 @@ PROTOCOL = frozenset(name + ".ts" for name in """
     RecipeSubject
     AttemptPurpose CollectorCaptureOutcome CollectorConnectionDescription CollectorConnectionNativeLink
     CollectorConnectionObservation CollectorConnectionOriginalEvidence
-    DamagedRows FailedWork ReadLacks Recorded UnseenEnd DiagnosticRevision EpisodeHistory EpisodeRevision SecondaryReader SecondaryRecoveryPoint
+    ArchiveRootRead DamagedRows FailedWork ReadLacks Recorded UnseenEnd DiagnosticRevision EpisodeHistory EpisodeRevision SecondaryReader SecondaryRecoveryPoint
     ProviderReadCoverage ProviderReadDisposition ProviderReadGap ProviderSetupAccounting
     SourceObservation
     ActivityRequestFocus ActivityWaitFocus
