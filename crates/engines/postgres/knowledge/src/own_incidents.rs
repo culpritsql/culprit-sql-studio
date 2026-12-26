@@ -5,9 +5,9 @@ use crate::{
     facts::PostgresFact,
     incident_history::{
         PostgresIncidentFamily as Family,
-        counter_events::{FailurePopulation, qualified_sequence, recorded_failure},
+        counter_events::{FailurePopulation, archives_again, qualified_sequence, recorded_failure},
     },
-    replication::slot::PostgresSlotLoss,
+    replication::slot::{PostgresSlotLoss, slot_is_usable},
     retention::cleanup::{CleanupCapture, CleanupRow, holder_database},
     timescale::jobs::evidence::{SchedulerRow, TimescaleJobPoint, TimescaleOriginal},
     transaction_metadata::TransactionActor,
@@ -16,7 +16,11 @@ use culprit_check_kit::{
     incident_limit::Extent,
     own_incidents::{IncidentRead, IncidentRow, OwnIncidents, Recorded, ReplicaSample},
 };
-use culprit_model::{ObservationBounds, i18n::Message, resources::capacity_steps};
+use culprit_model::{
+    ObservationBounds,
+    i18n::Message,
+    resources::{capacity_steps, has_capacity},
+};
 use culprit_protocol::{
     DatasetFields,
     diagnostic_revision::Moment,
@@ -170,13 +174,24 @@ where
     }
 
     fn is_over(family: Family, read: &IncidentRead<'_, Self, Source>, row: &IncidentRow<'_, Self, Row>) -> bool {
-        match (family, row) {
-            (Family::TimescaleJobs, IncidentRow::Operational(row)) => {
-                jobs(read).is_some_and(|original| original.observes_healthy(row))
+        let row = match row {
+            IncidentRow::Operational(row) => row,
+            IncidentRow::Replica { source, sample: ReplicaSample::Shared(point) } => {
+                return family == Family::Slots && slot_is_usable(source, point);
             }
-            (Family::TimescaleJobs, IncidentRow::Replica { .. }) => false,
-            // The absence of a failure, a slot or an old transaction doesn't show that its cause is gone.
-            (Family::Database | Family::Sequences | Family::Cleanup | Family::Archiver | Family::Slots, _) => false,
+            IncidentRow::Replica { .. } => return false,
+        };
+        let sample = row.row.sample();
+        match (family, row.row.shared_body()) {
+            (Family::TimescaleJobs, _) => jobs(read).is_some_and(|original| original.observes_healthy(row)),
+            (Family::Sequences, Some(SharedBody::Catalog(point))) => qualified_sequence(sample.source, point)
+                .is_some_and(|sequence| has_capacity(sample.key, point, &sequence)),
+            (Family::Archiver, Some(SharedBody::Counters(point))) => archives_again(sample.source, point),
+            (Family::Cleanup, _) => {
+                cleanup(read).zip(cleanup_row(row)).is_some_and(|(capture, holder)| capture.no_longer_holds(holder))
+            }
+            // The absence of a failure doesn't show that its cause is gone.
+            (Family::Database | Family::Sequences | Family::Archiver | Family::Slots, _) => false,
         }
     }
 

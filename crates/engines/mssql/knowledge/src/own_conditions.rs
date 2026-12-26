@@ -107,6 +107,12 @@ where
         Ok(requests().filter(|(_, request)| refused.contains(&request.key.session)).map(|(place, _)| place).collect())
     }
 
+    /// The task is still there and holds none of the space any more. All other rows only say what they find.
+    fn is_over(family: Family, _: &IncidentRead<'_, Self, Source>, row: &RowView<'_, Self, Row>) -> bool {
+        let Some(MssqlFact::TaskSpace(task)) = row.own else { return false };
+        family == Family::TaskSpace && task.retained_bytes() == Some(0)
+    }
+
     /// One row says who holds the cleanup back. The queue of a server can lie in many rows.
     fn cleared<'a>(
         family: Family,
@@ -140,10 +146,7 @@ where
     #[deny(clippy::wildcard_enum_match_arm)]
     fn moment(condition: &MssqlOriginalCondition, row: &RowView<'_, Self, Row>) -> Option<Moment> {
         match condition {
-            MssqlOriginalCondition::ExtendedEvent { .. } => {
-                let MssqlFact::MssqlExtendedEvent(event) = row.own? else { return None };
-                Some(crate::native_failures::extended_events::moment(event))
-            }
+            MssqlOriginalCondition::ExtendedEvent { .. } => <Self as OwnConditions<Source, Row>>::logged_at(row),
             MssqlOriginalCondition::OutOfMemory => {
                 let MssqlFact::MssqlOutOfMemory(event) = row.own? else { return None };
                 Some(Moment::on_the_servers_clock(Some(&event.event_time_without_offset)))
@@ -152,5 +155,10 @@ where
             | MssqlOriginalCondition::CleanupBoundary { .. }
             | MssqlOriginalCondition::TemporarySpace { .. } => None,
         }
+    }
+
+    fn logged_at(row: &RowView<'_, Self, Row>) -> Option<Moment> {
+        let MssqlFact::MssqlExtendedEvent(event) = row.own? else { return None };
+        Some(crate::native_failures::extended_events::moment(event))
     }
 }

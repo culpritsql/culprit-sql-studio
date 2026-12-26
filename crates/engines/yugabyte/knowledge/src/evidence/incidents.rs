@@ -23,6 +23,21 @@ pub fn node_at_hard_limit<'a>(
     captured_from: &str,
     captured_until: &str,
 ) -> Option<&'a str> {
+    let (node, used, limit) = node_memory(counters, captured_from, captured_until)?;
+    (used >= limit).then_some(node)
+}
+
+/// Whether the node measured its memory again and is below its limit.
+pub fn node_below_hard_limit(counters: &NativeCounterSet, captured_from: &str, captured_until: &str) -> bool {
+    node_memory(counters, captured_from, captured_until).is_some_and(|(_, used, limit)| used < limit)
+}
+
+/// The node, what it uses, and its limit.
+fn node_memory<'a>(
+    counters: &'a NativeCounterSet,
+    captured_from: &str,
+    captured_until: &str,
+) -> Option<(&'a str, u64, u64)> {
     let node = counters.identity.id.as_str();
     crate::statements::node_member(node)?;
     let bounds = ObservationBounds::new(captured_from, captured_until)?;
@@ -44,7 +59,7 @@ pub fn node_at_hard_limit<'a>(
     };
     let used = gauge("tserver-root-tracked-bytes", "tracked")?;
     let limit = gauge("tserver-root-hard-limit", "hard_limit")?;
-    (limit > 0 && used >= limit).then_some(node)
+    (limit > 0).then_some((node, used, limit))
 }
 
 #[cfg(test)]

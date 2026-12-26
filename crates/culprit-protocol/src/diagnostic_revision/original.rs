@@ -9,7 +9,7 @@ use crate::{
     replication_pressure::{ReplicationPressurePoint, ReplicationPressureTrigger},
 };
 use culprit_model::{Result, UtcInstant, coverage::SourceState};
-use std::collections::{BTreeMap, HashMap};
+use std::collections::{BTreeMap, HashMap, HashSet};
 
 /// Event history may carry an acquisition time but cannot establish a current population.
 pub enum OriginalAcquisition {
@@ -37,6 +37,13 @@ impl OriginalAcquisition {
         }
         Ok(())
     }
+
+    /// The row shows neither a trouble nor that one is over.
+    pub(super) fn observe_undecided(&mut self, reference: &DiagnosticEvidenceRef) {
+        if let Self::Snapshot(inventory) = self {
+            inventory.undecided.insert(reference.native_key.clone());
+        }
+    }
 }
 
 /// Only retain the clock and the distinct, uninterrupted sources. The observation roster,
@@ -47,6 +54,8 @@ pub struct RecoveryInventory {
     complete: BTreeMap<String, SourceState>,
     declared: usize,
     healthy: HashMap<NativeRecordIdentity, DiagnosticEvidenceRef>,
+    /// What still has a row, but none that can tell.
+    undecided: HashSet<NativeRecordIdentity>,
     cleared_source: Option<String>,
 }
 
@@ -67,6 +76,7 @@ impl RecoveryInventory {
             complete,
             declared: snapshot.sources.len(),
             healthy: HashMap::new(),
+            undecided: HashSet::new(),
             cleared_source: None,
         })
     }
@@ -92,17 +102,29 @@ impl RecoveryInventory {
                 observed_at: self.until.clone(),
                 point: Box::new(recovered(trigger)?),
             },
-            RecoveryBasis::Subject(subject) => DiagnosticRecoveryProof::ObservedHealthySubject {
-                observation: Box::new(self.healthy.get(subject)?.clone()),
-                capture: input.clone(),
-                observed_at: self.until.clone(),
-            },
+            RecoveryBasis::Subject(subject) => self.shown_healthy(input, subject)?,
+            RecoveryBasis::Listed(subject) if self.undecided.contains(subject) => return None,
+            RecoveryBasis::Listed(subject) => self
+                .shown_healthy(input, subject)
+                .unwrap_or_else(|| DiagnosticRecoveryProof::CompleteScope { capture: input.clone() }),
             RecoveryBasis::Population { .. } if self.population_recovered(key) => {
                 DiagnosticRecoveryProof::CompleteScope { capture: input.clone() }
             }
             _ => return None,
         };
         self.supports(scope, history, &proof).then_some(proof)
+    }
+
+    fn shown_healthy(
+        &self,
+        input: &DiagnosticCaptureRef,
+        subject: &NativeRecordIdentity,
+    ) -> Option<DiagnosticRecoveryProof> {
+        Some(DiagnosticRecoveryProof::ObservedHealthySubject {
+            observation: Box::new(self.healthy.get(subject)?.clone()),
+            capture: input.clone(),
+            observed_at: self.until.clone(),
+        })
     }
 
     fn population_recovered(&self, key: &NativeRecordIdentity) -> bool {
@@ -132,21 +154,22 @@ impl RecoveryInventory {
         if last_seen > self.until.datetime() {
             return false;
         }
-        match proof {
-            DiagnosticRecoveryProof::CompleteScope { .. } => {
-                let quiet = (self.until.datetime() - last_seen).to_std().unwrap_or_default();
-                matches!(history.signal.recovery_basis(), RecoveryBasis::Population { quiet_for } if quiet >= quiet_for)
+        // Without a run of the server, nothing but the time says which of two reads was the later one.
+        let read_afterwards = || scope.native_epoch.is_some() || last_seen <= self.from.datetime();
+        match (proof, history.signal.recovery_basis()) {
+            (DiagnosticRecoveryProof::CompleteScope { .. }, RecoveryBasis::Population { quiet_for }) => {
+                (self.until.datetime() - last_seen).to_std().unwrap_or_default() >= quiet_for
             }
-            DiagnosticRecoveryProof::ObservedHealthySubject { observed_at, .. } => {
-                *state == SourceState::Collected
-                    && observed_at == &self.until
-                    && (scope.native_epoch.is_some() || last_seen <= self.from.datetime())
+            (DiagnosticRecoveryProof::CompleteScope { .. }, RecoveryBasis::Listed(_)) => read_afterwards(),
+            (DiagnosticRecoveryProof::CompleteScope { .. }, _) => false,
+            (DiagnosticRecoveryProof::ObservedHealthySubject { observed_at, .. }, _) => {
+                *state == SourceState::Collected && observed_at == &self.until && read_afterwards()
             }
-            DiagnosticRecoveryProof::ReplicationGaugeReturned { observed_at, .. } => {
+            (DiagnosticRecoveryProof::ReplicationGaugeReturned { observed_at, .. }, _) => {
                 self.complete.len() == self.declared && observed_at == &self.until && last_seen <= self.from.datetime()
             }
             // Hours come from a history, never from what a source has now.
-            DiagnosticRecoveryProof::QuietHours { .. } | DiagnosticRecoveryProof::HistoryReplaced { .. } => false,
+            (DiagnosticRecoveryProof::QuietHours { .. } | DiagnosticRecoveryProof::HistoryReplaced { .. }, _) => false,
         }
     }
 }

@@ -124,10 +124,10 @@ fn qualified_positive_source_conditions_keep_exact_originals_without_creating_a_
             assert_eq!(episode.analysis, DiagnosticAnalysisStatus::Pending);
             assert!(episode.issue.is_none(), "policy planning has not run or admitted native work");
             assert!(matches!(episode.report, Some(DiagnosticReport::OriginalObservation { .. })));
-            // Space that a request holds can still be held. What a server wrote into its log is over.
+            // A read lists the transaction and the space for as long as somebody holds them. What a server wrote into
+            // its log is over.
             let expected = match case {
-                Case::Cleanup => DiagnosticLifecycle::Active,
-                Case::Temporary => DiagnosticLifecycle::Uncertain,
+                Case::Cleanup | Case::Temporary => DiagnosticLifecycle::Active,
                 _ => DiagnosticLifecycle::Happened,
             };
             assert_eq!(episode.lifecycle, expected, "{case:?}");
@@ -705,11 +705,13 @@ fn ysql_termination_replays_as_one_historical_observation_without_contacting_a_n
     let quiet = observe(&holding(4), &limited[..4], None, "ysql-four");
     assert!(quiet.revisions.is_empty() && quiet.focuses.is_empty());
     let update = observe(&holding(5), &limited, None, "ysql-five");
-    assert_eq!(update.revisions.len(), 1);
+    let [revision] = &update.revisions[..] else { panic!("{} revisions", update.revisions.len()) };
+    assert_eq!(revision.episode.lifecycle, DiagnosticLifecycle::Happened);
+    assert_eq!(revision.episode.moments.as_ref().unwrap().times, 5);
     let mut later = holding(5);
     source_at(&mut later, 2);
     let repeat = observe(&later, &limited, Some(&update.checkpoint), "ysql-five-again");
-    assert!(repeat.revisions.iter().all(|revision| revision.episode.id == update.revisions[0].episode.id));
+    assert!(repeat.revisions.is_empty() && repeat.refusals.is_empty(), "the same five");
 }
 
 fn ysql_source(node: &str, input: &str) -> CollectionDescription {

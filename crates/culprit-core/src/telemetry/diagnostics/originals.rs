@@ -255,19 +255,20 @@ impl DiagnosticOriginalCondition {
         match self {
             Self::Engine(condition) => condition.known().group_namespace(),
             Self::Provider { incident } => incident.native().group_namespace(),
-            Self::RepeatedFailure { .. } => Some("diagnostic-repeated-failure-v1"),
-            Self::DeadlockEvent | Self::HeavyStatement { .. } => None,
+            Self::RepeatedFailure { .. } | Self::DeadlockEvent | Self::HeavyStatement { .. } => None,
         }
     }
 
     pub(super) fn groups_originals(&self) -> bool {
         self.group_namespace().is_some()
-            || self.happens_to().is_some()
+            || self.recovery_policy() == IncidentRecovery::Moment && self.happens_to().is_some()
             || self.replication_pressure().is_some()
             || matches!(self, Self::HeavyStatement { .. })
     }
 
-    pub(super) fn group_digest(&self) -> Option<Result<String>> {
+    /// What the incident is about, if that isn't everything that the condition says. Whatever lasts keeps its row, and each
+    /// record of a moment is a row of its own.
+    pub(super) fn group_digest(&self, row: &NativeRecordIdentity) -> Option<Result<String>> {
         if let Some(trigger) = self.replication_pressure() {
             return Some(culprit_protocol::capture_digest(&(
                 "diagnostic-replication-pressure-v1",
@@ -282,21 +283,30 @@ impl DiagnosticOriginalCondition {
             return Some(culprit_protocol::capture_digest(&same));
         }
         if let Some(subject) = self.happens_to() {
-            return Some(culprit_protocol::capture_digest(&("diagnostic-moment-v1", self.trigger().name(), subject)));
+            let trouble = (self.trigger().name(), subject);
+            return Some(if self.recovery_policy() == IncidentRecovery::Moment {
+                culprit_protocol::capture_digest(&("diagnostic-moment-v1", trouble.0, trouble.1))
+            } else {
+                culprit_protocol::capture_digest(&("diagnostic-state-v1", trouble.0, trouble.1, row))
+            });
         }
         self.group_namespace().map(|namespace| culprit_protocol::capture_digest(&(namespace, self)))
     }
 
-    /// To what it happened. `None` for everything that lasts, and for a deadlock: in each of them others take part.
+    /// To what it happens. `None` if nothing of it can change, and for a deadlock: in each of them others take part.
     fn happens_to(&self) -> Option<Vec<&str>> {
         match self {
             Self::Engine(condition) => condition.known().happens_to(),
             Self::Provider { incident } => incident.native().happens_to(),
-            Self::DeadlockEvent | Self::RepeatedFailure { .. } | Self::HeavyStatement { .. } => None,
+            Self::RepeatedFailure { error, statement } => {
+                Some(["repeated", error].into_iter().chain(statement.as_ref().map(Digest::as_str)).collect())
+            }
+            Self::DeadlockEvent | Self::HeavyStatement { .. } => None,
         }
     }
 
-    /// Whether a row that shows `other` belongs to the same trouble. The next time of a moment has a time of its own.
+    /// Whether a row that shows `other` belongs to the same trouble. The next time of a moment has a time of its own, and
+    /// what lasts can have other numbers by then.
     pub(super) fn is_same_trouble(&self, other: &Self) -> bool {
         match (self.happens_to(), other.happens_to()) {
             (Some(one), Some(another)) => one == another && self.trigger().name() == other.trigger().name(),
@@ -315,6 +325,7 @@ impl DiagnosticOriginalCondition {
                 Some(Moment::at(&UtcInstant::parse(&event.at).ok()?))
             }
             (Self::Engine(condition), TelemetryRecord::Operational(row)) => conditions::moment(condition, source, row),
+            (Self::RepeatedFailure { .. }, TelemetryRecord::Operational(row)) => conditions::logged_at(source, row),
             (Self::Provider { incident }, record) => incident.moment(source, record),
             _ => None,
         }
@@ -327,8 +338,8 @@ impl DiagnosticOriginalCondition {
             Self::Provider { incident } => incident.native().recovery_policy(),
             // Its history says itself when the statement has been quiet for long enough.
             Self::HeavyStatement { .. } => IncidentRecovery::CompleteScope,
-            Self::DeadlockEvent => IncidentRecovery::Moment,
-            Self::RepeatedFailure { .. } => IncidentRecovery::PointOnly,
+            // The log says when each of them was, and not whether there will be another one.
+            Self::DeadlockEvent | Self::RepeatedFailure { .. } => IncidentRecovery::Moment,
         }
     }
     /// This classification is shared by the observer and authenticated journal validation.
@@ -407,11 +418,10 @@ impl DiagnosticSignal {
                 && opened.is_about_failures() == heavy.is_about_failures()
         })
     }
-    pub(super) fn generation_bound_subject(&self) -> Option<&NativeRecordIdentity> {
+    /// The row in which a later read can show that it's over, if it ends in this way.
+    pub(super) fn row_that_ends_it(&self, way: IncidentRecovery) -> Option<&NativeRecordIdentity> {
         match self {
-            Self::OriginalObservation { condition: DiagnosticOriginalCondition::Provider { incident }, native_key }
-                if incident.native().recovery_policy() == IncidentRecovery::HealthySubject =>
-            {
+            Self::OriginalObservation { condition, native_key } if condition.recovery_policy() == way => {
                 Some(native_key)
             }
             _ => None,
@@ -495,6 +505,19 @@ fn point_observed_at(source: &CollectionDescription) -> Option<&str> {
 }
 
 impl DiagnosticSourceKind {
+    /// Whether this row shows that what it is about has no trouble of this kind any more.
+    pub(in crate::telemetry) fn observes_healthy(
+        self,
+        source: &CollectionDescription,
+        record: &TelemetryRecord,
+    ) -> bool {
+        match self {
+            Self::Provider(family) => family.observes_healthy(source, record),
+            Self::Engine(family) => record.operational().is_some_and(|row| family.is_over(source, row)),
+            _ => false,
+        }
+    }
+
     pub(in crate::telemetry) fn acquisition(
         self,
         originals: &culprit_protocol::DiagnosticOriginals<'_, TelemetryRecord>,

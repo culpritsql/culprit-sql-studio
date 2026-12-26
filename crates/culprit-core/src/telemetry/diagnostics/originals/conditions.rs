@@ -64,8 +64,10 @@ trait ConditionRules: Send + Sync {
         source: &CollectionDescription,
         records: &[&'a TelemetryRecord],
     ) -> Option<&'a str>;
+    fn is_over(&self, family: EngineConditionSource, source: &CollectionDescription, row: &Observation) -> bool;
     fn failure(&self, failed: LoggedFailure) -> Option<EngineCondition>;
     fn moment(&self, condition: &EngineCondition, row: &Observation) -> Option<Moment>;
+    fn logged_at(&self, row: &Observation) -> Option<Moment>;
 }
 
 /// The engines whose records show a trouble. The generated list names them.
@@ -151,12 +153,21 @@ where
         Own::cleared(family, &read_of(source)?, &views_of(records))
     }
 
+    fn is_over(&self, family: EngineConditionSource, source: &CollectionDescription, row: &Observation) -> bool {
+        let family = Option::<&Family<Own>>::from(&family);
+        family.zip(read_of(source)).is_some_and(|(&family, read)| Own::is_over(family, &read, &view_of(row)))
+    }
+
     fn failure(&self, failed: LoggedFailure) -> Option<EngineCondition> {
         Own::failure(failed).map(EngineCondition::from)
     }
 
     fn moment(&self, condition: &EngineCondition, row: &Observation) -> Option<Moment> {
         Own::moment(Option::<&Own::Condition>::from(condition)?, &view_of(row))
+    }
+
+    fn logged_at(&self, row: &Observation) -> Option<Moment> {
+        Own::logged_at(&view_of(row))
     }
 }
 
@@ -196,6 +207,11 @@ pub(super) fn moment(condition: &EngineCondition, source: &CollectionDescription
     rules_of(&source.target.engine())?.moment(condition, row)
 }
 
+/// When the server wrote this entry of its log.
+pub(super) fn logged_at(source: &CollectionDescription, row: &Observation) -> Option<Moment> {
+    rules_of(&source.target.engine())?.logged_at(row)
+}
+
 impl EngineConditionSource {
     pub(super) fn condition(self, source: &CollectionDescription, row: &Observation) -> Option<EngineCondition> {
         rules_of(&source.target.engine())?.condition(self, source, row)
@@ -209,6 +225,11 @@ impl EngineConditionSource {
     ) -> Result<BTreeSet<Place<'a>>> {
         rules_of(&source.target.engine())
             .map_or_else(|| Ok(BTreeSet::new()), |rules| rules.left_out(self, source, records))
+    }
+
+    /// Whether this row shows that what it is about has no trouble any more.
+    pub(super) fn is_over(self, source: &CollectionDescription, row: &Observation) -> bool {
+        rules_of(&source.target.engine()).is_some_and(|rules| rules.is_over(self, source, row))
     }
 
     /// The source in which this complete read shows that the trouble is over.

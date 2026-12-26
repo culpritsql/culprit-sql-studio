@@ -103,6 +103,10 @@ where
         match family {}
     }
 
+    fn is_over(family: Infallible, _: &IncidentRead<'_, Self, Source>, _: &RowView<'_, Self, Row>) -> bool {
+        match family {}
+    }
+
     fn cleared<'a>(
         family: Infallible,
         _: &IncidentRead<'_, Self, Source>,
@@ -116,6 +120,10 @@ where
     }
 
     fn moment(_: &MysqlOriginalCondition, row: &RowView<'_, Self, Row>) -> Option<Moment> {
+        <Self as OwnConditions<Source, Row>>::logged_at(row)
+    }
+
+    fn logged_at(row: &RowView<'_, Self, Row>) -> Option<Moment> {
         let MysqlFact::MysqlErrorLog(entry) = row.own? else { return None };
         Some(Moment::at(&UtcInstant::parse(&entry.logged_at).ok()?))
     }

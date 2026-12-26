@@ -187,24 +187,23 @@ impl NativeIncident for PostgresDiagnosticIncident {
             Self::TimescaleJobFailed { .. } | Self::ChecksumFailure { .. } => IncidentRecovery::Moment,
             Self::SlotLost(_)
             | Self::PostgresCleanupHorizon { .. }
-            | Self::PostgresReplicationErrors { .. }
             | Self::SequenceBoundary { .. }
-            | Self::ArchiveFailure { .. } => IncidentRecovery::PointOnly,
+            | Self::ArchiveFailure { .. } => IncidentRecovery::Listed,
+            Self::PostgresReplicationErrors { .. } => IncidentRecovery::PointOnly,
         }
     }
 
-    /// A job number belongs to one installation of the extension.
+    /// A job number belongs to one installation of the extension. What a sequence has left, the file that waits for its
+    /// archive and the oldest transaction that a holder still needs change while the trouble goes on.
     #[deny(clippy::wildcard_enum_match_arm)]
     fn happens_to(&self) -> Option<Vec<&str>> {
         match self {
             Self::TimescaleJobFailed { job, extension, .. } => Some(vec![job, extension.as_str()]),
-            Self::ChecksumFailure { .. } => Some(Vec::new()),
-            Self::SlotLost(_)
-            | Self::PostgresCleanupHorizon { .. }
-            | Self::PostgresReplicationErrors { .. }
-            | Self::SequenceBoundary { .. }
-            | Self::ArchiveFailure { .. }
-            | Self::TimescaleMaterializationLate { .. } => None,
+            Self::ChecksumFailure { .. } | Self::ArchiveFailure { .. } => Some(Vec::new()),
+            Self::SlotLost(loss) => Some(vec![&loss.slot]),
+            Self::PostgresCleanupHorizon { pin } => Some(vec![pin.native_source(), &pin.name]),
+            Self::SequenceBoundary { sequence, .. } => Some(vec![sequence]),
+            Self::PostgresReplicationErrors { .. } | Self::TimescaleMaterializationLate { .. } => None,
         }
     }
 

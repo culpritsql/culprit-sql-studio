@@ -314,8 +314,8 @@ impl DiagnosticSignal {
         if !self.is_valid() {
             return Err(culprit_model::locate_error!(invalid()));
         }
-        if let Self::OriginalObservation { condition, .. } = self
-            && let Some(key) = condition.group_digest()
+        if let Self::OriginalObservation { condition, native_key } = self
+            && let Some(key) = condition.group_digest(native_key)
         {
             return key;
         }

@@ -191,8 +191,12 @@ impl NativeIncident for MysqlDiagnosticIncident {
         }
     }
 
+    /// What a column has left changes with each row that is inserted.
     fn happens_to(&self) -> Option<Vec<&str>> {
-        None
+        match self {
+            Self::AutoIncrementBoundary { column, .. } => Some(vec![column]),
+            _ => None,
+        }
     }
 
     fn recovery_policy(&self) -> IncidentRecovery {
@@ -207,8 +211,8 @@ impl NativeIncident for MysqlDiagnosticIncident {
             | Self::ConnectionRefusals { .. }
             | Self::InnodbPurgeBacklog { .. }
             | Self::InnodbWaits { .. }
-            | Self::ReplicationMemberChange { .. }
-            | Self::AutoIncrementBoundary { .. } => IncidentRecovery::PointOnly,
+            | Self::ReplicationMemberChange { .. } => IncidentRecovery::PointOnly,
+            Self::AutoIncrementBoundary { .. } => IncidentRecovery::Listed,
         }
     }
 

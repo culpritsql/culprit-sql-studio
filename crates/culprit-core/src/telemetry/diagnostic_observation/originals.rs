@@ -52,9 +52,7 @@ impl DiagnosticOriginalEvidence {
                         Some(moment) => OriginalState::Happened(signal, moment),
                         None => OriginalState::Signal(signal),
                     }
-                } else if let DiagnosticSourceKind::Provider(family) = kind
-                    && family.observes_healthy(source, row.record)
-                {
+                } else if kind.observes_healthy(source, row.record) {
                     OriginalState::Healthy
                 } else {
                     OriginalState::Unclassified
@@ -63,11 +61,12 @@ impl DiagnosticOriginalEvidence {
             |signal, record| OriginalObservationVerdict::from_record(signal, source, record),
             |signal, records| {
                 let DiagnosticSignal::OriginalObservation { condition, .. } = signal else {
-                    return GroupExtent { opens_a_case: false, is_crowd: false, sampled: None };
+                    return GroupExtent { opens_a_case: false, least_times: None, is_crowd: false, sampled: None };
                 };
                 let (limit, seen) = (condition.incident_limit(), classifier.extent(records));
                 GroupExtent {
                     opens_a_case: limit.is_reached_by(&seen),
+                    least_times: limit.least_times(),
                     is_crowd: limit.is_crowd(&seen),
                     sampled: seen.sampled,
                 }

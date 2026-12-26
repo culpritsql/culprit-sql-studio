@@ -166,6 +166,8 @@ pub enum RecoveryBasis<'a, Gauge> {
         quiet_for: Duration,
     },
     Subject(&'a NativeRecordIdentity),
+    /// A complete read has a healthy row of it, or no longer has any.
+    Listed(&'a NativeRecordIdentity),
     Replication(&'a ReplicationPressureTrigger<Gauge>),
     /// It's over when it has been quiet for several hours. The hours in between don't have to be known.
     QuietHours,
@@ -423,9 +425,11 @@ impl<Source, Signal: RevisionSignal, Report, Stages> EpisodeHistory<Source, Sign
         let has_epoch = self.scope.native_epoch.is_some();
         match (self.signal.recovery_basis(), proof) {
             (
-                RecoveryBasis::Subject(subject),
+                RecoveryBasis::Subject(subject) | RecoveryBasis::Listed(subject),
                 DiagnosticRecoveryProof::ObservedHealthySubject { observation, observed_at, .. },
             ) => subject == &observation.native_key && self.last_seen_at <= *observed_at,
+            // The list belongs to its scope. If that has no run of the server, the time of the read has to do.
+            (RecoveryBasis::Listed(_), DiagnosticRecoveryProof::CompleteScope { .. }) => true,
             (
                 RecoveryBasis::Replication(trigger),
                 DiagnosticRecoveryProof::ReplicationGaugeReturned { point, observed_at, .. },

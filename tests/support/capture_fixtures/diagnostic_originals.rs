@@ -12,7 +12,7 @@ use crate::capture_fixtures::{
 use culprit_model::Counter;
 use culprit_model::{coverage::StateSourceCoverage, identity::SessionLifecycle, plan::digest, time::SourceContinuity};
 use culprit_mssql::native_failures::extended_events::MSSQL_DATABASE_EVENTS_SOURCE;
-use culprit_mssql_portable::plan::MssqlExtendedEventKind;
+use culprit_mssql_portable::plan::{MssqlExtendedEventKind, MssqlExtendedEventObservation};
 use culprit_protocol::query_definitions::NativeDefinitionIdentity;
 use culprit_protocol::{CollectionTarget, NativeReadContext, SourcePartition};
 use culprit_yugabyte_knowledge::{
@@ -344,6 +344,40 @@ fn history(
     }
     assert!(source.partition_is_consistent());
     (source, rows)
+}
+
+/// One database of SQL Server recorded each of these errors once, at this time in UTC. Each of them is enough for an
+/// incident of its own, and was over at once.
+pub fn mssql_database_errors(numbers: &[u32], at: &str) -> (CollectionDescription, Vec<TelemetryRecord>) {
+    let (mut source, rows) = diagnostic_original_evidence(DiagnosticOriginalCase::MssqlDatabaseExtendedEvent);
+    let recorded = |(position, number): (u32, &u32)| {
+        let mut record = rows[0].clone();
+        let TelemetryRecord::Operational(row) = &mut record else { unreachable!() };
+        let culprit_core::ObservationBody::Engine(culprit_core::facts::EngineFact::Mssql(
+            culprit_core::facts::MssqlFact::MssqlExtendedEvent(event),
+        )) = &mut row.body
+        else {
+            unreachable!()
+        };
+        event.position = position;
+        event.kind = MssqlExtendedEventKind::ErrorReported {
+            number: *number,
+            severity: 17,
+            state: 1,
+            intercepted: None,
+            user_defined: None,
+        };
+        event.timestamp = Some(at.into());
+        event.timestamp_utc = MssqlExtendedEventObservation::qualified_timestamp(at);
+        assert!(event.is_valid());
+        row.key = event.key().unwrap();
+        record
+    };
+    let records = (0..).zip(numbers).map(recorded).collect::<Vec<_>>();
+    let SourceObservation::Snapshot { snapshot, .. } = &mut source.observation else { unreachable!() };
+    snapshot.records = records.len() as u32;
+    snapshot.sources[0] = StateSourceCoverage::observed(snapshot.sources[0].source.clone(), snapshot.records, true);
+    (source, records)
 }
 
 const YSQL_NODE: &str = "bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb";

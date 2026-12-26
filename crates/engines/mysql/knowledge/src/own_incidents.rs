@@ -15,7 +15,10 @@ use culprit_check_kit::{
     incident_limit::Extent,
     own_incidents::{IncidentRead, IncidentRow, OwnIncidents, Recorded, ReplicaSample},
 };
-use culprit_model::{i18n::Message, resources::capacity_steps};
+use culprit_model::{
+    i18n::Message,
+    resources::{capacity_steps, has_capacity},
+};
 use culprit_protocol::{
     DatasetFields, NativeReadContext,
     diagnostic_revision::Moment,
@@ -157,9 +160,17 @@ where
             (Family::Galera | Family::Group, IncidentRow::Operational(row)) => {
                 member(read, row).and_then(|member| member.healthy()) == Some(family)
             }
+            (Family::Allocators, IncidentRow::Operational(row)) => {
+                let Some(SharedBody::Catalog(point)) = row.row.shared_body() else { return false };
+                let (sample, (target, _)) = (row.row.sample(), read.source.target_partition());
+                target
+                    .database()
+                    .and_then(|database| recorded_allocator(&database.database, sample.source, point))
+                    .is_some_and(|sequence| has_capacity(sample.key, point, &sequence))
+            }
             // A capture without the change doesn't say that what caused it is gone.
-            (Family::GlobalStatus | Family::Digests | Family::Allocators, _) => false,
-            (Family::Channels | Family::ThreadPool | Family::Galera | Family::Group, _) => false,
+            (Family::GlobalStatus | Family::Digests, _) => false,
+            (Family::Channels | Family::ThreadPool | Family::Allocators | Family::Galera | Family::Group, _) => false,
         }
     }
 

@@ -14,7 +14,7 @@ use culprit_clickhouse_knowledge::evidence::{ClickHouseExecution, ClickHouseInve
 use culprit_core::telemetry::SnapshotInput;
 use culprit_core::telemetry::*;
 use culprit_evidence::delivery::{contract::Contract, mutations::Fence};
-use culprit_model::{coverage::StateSourceCoverage, error_detail::CollectionStop, plan::digest};
+use culprit_model::{CaptureIdentity, coverage::StateSourceCoverage, error_detail::CollectionStop, plan::digest};
 use culprit_protocol::RecipePurpose;
 use culprit_protocol::recipes::RecipeSubject;
 use culprit_protocol::{
@@ -76,29 +76,23 @@ pub(super) async fn failed_execution(
     (Runtime::from_captured_fixture(harness).await, parent, policies)
 }
 
-async fn replay_episode(outbox: &Outbox, reference: &DiagnosticEvidenceRef) -> DiagnosticEpisode {
-    let (source, original) = outbox.diagnostic_evidence(reference).await.unwrap();
-    reference.validate_canonical_record(&source, &original.record).unwrap();
-    let revision = culprit_core::telemetry::original_revision(&original.record).unwrap();
-    assert_eq!(revision.controller_version, DIAGNOSTIC_CONTROLLER_VERSION);
-    revision.episode.clone()
-}
-
-pub(super) async fn retired_episode(
+/// The incident with its answer, and the diagnosis that has it. The next read of the log decides whether it goes on, so it
+/// stays open and owes nothing.
+pub(super) async fn answered_episode(
     outbox: &Outbox,
     original: &DiagnosticEpisode,
-) -> (DiagnosticEvidenceRef, DiagnosticEpisode) {
-    let group = original.original_group_key().unwrap().unwrap();
-    let reference = outbox.local_original_group(&group).await.unwrap().unwrap();
-    let retained = replay_episode(outbox, &reference).await;
-    assert_eq!(retained.original_group_key().unwrap(), Some(group));
-    assert_eq!(retained.id, original.id);
-    assert!(!retained.retained_in_checkpoint());
+) -> (CaptureIdentity, DiagnosticEpisode) {
     let working = outbox.diagnostic_checkpoints(DIAGNOSTIC_CONTROLLER_VERSION, None, 8).await.unwrap();
-    assert!(
-        working.checkpoints.iter().flat_map(|checkpoint| &checkpoint.episodes).all(|episode| episode.id != retained.id)
-    );
-    (reference, retained)
+    let is_same = |episode: &&DiagnosticEpisode| episode.id == original.id;
+    let mut found = working.checkpoints.iter().filter_map(|checkpoint| {
+        checkpoint.episodes.iter().find(is_same).map(|episode| (&checkpoint.input, episode.clone()))
+    });
+    let (Some((input, episode)), None) = (found.next(), found.next()) else { panic!("one open incident") };
+    assert!(!episode.has_owed_question() && episode.goes_on());
+    let entries = outbox.status(100, None).await.unwrap().entries;
+    let is_diagnosis = |selection: &CollectionSelection| matches!(selection, CollectionSelection::Diagnostics { parent, .. } if parent.capture == input.capture);
+    let diagnosis = entries.into_iter().find(|entry| is_diagnosis(&entry.request.selection)).unwrap();
+    (diagnosis.capture, episode)
 }
 
 #[tokio::test]
@@ -217,7 +211,7 @@ async fn expired_execution_preserves_the_incident_without_repeating_the_lookup()
     let result = runtime.execute(&job).await;
     runtime.finish(result.outcome).await;
     runtime.reconcile().await;
-    let (_, episode) = retired_episode(&runtime.fixture.outbox, original).await;
+    let (_, episode) = answered_episode(&runtime.fixture.outbox, original).await;
     assert_eq!(episode.first, parent);
     assert_eq!(episode.analysis, DiagnosticAnalysisStatus::Unresolved);
     assert_eq!(episode.issue, Some(DiagnosticAnalysisIssue::NativeContextGone));

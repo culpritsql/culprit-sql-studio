@@ -34,6 +34,17 @@ pub struct PostgresSlotLoss {
     pub backend_start: Option<culprit_model::UtcInstant>,
 }
 
+/// The server still has all the WAL that the consumer of this slot needs.
+pub fn slot_is_usable(source: &str, sample: &NativeReplicationSample) -> bool {
+    let data = &sample.measurements;
+    let property = |name| data.properties.get(name).map(String::as_str);
+    let slot = sample.slot_name.as_deref();
+    recorded_name(source, &data.identity, slot, property("kind"), property("slot_name")).is_some()
+        && sample.is_valid()
+        && data.scope == MeasurementScope::Server
+        && matches!(property("wal_status"), Some("reserved" | "extended" | "unreserved"))
+}
+
 impl PostgresSlotLoss {
     pub fn from_record(source: &str, sample: &NativeReplicationSample, bounds: &ObservationBounds) -> Option<Self> {
         let data = &sample.measurements;
@@ -154,6 +165,8 @@ mod tests {
             changed.measurements.properties.insert(field.into(), value.into());
             assert!(changed.is_valid());
             assert!(PostgresSlotLoss::from_record(source, &changed, &bounds).is_none());
+            assert_eq!(slot_is_usable(source, &changed), field == "wal_status", "{field}");
         }
+        assert!(!slot_is_usable(source, &sample));
     }
 }

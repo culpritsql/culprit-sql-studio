@@ -1714,9 +1714,31 @@ mod signal_tests {
         };
         assert_eq!(super::capacity_steps(&key, &point, &few), Some(1));
         assert_eq!(super::capacity_steps("wrong-key", &point, &few), None);
+        // It is over only if the same row says so.
+        let enough = super::SequenceCapacity { maximum: "1000000".into(), ..few.clone() };
+        let cycles = super::SequenceCapacity { cycles: true, ..few.clone() };
+        let unreadable = super::SequenceCapacity { current: "?".into(), ..few.clone() };
+        for (sequence, is_fine) in [(&few, false), (&enough, true), (&cycles, true), (&unreadable, false)] {
+            assert_eq!(super::has_capacity(&key, &point, sequence), is_fine, "{sequence:?}");
+            assert!(!super::has_capacity("wrong-key", &point, sequence), "{sequence:?}");
+        }
         point.counters.scope = MeasurementScope::Server;
         assert_eq!(super::capacity_steps(&key, &point, &few), None);
     }
+}
+
+/// Whether this is the row of a sequence in the database that was read.
+fn is_its_own_row(row_key: &str, point: &crate::catalog::NativeCatalogCounters) -> bool {
+    point.is_valid()
+        && point.catalog.key().is_ok_and(|key| key == row_key)
+        && point.counters.scope == crate::MeasurementScope::Database
+}
+
+/// Whether the row shows that the sequence has enough numbers, or that it begins again after the last one.
+pub fn has_capacity(row_key: &str, point: &crate::catalog::NativeCatalogCounters, sequence: &SequenceCapacity) -> bool {
+    is_its_own_row(row_key, point)
+        && (sequence.cycles && sequence.is_valid_sample()
+            || sequence.remaining().is_some() && capacity_steps(row_key, point, sequence).is_none())
 }
 
 /// Exact capacity incidents share the scan policy and require a database-scoped, identity-bound native row.
@@ -1725,10 +1747,7 @@ pub fn capacity_steps(
     point: &crate::catalog::NativeCatalogCounters,
     sequence: &SequenceCapacity,
 ) -> Option<u16> {
-    if !point.is_valid()
-        || row_key != point.catalog.key().ok()?
-        || point.counters.scope != crate::MeasurementScope::Database
-    {
+    if !is_its_own_row(row_key, point) {
         return None;
     }
     match sequence.low_headroom()? {

@@ -8,7 +8,7 @@ use std::collections::BTreeMap;
 #[cfg(test)]
 use culprit_model::NativeIdentity;
 use culprit_model::native_counters::{CounterNature, CounterUnit, NativeCounterSet};
-use culprit_model::{Counter, MeasurementScope, ObservationBounds, ResetMarker, time::canonical_time};
+use culprit_model::{Counter, MeasurementScope, ObservationBounds, ResetMarker, UtcInstant, time::canonical_time};
 
 pub enum FailurePopulation<'a> {
     Database(&'a str),
@@ -30,13 +30,24 @@ pub fn qualified_sequence(
         || point.catalog.object_type != SEQUENCE_OBJECT
         || !positive(&identity.id)
         || !positive(identity.qualifiers.get("database_oid")?)
-        || !matches!(properties.get("cycle")?.as_str(), "f" | "false")
+        || !matches!(properties.get("cycle")?.as_str(), "f" | "false" | "t" | "true")
     {
         return None;
     }
     crate::catalog_scan::project_sequence(properties)
 }
 
+/// Whether the server has archived a file after the last one that it couldn't archive.
+pub fn archives_again(source: &str, counters: &NativeCounterSet) -> bool {
+    let time = |name| counters.properties.get(name).and_then(|at| UtcInstant::parse(at).ok());
+    source == ARCHIVER_SOURCE
+        && counters.identity.id == source
+        && counters.scope == MeasurementScope::Server
+        && time("last_archived_time")
+            .is_some_and(|archived| time("last_failed_time").is_none_or(|failed| archived > failed))
+}
+
+/// A file that couldn't be archived and got there later is no failure any more.
 pub fn recorded_failure(
     population: FailurePopulation<'_>,
     source: &str,
@@ -55,7 +66,11 @@ pub fn recorded_failure(
         {
             ("checksum_failures", "checksum_last_failure")
         }
-        FailurePopulation::Archiver if source == ARCHIVER_SOURCE && counters.scope == MeasurementScope::Server => {
+        FailurePopulation::Archiver
+            if source == ARCHIVER_SOURCE
+                && counters.scope == MeasurementScope::Server
+                && !archives_again(source, counters) =>
+        {
             ("failed_count", "last_failed_time")
         }
         _ => return None,

@@ -75,6 +75,16 @@ impl IncidentLimit {
         }
     }
 
+    /// So many it takes, if it counts them one by one.
+    pub fn least_times(self) -> Option<usize> {
+        match self {
+            Self::Repeats(least) => Some(usize::try_from(least).unwrap_or(usize::MAX)),
+            Self::Wait(_) | Self::Once(_) | Self::Failures(_) | Self::Lasts(_) | Self::Bytes(_) | Self::Decided(_) => {
+                None
+            }
+        }
+    }
+
     /// So many wait at once that it is worth an incident if the next read shows that too.
     pub fn is_crowd(self, seen: &Extent) -> bool {
         let waiting = seen.count.map(|count| u32::try_from(count).unwrap_or(u32::MAX));

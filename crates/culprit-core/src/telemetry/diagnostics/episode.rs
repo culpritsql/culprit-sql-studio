@@ -32,8 +32,10 @@ impl RevisionSignal for DiagnosticSignal {
             RecoveryBasis::PointOnly
         } else if self.heavy_statement().is_some() {
             RecoveryBasis::QuietHours
-        } else if let Some(subject) = self.generation_bound_subject() {
+        } else if let Some(subject) = self.row_that_ends_it(IncidentRecovery::HealthySubject) {
             RecoveryBasis::Subject(subject)
+        } else if let Some(subject) = self.row_that_ends_it(IncidentRecovery::Listed) {
+            RecoveryBasis::Listed(subject)
         } else if let Some(trigger) = self.replication_pressure() {
             RecoveryBasis::Replication(trigger)
         } else {
@@ -54,7 +56,9 @@ impl RevisionSignal for DiagnosticSignal {
         } else {
             match condition.recovery_policy() {
                 IncidentRecovery::Moment | IncidentRecovery::PointOnly => OriginalSpan::Historical,
-                IncidentRecovery::CompleteScope | IncidentRecovery::HealthySubject => OriginalSpan::Current,
+                IncidentRecovery::CompleteScope | IncidentRecovery::HealthySubject | IncidentRecovery::Listed => {
+                    OriginalSpan::Current
+                }
             }
         })
     }

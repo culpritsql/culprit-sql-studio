@@ -128,7 +128,7 @@ fn complete_cleanup_capture_preserves_tied_holders_and_the_separate_catalog_boun
         };
         pins.insert((pin.name.clone(), pin.horizon));
         assert!(episode.is_valid());
-        assert_eq!(episode.lifecycle, DiagnosticLifecycle::Uncertain);
+        assert_eq!(episode.lifecycle, DiagnosticLifecycle::Active, "each read shows who still holds it back");
         assert_eq!(rows.iter().filter(|row| episode.original_observation_matches(&source, row)).count(), 1);
     }
     assert_eq!(

@@ -109,6 +109,8 @@ pub struct GroupReport<'a, Signal, Verdict, Native> {
     pub key: &'a str,
     pub signal: &'a Signal,
     pub opens_a_case: bool,
+    /// How many new moments it takes.
+    pub least_times: usize,
     pub sampled: Option<&'a SampledWait>,
     /// When it happened, the earliest first. Empty for everything that lasts.
     pub moments: &'a [Moment],
@@ -119,6 +121,9 @@ pub struct GroupReport<'a, Signal, Verdict, Native> {
 pub struct GroupExtent {
     /// It reaches the limit of its trigger. Below it a group only goes on with a case that is already open.
     pub opens_a_case: bool,
+    /// Each row is a moment of its own, also at the same time, and it takes so many new ones. `None` if one is enough: rows
+    /// of the same time then describe the same moment.
+    pub least_times: Option<usize>,
     /// Many wait for the same thing at once. That opens a case only if the complete read before showed it too.
     pub is_crowd: bool,
     /// Its rows are samples of a wait that the polls can have seen as well.
@@ -132,6 +137,7 @@ struct Group<Signal, Verdict> {
     left_out: u32,
     verdict: Option<Verdict>,
     opens_a_case: bool,
+    least_times: usize,
     /// The source that shows many who wait at once, if the read has all of it.
     crowd_in: Option<String>,
     sampled: Option<SampledWait>,
@@ -154,7 +160,7 @@ impl<Signal, Row> Default for Found<'_, '_, Signal, Row> {
 }
 
 impl<'a, 'row, Signal, Row> Found<'a, 'row, Signal, Row> {
-    /// The report of a trouble that happened several times begins with the last time. The moments keep their own order.
+    /// The report of a trouble that happened several times begins with the last time. The moments have no order yet.
     fn newest_first(mut self) -> Result<(Rows<'a, 'row, Signal, Row>, Vec<Moment>)> {
         if self.moments.is_empty() {
             return Ok((self.rows, self.moments));
@@ -165,7 +171,7 @@ impl<'a, 'row, Signal, Row> Found<'a, 'row, Signal, Row> {
         let mut dated: Vec<_> = self.moments.iter().zip(self.rows.drain(..)).collect();
         dated.sort_by(|(one, _), (other, _)| other.mark.cmp(&one.mark));
         let rows = dated.into_iter().map(|(_, row)| row).collect();
-        Ok((rows, moments::in_order(self.moments)))
+        Ok((rows, self.moments))
     }
 }
 
@@ -186,7 +192,7 @@ impl<Signal: RevisionSignal, Verdict: Copy + PartialEq> OriginalGroups<Signal, V
         let mut found: BTreeMap<String, Found<'_, '_, Signal, Row>> = BTreeMap::new();
         for row in rows {
             match classify(row) {
-                OriginalState::Unclassified => {}
+                OriginalState::Unclassified => acquisition.observe_undecided(row.reference),
                 OriginalState::Healthy => acquisition.observe_healthy(row.reference)?,
                 // A moment without its time could never be told from the next one.
                 OriginalState::Signal(signal) if !signal.is_moment() => {
@@ -227,9 +233,14 @@ impl<Signal: RevisionSignal, Verdict: Copy + PartialEq> OriginalGroups<Signal, V
                 peers: listed.map(|(_, row)| row.reference.clone()).collect(),
                 left_out,
                 opens_a_case: extent.opens_a_case,
+                least_times: extent.least_times.unwrap_or(1),
                 crowd_in,
                 sampled: extent.sampled,
-                moments,
+                moments: if extent.least_times.is_some() {
+                    moments::one_by_one(moments)
+                } else {
+                    moments::in_order(moments)
+                },
             };
             groups.insert(key, group);
         }
@@ -251,6 +262,10 @@ impl<Signal: RevisionSignal, Verdict: Copy + PartialEq> OriginalGroups<Signal, V
         recovered: impl FnOnce(&ReplicationPressureTrigger<Signal::Gauge>) -> Option<ReplicationPressurePoint>,
     ) -> Option<DiagnosticRecoveryProof> {
         let OriginalAcquisition::Snapshot(inventory) = &self.acquisition else { return None };
+        // The read shows it, even if its time was too early to go on with the incident.
+        if self.groups.contains_key(&history.signal.key().ok()?) {
+            return None;
+        }
         inventory.proof(&self.input, scope, history, recovered)
     }
 
@@ -271,6 +286,7 @@ impl<Signal: RevisionSignal, Verdict: Copy + PartialEq> OriginalGroups<Signal, V
             left_out: 0,
             verdict: None,
             opens_a_case,
+            least_times: 1,
             crowd_in: None,
             sampled: None,
             moments: Vec::new(),
@@ -370,6 +386,7 @@ impl<Signal: RevisionSignal, Verdict: Copy + PartialEq> OriginalGroups<Signal, V
             key,
             signal: &group.signal,
             opens_a_case: group.opens_a_case,
+            least_times: group.least_times,
             sampled: group.sampled.as_ref(),
             moments: &group.moments,
             report: DiagnosticReport::OriginalObservation {

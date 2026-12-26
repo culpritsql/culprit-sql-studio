@@ -139,8 +139,19 @@ impl<'a> CleanupCapture<'a> {
             && holder.key().is_ok_and(|observed| observed == key)
     }
 
+    /// The oldest transaction that a holder needs can be another one by now.
     pub fn matches_pin(&self, row: CleanupRow<'_>, pin: &PostgresCleanupPin) -> bool {
-        self.pin(row, |horizon| horizon == pin.horizon).as_ref() == Some(pin)
+        self.pin(row, |_| true).is_some_and(|now| (now.holder, &now.name) == (pin.holder, &pin.name))
+    }
+
+    /// The holder is still there, and what it needs is recent.
+    pub fn no_longer_holds(&self, row: CleanupRow<'_>) -> bool {
+        let CleanupRow::Holder { source, key, holder } = row else { return false };
+        self.accepts(source, key, holder)
+            && [CleanupHorizon::Data, CleanupHorizon::Catalog]
+                .into_iter()
+                .all(|horizon| every_distance_known([holder], horizon))
+            && self.pin(row, |_| true).is_none()
     }
 
     fn pin(&self, row: CleanupRow<'_>, eligible: impl Fn(CleanupHorizon) -> bool) -> Option<PostgresCleanupPin> {

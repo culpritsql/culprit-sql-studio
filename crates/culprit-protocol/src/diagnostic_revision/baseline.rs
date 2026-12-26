@@ -315,9 +315,9 @@ where
             return Err(invalid_page());
         }
         groups.check_history(self.historical, self.scope)?;
-        for GroupReport { key, signal, opens_a_case, sampled, moments, report } in groups.reports() {
+        for GroupReport { key, signal, opens_a_case, least_times, sampled, moments, report } in groups.reports() {
             if signal.is_moment() {
-                self.happen(key, signal, opens_a_case, moments, report)?;
+                self.happen(key, signal, (opens_a_case, least_times), moments, report)?;
                 continue;
             }
             let before = self.active.get(key).copied();
@@ -356,7 +356,7 @@ where
         &mut self,
         key: &str,
         signal: &Episode::Signal,
-        opens_a_case: bool,
+        (opens_a_case, least_times): (bool, usize),
         found: &[Moment],
         report: DiagnosticReport<Verdict, Native>,
     ) -> Result<()>
@@ -367,7 +367,8 @@ where
         let known = before.and_then(|episode| episode.history().moments.as_ref());
         let later = known.map_or(found, |known| known.later(found));
         let same = before.filter(|episode| episode.history().can_happen_again(self.scope, self.at));
-        if later.is_empty() || same.is_none() && !opens_a_case {
+        // What an earlier incident has already counted opens no second one.
+        if later.is_empty() || same.is_none() && !(opens_a_case && later.len() >= least_times) {
             return Ok(());
         }
         let id = self.incident_of(same, signal, report.evidence())?;

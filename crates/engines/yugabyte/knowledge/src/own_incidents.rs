@@ -2,14 +2,16 @@
 
 use crate::{
     diagnostic_incident::{YugabyteDiagnosticIncident, YugabyteIncidentFamily as Family},
-    evidence::{YB_SERVERS_METRICS_SOURCE, YB_TERMINATED_QUERIES_SOURCE, YugabyteFact},
+    evidence::{
+        YB_SERVERS_METRICS_SOURCE, YB_TERMINATED_QUERIES_SOURCE, YugabyteFact, incidents::node_below_hard_limit,
+    },
     storage_wait::{YSQL_ASH_SOURCE, YsqlStorageWaitEvidence},
 };
 use culprit_check_kit::{
     incident_limit::Extent,
     own_incidents::{IncidentRead, IncidentRow, OwnIncidents, Recorded},
 };
-use culprit_model::{ObservationBounds, i18n::Message};
+use culprit_model::{ObservationBounds, UtcInstant, i18n::Message};
 use culprit_protocol::{
     DatasetFields,
     diagnostic_revision::Moment,
@@ -100,18 +102,35 @@ impl<Read, Source: RowSource<Row>, Row: StoredRow> OwnIncidents<Source, Row> for
         None
     }
 
+    #[deny(clippy::wildcard_enum_match_arm)]
     fn moment(
         incident: &YugabyteDiagnosticIncident,
         _: &IncidentRead<'_, Self, Source>,
-        _: &IncidentRow<'_, Self, Row>,
+        row: &IncidentRow<'_, Self, Row>,
     ) -> Option<Moment> {
-        let YugabyteDiagnosticIncident::YsqlTermination { ended_at, .. } = incident else { return None };
-        Some(Moment::at(ended_at))
+        match incident {
+            YugabyteDiagnosticIncident::YsqlTermination { ended_at, .. } => Some(Moment::at(ended_at)),
+            YugabyteDiagnosticIncident::TempFileLimit { .. } => {
+                let IncidentRow::Operational(row) = row else { return None };
+                let Some(YugabyteFact::Termination(point)) = row.own else { return None };
+                Some(Moment::at(&UtcInstant::parse(&point.ended_at).ok()?))
+            }
+            YugabyteDiagnosticIncident::YsqlStorageWait { .. }
+            | YugabyteDiagnosticIncident::TserverMemoryLimit { .. } => None,
+        }
     }
 
-    /// Samples and records of ended queries say only that something happened.
-    fn is_over(_: Family, _: &IncidentRead<'_, Self, Source>, _: &IncidentRow<'_, Self, Row>) -> bool {
-        false
+    /// A node that measured its memory below the limit. Samples and records of ended queries say only that something
+    /// happened.
+    fn is_over(_: Family, read: &IncidentRead<'_, Self, Source>, row: &IncidentRow<'_, Self, Row>) -> bool {
+        let (IncidentRow::Operational(row), Some(snapshot)) = (row, read.source.operational_header()) else {
+            return false;
+        };
+        let sample = row.row.sample();
+        matches!(row.row.shared_body(), Some(SharedBody::Counters(point))
+            if sample.source.as_str() == YB_SERVERS_METRICS_SOURCE
+                && point.key().is_ok_and(|key| key == *sample.key)
+                && node_below_hard_limit(point, &snapshot.observed_from, &snapshot.observed_until))
     }
 
     fn verdict(

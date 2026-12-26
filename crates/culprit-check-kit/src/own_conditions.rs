@@ -44,7 +44,8 @@ pub trait KnownCondition {
     fn title(&self) -> ConditionTitle;
     /// The rows of one read that show the same trouble together. `None` if each row is a trouble of its own.
     fn group_namespace(&self) -> Option<&'static str>;
-    /// To what it happened, so that the next time is the same trouble again. `None` for everything that lasts.
+    /// To what it happens, so that the next read of it shows the same trouble, whatever else has changed in it. `None` if
+    /// nothing of it can change.
     fn happens_to(&self) -> Option<Vec<&str>>;
     /// Whether it was a single moment, or how a later read shows that it's over.
     fn recovery_policy(&self) -> IncidentRecovery;
@@ -113,6 +114,14 @@ pub trait OwnConditions<Source, Row>: OwnRows<Source, Row> {
         rows: &[Option<RowView<'_, Self, Row>>],
     ) -> Result<BTreeSet<usize>>;
 
+    /// Whether the row shows that what it is about has no trouble of this family any more. A row that can't tell shows
+    /// nothing.
+    fn is_over(
+        family: Family<Self, Source, Row>,
+        read: &IncidentRead<'_, Self, Source>,
+        row: &RowView<'_, Self, Row>,
+    ) -> bool;
+
     /// The source in which this complete read shows that nobody holds or waits for anything any more. `None` if the rows
     /// don't show it. That rows are missing never does.
     fn cleared<'a>(
@@ -126,4 +135,7 @@ pub trait OwnConditions<Source, Row>: OwnRows<Source, Row> {
 
     /// When the row says that it happened. `None` for everything that lasts.
     fn moment(condition: &Self::Condition, row: &RowView<'_, Self, Row>) -> Option<Moment>;
+
+    /// When the server wrote this entry of its log. `None` for every other row.
+    fn logged_at(row: &RowView<'_, Self, Row>) -> Option<Moment>;
 }

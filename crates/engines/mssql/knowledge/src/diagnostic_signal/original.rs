@@ -97,7 +97,7 @@ impl KnownCondition for MssqlOriginalCondition {
             // The server keeps a record of the event alone.
             Self::OutOfMemory | Self::ExtendedEvent { .. } => IncidentRecovery::Moment,
             Self::CleanupBoundary { .. } | Self::WorkerQueue => IncidentRecovery::CompleteScope,
-            Self::TemporarySpace { .. } => IncidentRecovery::PointOnly,
+            Self::TemporarySpace { .. } => IncidentRecovery::Listed,
         }
     }
 

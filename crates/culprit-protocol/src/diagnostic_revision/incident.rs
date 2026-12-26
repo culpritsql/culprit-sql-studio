@@ -11,6 +11,9 @@ pub enum IncidentRecovery {
     Moment,
     /// It can still be so, but no read shows yet that it's over.
     PointOnly,
+    /// It lasts, and its source shows everything of its kind as it is now or as it was in the last minutes. A complete read
+    /// shows that it's over if its row says so, or if the row isn't there any more.
+    Listed,
     /// The original resource needs an uninterrupted native inventory and a stable epoch.
     CompleteScope,
     /// The observation itself names a generation and its objective, even without a server epoch.
@@ -22,8 +25,8 @@ pub trait NativeIncident {
     fn accepts_identity(&self, identity: &NativeRecordIdentity) -> bool;
     fn recovery_policy(&self) -> IncidentRecovery;
 
-    /// To what it happened, such as the job that failed. The next time it's the same trouble again. `None` for everything
-    /// that lasts.
+    /// To what it happens, such as the job that failed or the sequence that has no numbers left. The next read that shows it
+    /// shows the same trouble, whatever else has changed in it. `None` if nothing of it can change.
     fn happens_to(&self) -> Option<Vec<&str>>;
 
     fn group_namespace(&self) -> Option<&'static str> {

@@ -77,9 +77,9 @@ impl KnownCondition for ClickhouseCondition {
         None
     }
 
-    /// A pattern of several failures, or a state of the node. No read shows yet that one of them is over.
+    /// Each read shows a table, a replica or a queue as it is now, and of the logs the last minutes.
     fn recovery_policy(&self) -> IncidentRecovery {
-        IncidentRecovery::PointOnly
+        IncidentRecovery::Listed
     }
 
     fn fits_measurement(&self, measured: MeasurementScope) -> bool {
@@ -143,7 +143,19 @@ impl<Source: RowSource<Row>, Row: StoredRow> OwnConditions<Source, Row> for Clic
         Ok(points().filter(|(_, point)| repeated.is_represented(point)).map(|(place, _)| place).collect())
     }
 
-    /// Its rows are events, and those are over when they are read.
+    /// A read has the tables, replicas and queues that are fine, too.
+    fn is_over(
+        _: ClickhouseConditionFamily,
+        read: &IncidentRead<'_, Self, Source>,
+        row: &RowView<'_, Self, Row>,
+    ) -> bool {
+        described(read.source, None)
+            .ok()
+            .and_then(|description| qualified(&description, row))
+            .is_some_and(|point| point.is_valid() && point.incident().is_none())
+    }
+
+    /// Each row speaks for itself.
     fn cleared<'a>(
         _: ClickhouseConditionFamily,
         _: &IncidentRead<'_, Self, Source>,
@@ -158,6 +170,10 @@ impl<Source: RowSource<Row>, Row: StoredRow> OwnConditions<Source, Row> for Clic
     }
 
     fn moment(_: &ClickhouseCondition, _: &RowView<'_, Self, Row>) -> Option<Moment> {
+        None
+    }
+
+    fn logged_at(_: &RowView<'_, Self, Row>) -> Option<Moment> {
         None
     }
 }

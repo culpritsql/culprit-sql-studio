@@ -117,6 +117,20 @@ pub(super) fn in_order(mut moments: Vec<Moment>) -> Vec<Moment> {
     moments
 }
 
+/// The same if each row is one of its own. Those of the very same time get a number, and it stays the same as long as a
+/// read has all of them. The place of a row in the read doesn't.
+pub(super) fn one_by_one(moments: Vec<Moment>) -> Vec<Moment> {
+    let mut moments = moments;
+    moments.sort_by(|one, other| one.mark.cmp(&other.mark));
+    let mut before: Option<(String, u32)> = None;
+    for moment in &mut moments {
+        let number = before.take().filter(|(mark, _)| *mark == moment.mark).map_or(0, |(_, number)| number + 1);
+        let numbered = format!("{}#{number:06}", moment.mark);
+        before = Some((std::mem::replace(&mut moment.mark, numbered), number));
+    }
+    moments
+}
+
 impl Moments {
     /// `None` if there is none.
     fn of(found: &[Moment]) -> Option<Self> {

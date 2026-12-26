@@ -154,10 +154,9 @@ impl NativeIncident for YugabyteDiagnosticIncident {
     #[deny(clippy::wildcard_enum_match_arm)]
     fn recovery_policy(&self) -> IncidentRecovery {
         match self {
-            Self::YsqlTermination { .. } => IncidentRecovery::Moment,
-            Self::YsqlStorageWait { .. } | Self::TserverMemoryLimit { .. } | Self::TempFileLimit { .. } => {
-                IncidentRecovery::PointOnly
-            }
+            // The server keeps the last queries that it ended, each with its time.
+            Self::YsqlTermination { .. } | Self::TempFileLimit { .. } => IncidentRecovery::Moment,
+            Self::YsqlStorageWait { .. } | Self::TserverMemoryLimit { .. } => IncidentRecovery::Listed,
         }
     }
 
@@ -168,12 +167,9 @@ impl NativeIncident for YugabyteDiagnosticIncident {
             Self::YsqlTermination { node, reason, .. } => {
                 Some(vec![node, if *reason == TerminationReason::Sigsegv { "crash" } else { "kill" }])
             }
-            Self::YsqlStorageWait { .. } | Self::TserverMemoryLimit { .. } | Self::TempFileLimit { .. } => None,
+            Self::TempFileLimit { node } => Some(vec![node]),
+            Self::YsqlStorageWait { .. } | Self::TserverMemoryLimit { .. } => None,
         }
-    }
-
-    fn group_namespace(&self) -> Option<&'static str> {
-        matches!(self, Self::TempFileLimit { .. }).then_some("diagnostic-temporary-file-limit-v1")
     }
 
     fn trigger(&self) -> Trigger {
