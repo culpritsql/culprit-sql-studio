@@ -6,8 +6,8 @@ hand_edits = 26
 [outside]
 # The binding that gives the engine's frame the envelope of a capture, and its module line.
 "crates/culprit-core" = { now = 2, goal = 1 }
-# The arm that opens the read. Three tests also list or count the recipes.
-"crates/culprit-workspace" = { now = 4, goal = 1 }
+# A test there lists what a new connection reads by itself.
+"crates/culprit-workspace" = { now = 1, goal = 0 }
 # The list of the types that the app's bindings hold.
 dev = { now = 1, goal = 0 }
 
