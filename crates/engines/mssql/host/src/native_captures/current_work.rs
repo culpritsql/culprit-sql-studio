@@ -246,7 +246,6 @@ fn report(captured: &Captured) -> Result<CurrentRequestWorkReport> {
         .collect::<Result<Vec<_>>>()?;
     culprit_core::analysis::current_request_work::explain(
         &CurrentRequestWorkSnapshot {
-            profile,
             source: source.source.clone(),
             context: result.read_context(source, snapshot),
             coverage: snapshot.sources[0].clone(),

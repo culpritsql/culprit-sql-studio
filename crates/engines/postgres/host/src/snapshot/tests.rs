@@ -1,5 +1,8 @@
 use super::bind;
-use culprit_core::SnapshotDraft;
+use culprit_core::{
+    SnapshotDraft,
+    facts::{EngineFact, PostgresFact},
+};
 use culprit_model::{SnapshotBase, snapshot_options::SnapshotOptions};
 use culprit_portable_roster::engine_ids;
 
@@ -39,7 +42,11 @@ fn postgres_acquisition_keeps_native_scan_order_and_checks_the_owner() {
         admitted.observations.iter().map(|observation| observation.source.as_str()).collect::<Vec<_>>(),
         [culprit_model::coverage::sources::INDEXES, culprit_postgres_knowledge::scan_sources::MULTIXACTS.name]
     );
-    assert_eq!(culprit_core::facts::postgres::multixacts(&admitted).next().unwrap().subject, "synthetic");
+    let Some(EngineFact::Postgres(PostgresFact::MultixactFreezeAge(age))) = admitted.observations[1].engine_fact()
+    else {
+        panic!("the second observation is the age of the MultiXacts")
+    };
+    assert_eq!(age.subject, "synthetic");
     let other = culprit_portable_roster::builtin_subset(&[engine_ids::YUGABYTE]).unwrap();
     assert!(acquire().compose(other.require(&engine_ids::YUGABYTE).unwrap(), &other).is_err());
 }
