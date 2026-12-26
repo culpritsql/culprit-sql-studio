@@ -22,10 +22,16 @@ const LIMITS: ListLimits = ListLimits {
 
 impl CountedStatements for Numbered {
     type Entry = (u32, bool);
+    type Statement = u32;
 
     fn entry(identity: &NativeQueryIdentity) -> Result<Self::Entry> {
         let number = identity.query_id.parse().map_err(|_| CollectionStop::InvalidPage.error())?;
         Ok((number, Self::is_nested(identity)))
+    }
+
+    /// Two users ran statement 7 and statement 1007, and it is one.
+    fn statement((number, _): Self::Entry) -> u32 {
+        number % 1_000
     }
 
     fn is_nested(identity: &NativeQueryIdentity) -> bool {
@@ -256,6 +262,46 @@ fn the_highest_number_of_each_counter_can_be_from_another_statement() {
     assert_eq!(unlisted.highest[0], count(RuntimeMetricKey::Executions, 30));
     assert_eq!(unlisted.highest[1].total, MeasurementValue::Real(300.0));
     assert_eq!((&unlisted.totals[2], &unlisted.highest[2]), (&count(key("read"), 97), &count(key("read"), 90)));
+}
+
+/// A server counts a statement apart for each user. Whoever compares statements compares all that they did.
+#[test]
+fn the_highest_number_is_of_a_statement_and_not_of_one_of_its_entries() {
+    let ids: Vec<u32> = (0..59).chain([500, 501, 1_501, 502, 1_502]).collect();
+    let calls = |id: u32| match id {
+        500 => 40,
+        501 => 30,
+        1_501 => 25,
+        502 => 3,
+        _ => 1_000,
+    };
+    let ran_as = |id: u32, calls: u64, caller: bool| {
+        let mut row = ran(id, calls);
+        if caller {
+            row.identity.qualifiers.insert("caller".into(), "procedure".into());
+        }
+        row
+    };
+    let rows = |more: &dyn Fn(u32) -> u64| -> Vec<_> {
+        let own = ids.iter().map(|id| ran_as(*id, 1 + more(*id), false));
+        own.chain([ran_as(501, 1 + more(500) / 2, true)]).collect()
+    };
+    let first = read(None, &epoch(4), &rows(&|_| 0));
+    let busy = at(LATER, rows(&calls));
+    for part in [1, 3, 500] {
+        let next = read_in_parts(first.memory.as_ref(), &epoch(4), None, &busy, part);
+        let StatementsSince { unlisted, nested, .. } = next.since();
+        assert!(next.ids().contains(&"1502"), "one entry of the statement has a place, and only the other one counts");
+        assert_eq!((unlisted.statements, nested.statements), (4, 1), "in parts of {part}");
+        assert_eq!(unlisted.totals[0], count(RuntimeMetricKey::Executions, 40 + 30 + 25 + 3));
+        assert_eq!(unlisted.highest[0], count(RuntimeMetricKey::Executions, 55));
+        assert_eq!(unlisted.highest[1].total, MeasurementValue::Real(550.0));
+        assert_eq!(
+            nested.highest[0],
+            count(RuntimeMetricKey::Executions, 20),
+            "what another statement called is apart"
+        );
+    }
 }
 
 /// With the time in whole picoseconds, as some servers count it.

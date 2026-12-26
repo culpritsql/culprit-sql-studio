@@ -26,8 +26,11 @@ pub use interval::{ChangedStatement, EntryKey, StatementInterval, entry_key};
 pub trait CountedStatements {
     /// What tells an entry of the server from its other ones.
     type Entry: Copy + Eq + Hash;
+    /// What the entries of one statement have in common. A server can count a statement apart for each user that runs it.
+    type Statement: Eq + Hash;
 
     fn entry(identity: &NativeQueryIdentity) -> Result<Self::Entry>;
+    fn statement(entry: Self::Entry) -> Self::Statement;
     /// Whether another statement called this one. The server then counts its work in the caller too.
     fn is_nested(identity: &NativeQueryIdentity) -> bool;
     /// How much of each kind of work these counters show. Every statement has the same kinds in the same order.
@@ -82,10 +85,13 @@ pub struct StatementMemory<Entry> {
     statements: HashMap<Entry, Remembered>,
 }
 
+/// The numbers of one statement, in the order of the names of its read.
+type Numbers = Box<[Option<MeasurementValue>]>;
+
 #[derive(Debug)]
 struct Remembered {
     reset: ResetMarker,
-    totals: Box<[Option<MeasurementValue>]>,
+    totals: Numbers,
 }
 
 impl<Entry: Copy + Eq + Hash> StatementMemory<Entry> {
@@ -105,11 +111,8 @@ impl<Entry: Copy + Eq + Hash> StatementMemory<Entry> {
 
     fn earlier(&self, entry: Entry, sample: &StatementCounterSample) -> EarlierTotals {
         if let Some(statement) = self.statements.get(&entry) {
-            let totals = self.names.iter().zip(&statement.totals);
-            let totals = totals.filter_map(|((key, unit), total)| {
-                Some(StatementCounter { key: key.clone(), unit: *unit, total: total.clone()? })
-            });
-            let earlier = EarlierTotals::Counted { reset: statement.reset.clone(), totals: totals.collect() };
+            let totals = self.counters(&statement.totals);
+            let earlier = EarlierTotals::Counted { reset: statement.reset.clone(), totals };
             // A counter that only one of the reads has can't be compared.
             return if earlier.is_valid_before(sample) { earlier } else { EarlierTotals::NotListed };
         }
@@ -120,18 +123,32 @@ impl<Entry: Copy + Eq + Hash> StatementMemory<Entry> {
         if counted_only_since { EarlierTotals::Absent } else { EarlierTotals::NotListed }
     }
 
-    fn remember(&mut self, entry: Entry, sample: &StatementCounterSample) -> Result<()> {
-        let mut totals = vec![None; self.names.len()];
-        for counter in &sample.totals {
+    /// The numbers of these counters. The first counter with a name adds it.
+    fn numbers<'a>(&mut self, totals: impl IntoIterator<Item = &'a StatementCounter>) -> Numbers {
+        let mut numbers = vec![None; self.names.len()];
+        for counter in totals {
             let name = (&counter.key, counter.unit);
             let at = self.names.iter().position(|(key, unit)| (key, *unit) == name).unwrap_or_else(|| {
                 self.names.push((counter.key.clone(), counter.unit));
-                totals.push(None);
+                numbers.push(None);
                 self.names.len() - 1
             });
-            totals[at] = Some(counter.total.clone());
+            numbers[at] = Some(counter.total.clone());
         }
-        let remembered = Remembered { reset: sample.reset.clone(), totals: totals.into() };
+        numbers.into()
+    }
+
+    /// The counters of these numbers.
+    fn counters(&self, numbers: &[Option<MeasurementValue>]) -> Vec<StatementCounter> {
+        let named = self.names.iter().zip(numbers);
+        let known = named.filter_map(|((key, unit), total)| {
+            Some(StatementCounter { key: key.clone(), unit: *unit, total: total.clone()? })
+        });
+        known.collect()
+    }
+
+    fn remember(&mut self, entry: Entry, sample: &StatementCounterSample) -> Result<()> {
+        let remembered = Remembered { reset: sample.reset.clone(), totals: self.numbers(&sample.totals) };
         match self.statements.insert(entry, remembered) {
             Some(_) => Err(CollectionStop::InvalidPage.error()),
             None => Ok(()),
@@ -185,8 +202,48 @@ pub enum StatementRecord {
     All(StatementPopulation),
 }
 
+/// The entries without a place in the list, as their sum and as the work of each statement.
+struct LeftOut<Statement> {
+    sum: UnlistedStatements,
+    /// All entries of a statement together. Only the most of them gets into the sum, once every entry is there.
+    of_each: HashMap<Statement, Numbers>,
+}
+
+impl<Statement: Eq + Hash> LeftOut<Statement> {
+    fn none() -> Self {
+        Self { sum: UnlistedStatements::none(), of_each: HashMap::new() }
+    }
+
+    fn add<Entry: Copy + Eq + Hash>(
+        &mut self,
+        statement: Statement,
+        growth: Option<CounterGrowth>,
+        now: &mut StatementMemory<Entry>,
+    ) -> Result<()> {
+        self.sum.statements += 1;
+        self.sum.without_earlier += u32::from(growth.as_ref().is_none_or(|growth| !growth.continues));
+        let extent = growth.as_ref().map_or(WorkExtent::AtLeast, |growth| growth.extent);
+        self.sum.extent = self.sum.extent.max(extent);
+        let Some(growth) = growth else { return Ok(()) };
+        add(&mut self.sum.totals, &growth.totals)?;
+        let mut together = self.of_each.get(&statement).map(|known| now.counters(known)).unwrap_or_default();
+        add(&mut together, &growth.totals)?;
+        self.of_each.insert(statement, now.numbers(&together));
+        Ok(())
+    }
+
+    fn with_highest<Entry: Copy + Eq + Hash>(&self, now: &StatementMemory<Entry>) -> Result<UnlistedStatements> {
+        let mut sum = self.sum.clone();
+        for numbers in self.of_each.values() {
+            raise(&mut sum.highest, &now.counters(numbers))?;
+        }
+        Ok(sum)
+    }
+}
+
 /// A statement that has run since the read before.
-struct Changed {
+struct Changed<Entry> {
+    entry: Entry,
     sample: StatementCounterSample,
     earlier: EarlierTotals,
     /// None if nobody knows which part of its totals is new.
@@ -207,10 +264,10 @@ pub struct StatementRead<Engine: CountedStatements> {
     /// None until the first row.
     now: Option<StatementMemory<Engine::Entry>>,
     lists_every: bool,
-    changed: Vec<Changed>,
+    changed: Vec<Changed<Engine::Entry>>,
     unchanged: u32,
-    unlisted: UnlistedStatements,
-    nested: UnlistedStatements,
+    unlisted: LeftOut<Engine::Statement>,
+    nested: LeftOut<Engine::Statement>,
 }
 
 impl<Engine: CountedStatements> StatementRead<Engine> {
@@ -230,8 +287,8 @@ impl<Engine: CountedStatements> StatementRead<Engine> {
             lists_every: true,
             changed: vec![],
             unchanged: 0,
-            unlisted: UnlistedStatements::none(),
-            nested: UnlistedStatements::none(),
+            unlisted: LeftOut::none(),
+            nested: LeftOut::none(),
         }
     }
 
@@ -273,7 +330,7 @@ impl<Engine: CountedStatements> StatementRead<Engine> {
                 // A statement that the read before had left out did little until then. It's shown rather than hidden.
                 let work = self.engine.work(growth.as_ref().map_or(&sample.totals, |growth| &growth.totals));
                 let nested = Engine::is_nested(&sample.identity);
-                self.changed.push(Changed { sample, earlier, growth, work, nested });
+                self.changed.push(Changed { entry, sample, earlier, growth, work, nested });
             }
         }
         self.leave_out()?;
@@ -316,15 +373,10 @@ impl<Engine: CountedStatements> StatementRead<Engine> {
         let (changed, unlisted) =
             std::mem::take(&mut self.changed).into_iter().partition::<Vec<_>, _>(|_| listed.next() == Some(true));
         self.changed = changed;
-        for Changed { growth, nested, .. } in unlisted {
-            let sum = if nested { &mut self.nested } else { &mut self.unlisted };
-            sum.statements += 1;
-            sum.without_earlier += u32::from(growth.as_ref().is_none_or(|growth| !growth.continues));
-            sum.extent = sum.extent.max(growth.as_ref().map_or(WorkExtent::AtLeast, |growth| growth.extent));
-            if let Some(growth) = growth {
-                add(&mut sum.totals, &growth.totals)?;
-                raise(&mut sum.highest, &growth.totals)?;
-            }
+        let Some(now) = &mut self.now else { return Ok(()) };
+        for Changed { entry, growth, nested, .. } in unlisted {
+            let left_out = if nested { &mut self.nested } else { &mut self.unlisted };
+            left_out.add(Engine::statement(entry), growth, now)?;
         }
         Ok(())
     }
@@ -335,6 +387,17 @@ impl<Engine: CountedStatements> StatementRead<Engine> {
         let changed = std::mem::take(&mut self.changed).into_iter().map(|changed| (changed.sample, changed.earlier));
         let blocks = StatementCounterBlock::pack_changes(changed.collect());
         let read = u32::try_from(now.statements.len()).map_err(|_| invalid())?;
+        let since = match &self.before {
+            Some(before) => Some(StatementsSince {
+                observed_at: before.observed_at.clone(),
+                removals: before.epoch.removals,
+                totals: before.totals.clone(),
+                unchanged: self.unchanged,
+                unlisted: self.unlisted.with_highest(now)?,
+                nested: self.nested.with_highest(now)?,
+            }),
+            None => None,
+        };
         let population = StatementPopulation {
             scope: self.scope,
             observed_at: now.observed_at.clone(),
@@ -342,14 +405,7 @@ impl<Engine: CountedStatements> StatementRead<Engine> {
             removals: now.epoch.removals,
             statements: self.surveyed.as_ref().map_or(read, |all| all.statements),
             totals: now.totals.clone(),
-            since: self.before.as_ref().map(|before| StatementsSince {
-                observed_at: before.observed_at.clone(),
-                removals: before.epoch.removals,
-                totals: before.totals.clone(),
-                unchanged: self.unchanged,
-                unlisted: self.unlisted.clone(),
-                nested: self.nested.clone(),
-            }),
+            since,
         };
         if !population.is_valid() {
             return Err(invalid());

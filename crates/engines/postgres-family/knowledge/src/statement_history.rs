@@ -38,6 +38,8 @@ pub struct Entry {
 
 impl CountedStatements for Work {
     type Entry = Entry;
+    /// The query ID, whoever ran it and whoever called it.
+    type Statement = i64;
 
     fn entry(identity: &NativeQueryIdentity) -> Result<Entry> {
         let invalid = || CollectionStop::InvalidPage.error();
@@ -47,6 +49,10 @@ impl CountedStatements for Work {
             user: identity.qualifiers.get("userid").and_then(|user| user.parse().ok()).ok_or_else(invalid)?,
             top_level: top_level.transpose()?,
         })
+    }
+
+    fn statement(entry: Entry) -> i64 {
+        entry.query
     }
 
     fn is_nested(identity: &NativeQueryIdentity) -> bool {
