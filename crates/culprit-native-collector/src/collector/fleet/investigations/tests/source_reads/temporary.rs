@@ -358,13 +358,10 @@ async fn qualified_recovery_stops_new_question_but_preserves_prior_answer_and_ne
 }
 
 #[tokio::test]
-async fn ordinary_or_unknown_age_boundaries_remain_visible_without_taskspace_enrollment_or_native_open() {
+async fn a_transaction_that_is_young_or_of_unknown_age_opens_no_incident_and_no_read() {
     for age in [None, Some("0"), Some("1799")] {
         let mut runtime = Runtime::from_fixture(fixture_with_age(true, true, age).await).await;
-        let original = episode(&runtime).await;
-        assert!(matches!(original.report, Some(DiagnosticReport::OriginalObservation { .. })));
-        assert_eq!(original.lifecycle, DiagnosticLifecycle::Active);
-        assert!(original.source_reads.is_empty(), "{age:?}");
+        assert!(episodes(&runtime).await.is_empty(), "{age:?}");
         assert!(!runtime.enroll().await);
         assert_eq!(runtime.native_calls(), [1; 5], "cost-qualified healthy context opens no follow-up");
     }
