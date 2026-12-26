@@ -1307,7 +1307,7 @@ fn alert_prose_fields_are_withheld_when_engine_is_missing_or_unadmitted() {
 fn statement(kind: Kind, sql: &str) -> CaseStatement {
     let status = match kind {
         Kind::Responsible => DerivedAttributionStatus::StatementConfirmed,
-        Kind::Supported => DerivedAttributionStatus::CandidatesOnly,
+        Kind::Supported | Kind::SupportedBatch => DerivedAttributionStatus::CandidatesOnly,
         Kind::Possible => DerivedAttributionStatus::Narrowed,
         Kind::Suffered | Kind::Current | Kind::Previous => DerivedAttributionStatus::Unestablished,
     };
@@ -1334,6 +1334,10 @@ fn an_alert_calls_a_statement_responsible_only_if_its_case_has_proven_it() {
     for (kind, shown) in [
         (Kind::Responsible, "Responsible statement"),
         (Kind::Supported, "This statement may be responsible, not confirmed"),
+        (
+            Kind::SupportedBatch,
+            "This batch may be responsible, not confirmed. Which of its statements it was isn't known",
+        ),
         (Kind::Possible, "One of a few statements that may be responsible"),
         (Kind::Suffered, "This statement waited or failed"),
         (Kind::Current, "A session that took part was running this statement"),
@@ -1351,9 +1355,9 @@ fn an_alert_calls_a_statement_responsible_only_if_its_case_has_proven_it() {
 #[test]
 fn an_alert_shows_a_statement_of_several_lines_on_one() {
     let at = "2026-11-25T12:00:00Z";
-    let shown = |statement: &str| {
+    let shown_as = |kind: Kind, statement: &str| {
         let mut incident = sample_incident("1", "active", at, at);
-        incident.statement = Some(self::statement(Kind::Responsible, statement));
+        incident.statement = Some(self::statement(kind, statement));
         let batch = AlertBatchInput { evaluated_at: at.into(), incidents: vec![incident], ..Default::default() };
         let evaluator = AlertEvaluator::new(AlertEvaluationPolicy::default()).unwrap();
         let event = evaluator.evaluate(&batch, &mut DeduplicationState::default()).unwrap().remove(0);
@@ -1366,6 +1370,14 @@ fn an_alert_shows_a_statement_of_several_lines_on_one() {
         );
         sql(&event).to_owned()
     };
+    let shown = |statement: &str| shown_as(Kind::Responsible, statement);
+    assert_eq!(
+        shown_as(
+            Kind::SupportedBatch,
+            "BEGIN TRANSACTION;\nUPDATE dbo.Orders SET Status = 'PAID' WHERE CustomerId = 99812"
+        ),
+        "BEGIN TRANSACTION; UPDATE dbo.Orders SET Status = '?' WHERE CustomerId = ?"
+    );
     assert_eq!(
         shown("UPDATE dbo.Orders\n   SET Status = 'PAID'\n WHERE CustomerId = 99812"),
         "UPDATE dbo.Orders SET Status = '?' WHERE CustomerId = ?"

@@ -2,17 +2,17 @@
 use super::{DerivedIncident, capture, description, incident, reference};
 use culprit_model::{
     ActivityKey, NativeIdentity, SharedResourceIdentity, SharedResourceKind,
-    derived_diagnosis::{DerivedAttributionStatus, DerivedParticipantRole, DerivedSessionState},
+    derived_diagnosis::{AnsweredStatementKind, DerivedAttributionStatus, DerivedParticipantRole, DerivedSessionState},
     identity::NativeActivityIdentity,
-    plan::{ActivityClient, DefinitionPayload, digest},
+    plan::{ActivityClient, DefinitionPayload, PayloadUnavailable, digest},
     redact::REDACTED_PLACEHOLDER,
 };
 use culprit_protocol::{
     activity::{CodeContent, CodeIdentity, CodePhase, RequestCode},
     derived_diagnosis::participants::{
         DerivedActor, DerivedHistoryMatch, DerivedNarrowing, DerivedParticipant, DerivedParticipantStatement,
-        DerivedRelation, DerivedSighting, DerivedSightingWait, DerivedStatement, DerivedStatementIdentity,
-        DerivedUnproven, DerivedWaitResource, DerivedWhen,
+        DerivedReason, DerivedRelation, DerivedSighting, DerivedSightingWait, DerivedStatement,
+        DerivedStatementIdentity, DerivedStatementSupport, DerivedUnproven, DerivedWaitResource, DerivedWhen,
     },
 };
 
@@ -193,6 +193,41 @@ fn a_shared_case_shows_no_value_of_the_few_statements_that_can_have_the_lock() {
     let hidden = (REDACTED_PLACEHOLDER.into(), kind(REDACTED_PLACEHOLDER), lock(REDACTED_PLACEHOLDER));
     let of_a_row = "KEY: 7:1 (private-canary)";
     assert_eq!(shared("= 'private-canary'", of_a_row, of_a_row), hidden);
+}
+
+/// The server kept the whole last batch of an idle session and named no statement in it. Every list, the archive's column
+/// and every alert show this text, so it's masked like any other SQL, and nobody calls the batch responsible.
+#[test]
+fn the_whole_last_batch_of_an_idle_session_is_shown_without_its_values_and_only_as_a_suspicion() {
+    let engine = culprit_portable_roster::engine_ids::MSSQL;
+    let roster = culprit_portable_roster::builtin_subset(std::slice::from_ref(&engine)).unwrap();
+    let unread = DefinitionPayload::Unavailable { reason: PayloadUnavailable::Missing };
+    let mut statement = holder().statements.remove(0).statement().clone();
+    (statement.sql, statement.identity) = (unread, None);
+    let text = "BEGIN TRANSACTION; UPDATE dbo.orders SET note = N'private-canary' WHERE id = 7341";
+    statement.code.as_mut().unwrap().content =
+        CodeContent::Batch { text: DefinitionPayload::from_redacted_text(text.into()) };
+    let why = DerivedStatementSupport::LastRequestChangesObject;
+    let support = vec![DerivedReason { why, relations: vec![DerivedRelation::at(noon())] }];
+    let mut idle = holder();
+    idle.statements = vec![DerivedParticipantStatement::Supported { statement, support }];
+    let mut row = with(idle);
+    row.case.status = DerivedAttributionStatus::CandidatesOnly;
+    assert!(row.is_valid());
+
+    row.redact_for_grammar(roster.require(&engine).unwrap().grammar()).unwrap();
+    assert!(row.is_valid());
+    let everything = serde_json::to_string(&row).unwrap();
+    assert!(!everything.contains("private-canary") && !everything.contains("7341"), "{everything}");
+    let shown = row.ranked().statement.unwrap();
+    assert_eq!(shown.kind, AnsweredStatementKind::SupportedBatch);
+    assert!(shown.sql.as_ref().unwrap().contains("UPDATE dbo.orders SET note = "), "{shown:?}");
+    assert_eq!(row.answer().statement.unwrap().sql, shown.sql);
+
+    // Not even a case that claims too much makes more of it.
+    row.case.status = DerivedAttributionStatus::StatementConfirmed;
+    assert!(!row.is_valid());
+    assert_eq!(row.ranked().statement.unwrap().kind, AnsweredStatementKind::SupportedBatch);
 }
 
 #[test]
