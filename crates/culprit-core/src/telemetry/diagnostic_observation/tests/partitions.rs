@@ -1,8 +1,8 @@
 use super::{
     ActivityObservation, CollectionDescription, DiagnosticAnalysisIssue, DiagnosticCaptureRef, DiagnosticEpisode,
     DiagnosticEvidenceRef, DiagnosticLifecycle, DiagnosticRecoveryProof, DiagnosticSignal, ExportedRecord,
-    NativeIdentity, SourceObservation, SourcePartition, TelemetryRecord, actor, frame_at, lock_wait_actor, observe,
-    waits::waiter,
+    NativeIdentity, SourceObservation, SourcePartition, TelemetryRecord, actor, after_fifteen_quiet_minutes, frame_at,
+    lock_wait_actor, observe, waits::waiter,
 };
 use crate::telemetry::{
     DiagnosticFocus, MssqlPrerequisite, SourceReadFocus, SourceReadPrerequisite, SourceReadQuestion,
@@ -315,8 +315,11 @@ fn a_failover_there_and_back_ends_only_what_the_poll_no_longer_shows() {
     let id = &first.checkpoint.episodes[0].id;
     let goes_on = observe(&poll_of_writer((3, 2), "member-a", vec![actor()]), Some(&first.checkpoint));
     assert_eq!(goes_on.checkpoint.episodes.iter().map(|one| &one.id).collect::<Vec<_>>(), [id]);
-    let gone = observe(&poll_of_writer((3, 2), "member-a", vec![]), Some(&first.checkpoint));
-    let recovery = &gone.revisions[0].episode.recovery;
+    let without_it = poll_of_writer((3, 2), "member-a", vec![]);
+    assert!(observe(&without_it, Some(&first.checkpoint)).revisions.is_empty(), "a page isn't quiet after one poll");
+    let gone = observe(&without_it, Some(&after_fifteen_quiet_minutes(&first.checkpoint)));
+    let [revision] = gone.revisions.as_slice() else { panic!("one incident ended") };
+    let recovery = &revision.episode.recovery;
     assert!(matches!(recovery, Some(DiagnosticRecoveryProof::CompleteScope { .. })), "{recovery:?}");
 }
 
