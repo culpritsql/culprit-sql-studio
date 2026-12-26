@@ -76,9 +76,7 @@ fn incidents(delivered: &Delivered) -> BTreeMap<String, Row> {
 fn about(incidents: &BTreeMap<String, Row>, query: i64) -> (&String, &Row) {
     let (_, text) = QUERIES.iter().find(|(id, _)| *id == query).unwrap();
     let table = text.split("dbo.").nth(1).unwrap().split(' ').next().unwrap();
-    let names = |row: &Row| {
-        ["AffectedQueries", "CulpritQueries", "CandidateQueries"].iter().any(|name| string(row, name).contains(table))
-    };
+    let names = |row: &Row| string(row, "Participants").contains(table);
     let mut found = incidents.iter().filter(|(_, row)| names(row));
     let one = found.next().unwrap_or_else(|| panic!("no incident names {text}: {incidents:#?}"));
     assert!(found.next().is_none(), "two incidents name {text}");
