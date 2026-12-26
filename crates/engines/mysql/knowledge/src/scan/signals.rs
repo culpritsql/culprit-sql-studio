@@ -110,35 +110,35 @@ pub fn short_path(path: &str) -> String {
 }
 
 pub fn decode_file_io(rows: &[impl ScanRow]) -> Vec<FileIo> {
-    rows.iter()
-        .map(|r| {
-            let path = r.string("file_name");
-            let reads = r.number("read_count").unwrap_or(0.0);
-            let writes = r.number("write_count").unwrap_or(0.0);
-            // A zero timer with operations means the instrument isn't timed, not that the disk is instant.
-            let timed = |ps: Option<f64>, n: f64| ps.filter(|p| *p > 0.0 || n == 0.0).map(|p| p / PICOS_PER_MS);
-            FileIo {
-                context: FileIoContext::STORAGE,
-                name: short_path(&path),
-                kind: file_kind(&r.string("event_name"), &path),
-                database: None,
-                reads,
-                read_ms: timed(r.number("read_ps"), reads),
-                read_bytes: r.number("read_bytes"),
-                writes,
-                write_ms: timed(r.number("write_ps"), writes),
-                write_bytes: r.number("write_bytes"),
-                // performance_schema's file I/O is the whole server's.
-                scope: Some(FileScope::Server),
-                stats_reset: None,
-                queued_read_ms: None,
-                queued_write_ms: None,
-                logical_size: None,
-                maximum_size: None,
-                write_operation: None,
-            }
-        })
-        .collect()
+    rows.iter().map(|r| file_io(&r.string("file_name"), &r.string("event_name"), |name| r.number(name))).collect()
+}
+
+/// `number` finds a counter by the name that the read of the files gives it.
+pub fn file_io(path: &str, event: &str, number: impl Fn(&'static str) -> Option<f64>) -> FileIo {
+    let reads = number("read_count").unwrap_or(0.0);
+    let writes = number("write_count").unwrap_or(0.0);
+    // A zero timer with operations means the instrument isn't timed, not that the disk is instant.
+    let timed = |ps: Option<f64>, n: f64| ps.filter(|p| *p > 0.0 || n == 0.0).map(|p| p / PICOS_PER_MS);
+    FileIo {
+        context: FileIoContext::STORAGE,
+        name: short_path(path),
+        kind: file_kind(event, path),
+        database: None,
+        reads,
+        read_ms: timed(number("read_ps"), reads),
+        read_bytes: number("read_bytes"),
+        writes,
+        write_ms: timed(number("write_ps"), writes),
+        write_bytes: number("write_bytes"),
+        // performance_schema's file I/O is the whole server's.
+        scope: Some(FileScope::Server),
+        stats_reset: None,
+        queued_read_ms: None,
+        queued_write_ms: None,
+        logical_size: None,
+        maximum_size: None,
+        write_operation: None,
+    }
 }
 
 pub fn record_error_codes(rows: &[impl ScanRow], codes: &mut HashMap<String, HashMap<u32, f64>>) {

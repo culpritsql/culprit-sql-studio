@@ -335,12 +335,21 @@ pub fn decode_file_io_row(
     timing: bool,
 ) -> Option<culprit_model::resources::FileIo> {
     use crate::row_helpers::{number, opt_text, string};
+    file_io(&string(r, "object"), timing, opt_text(r, "stats_reset"), |name| number(r, name))
+}
+
+/// `number` finds a counter by the name that `file_io_sql` gives it.
+pub fn file_io(
+    object: &str,
+    timing: bool,
+    stats_reset: Option<String>,
+    number: impl Fn(&str) -> Option<f64>,
+) -> Option<culprit_model::resources::FileIo> {
     use culprit_model::{
         FileKind,
         resources::{FileIo, FileIoContext, FileScope, FileWriteOperation},
     };
-    let object = string(r, "object");
-    let (name, kind) = match object.as_str() {
+    let (name, kind) = match object {
         "relation" => ("Tables and indexes", FileKind::Data),
         "temp relation" => ("Temporary tables", FileKind::Temp),
         "wal" => ("WAL", FileKind::Log),
@@ -348,11 +357,11 @@ pub fn decode_file_io_row(
     };
     // WAL commits wait on fsync; data writes on the write itself.
     let (writes, write_ms) = if kind == FileKind::Log {
-        (number(r, "fsyncs").unwrap_or(0.0), number(r, "fsync_ms"))
+        (number("fsyncs").unwrap_or(0.0), number("fsync_ms"))
     } else {
-        (number(r, "writes").unwrap_or(0.0), number(r, "write_ms"))
+        (number("writes").unwrap_or(0.0), number("write_ms"))
     };
-    let reads = number(r, "reads").unwrap_or(0.0);
+    let reads = number("reads").unwrap_or(0.0);
     if reads + writes <= 0.0 {
         return None;
     }
@@ -363,13 +372,13 @@ pub fn decode_file_io_row(
         kind,
         database: None,
         reads,
-        read_ms: timed(number(r, "read_ms")),
-        read_bytes: number(r, "read_bytes"),
+        read_ms: timed(number("read_ms")),
+        read_bytes: number("read_bytes"),
         writes,
         write_ms: timed(write_ms),
-        write_bytes: number(r, "write_bytes"),
+        write_bytes: number("write_bytes"),
         scope: Some(FileScope::Server),
-        stats_reset: opt_text(r, "stats_reset"),
+        stats_reset,
         queued_read_ms: None,
         queued_write_ms: None,
         logical_size: None,
