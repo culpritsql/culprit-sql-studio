@@ -1,5 +1,9 @@
 //! A capture that is damaged costs its own diagnosis. Whatever builds on it goes on without it.
-use super::*;
+use super::{
+    beside::{poll, reopened},
+    failing::waiting,
+    *,
+};
 use crate::collector::{
     capture::test_capture_admission,
     diagnostics::{DiagnosticPolicies, NativeQueue, analyze_pending},
@@ -7,7 +11,7 @@ use crate::collector::{
 };
 use culprit_collector::diagnostics::{DiagnosticQueue, DiagnosticTurn};
 use culprit_core::telemetry::fixture::{cases::GroupReplicationCase, recorded::group_replication_evidence};
-use culprit_protocol::DiagnosisRefusal;
+use culprit_protocol::{DiagnosisRefusal, OutboxCaptureState};
 use std::{collections::BTreeMap, path::Path};
 use tokio_util::sync::CancellationToken;
 
@@ -63,6 +67,36 @@ async fn a_damaged_capture_loses_only_its_own_diagnosis_and_is_named_once() {
         assert_eq!(delivery.newest_refusals(), BTreeMap::from([(("fixture".to_owned(), refusal), 1)]));
         let told = if is_known { vec![] } else { vec![(samples[2].clone(), rule)] };
         assert_eq!(delivery.take_quarantined(), told, "whoever finds it names it");
+    }
+}
+
+/// Every start would find the same file first. It must not end the analysis of every database, run after run.
+#[tokio::test]
+async fn one_damaged_file_leaves_the_other_databases_their_diagnoses_also_after_a_restart() {
+    let root = tempfile::tempdir().unwrap();
+    let path = root.path().join("outbox");
+    let mut files = Files::create(test_capture_admission(), &path, OutboxLimits::default()).unwrap();
+    let first = baseline(&mut files, vec![activity("42")], true, 0).observation_id;
+    let template = files.diagnostic_input(&first, DIAGNOSTIC_CONTROLLER_VERSION).unwrap().source;
+    let broken = poll(&mut files, &template, "broken");
+    poll(&mut files, &template, "other");
+    drop(files);
+    damage(&path, &broken);
+    for run in 0..2 {
+        let mut outbox = reopened(&path).await;
+        assert_eq!(waiting(&outbox).await.is_empty(), run == 1, "the second run finds nothing left to do");
+        let analyzed = analyze_pending(&mut outbox, &policies(), &CancellationToken::new(), 9, None).await.unwrap();
+        assert_eq!(analyzed, if run == 0 { 2 } else { 0 });
+        assert!(waiting(&outbox).await.is_empty());
+        let refused = outbox.delivery().newest_refusals();
+        assert_eq!(refused.values().sum::<u64>(), u64::from(run == 0), "it is counted once: {refused:?}");
+        let page = outbox.diagnostic_checkpoints(DIAGNOSTIC_CONTROLLER_VERSION, None, 9).await.unwrap();
+        assert_eq!(page.checkpoints.len(), 2, "nothing says that the damaged sample was analyzed");
+        let kept = outbox.status(9, None).await.unwrap().entries;
+        let is_set_aside = |id: &str| {
+            kept.iter().any(|kept| kept.capture.observation_id == id && kept.state == OutboxCaptureState::Quarantined)
+        };
+        assert!(is_set_aside(&broken) && !is_set_aside(&first));
     }
 }
 

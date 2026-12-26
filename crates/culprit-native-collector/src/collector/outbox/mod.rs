@@ -385,11 +385,11 @@ impl Files {
                         continue;
                     }
                     Err(ValidationError::Unavailable(error)) => return Err(error),
-                    Err(ValidationError::Artifact(_))
+                    Err(ValidationError::Artifact(_) | ValidationError::File(_))
                         if attempts::read_manifest(&self.root, &self.journal, &capture).is_ok_and(|recorded| {
                             recorded.is_some_and(|original| original.manifest.status != CollectionStatus::Complete)
                         }) => {}
-                    Err(ValidationError::Artifact(error)) => {
+                    Err(ValidationError::Artifact(error) | ValidationError::File(error)) => {
                         let rule = crate::collector::quarantine::code_rule(&error);
                         self.quarantine_capture(
                             &capture,
@@ -537,14 +537,17 @@ impl CaptureStore {
         match verified {
             Ok(validated) => Ok(validated),
             Err(ValidationError::Unavailable(error)) => Err(error),
-            Err(ValidationError::Artifact(error)) if observer.caller_refused(&error) => Err(error),
-            Err(ValidationError::Artifact(error)) => {
-                self.quarantine_capture(
-                    capture,
-                    capture.charged_bytes,
-                    crate::collector::quarantine::code_rule(&error).as_ref(),
-                )?;
-                Err(artifacts::damaged(error, id, None))
+            Err(ValidationError::Artifact(error) | ValidationError::File(error)) if observer.caller_refused(&error) => {
+                Err(error)
+            }
+            Err(failure) => {
+                let error = match failure {
+                    ValidationError::Artifact(error) => artifacts::damaged(error, id, None),
+                    named => named.into(),
+                };
+                let rule = crate::collector::quarantine::code_rule(&error);
+                self.quarantine_capture(capture, capture.charged_bytes, rule.as_ref())?;
+                Err(error)
             }
         }
     }
@@ -907,7 +910,7 @@ impl Files {
         match self.commit_candidate(&capture, &directory) {
             Ok(candidate) => self.prepare_capture_commit(&candidate)?.commit(),
             Err(ValidationError::Unavailable(error)) => Err(error),
-            Err(ValidationError::Artifact(error)) => {
+            Err(ValidationError::Artifact(error) | ValidationError::File(error)) => {
                 self.quarantine_capture(
                     &capture,
                     capture.charge_artifacts(measure(&directory)?)?,

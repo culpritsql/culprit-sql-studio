@@ -34,7 +34,7 @@ async fn run_for(path: &Path, minutes: u32) -> Outbox {
     outbox
 }
 
-async fn waiting(outbox: &Outbox) -> BTreeSet<String> {
+pub(super) async fn waiting(outbox: &Outbox) -> BTreeSet<String> {
     let find = |files: &mut Files| {
         let conn = files.journal.test_conn();
         let mut found = conn.prepare("SELECT observation_id FROM diagnostic_inputs WHERE acknowledged=0").unwrap();
