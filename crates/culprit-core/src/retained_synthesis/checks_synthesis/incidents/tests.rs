@@ -346,10 +346,11 @@ async fn a_link_to_a_row_that_its_capture_never_had_is_refused() {
     checked(&episode).unwrap();
     // Every link to the row says the same. Two that contradict each other would be refused without the capture.
     episode.latest.row_ordinal = 100;
+    let unknown = episode.latest.clone();
     let Some(DiagnosticReport::OriginalObservation { observation, .. }) = &mut episode.report else {
         panic!("the row that it is about")
     };
-    observation.clone_from(&episode.latest);
+    *observation = unknown;
     assert!(RevisionEvidence::episode_links(&episode).is_ok());
     assert_eq!(checked(&episode).unwrap_err().detail, DeliveryProblem::Integrity.error().detail);
 }
