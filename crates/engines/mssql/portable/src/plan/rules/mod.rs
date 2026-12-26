@@ -17,6 +17,8 @@ mod parameters;
 mod predicates;
 mod query;
 mod statistics;
+#[cfg(test)]
+mod tests;
 
 pub use conversions::{ConversionEffect, ConversionEvidence, conversion_evidence};
 pub use indexes::original_indexed_view_input;
@@ -263,14 +265,20 @@ fn conditions(n: &PlanNode) -> String {
 }
 
 fn table_leaf(table: &str) -> String {
-    clean_identifier(table.rsplit('.').next().unwrap_or(table))
+    culprit_model::sql::identifier_parts(table)
+        .and_then(|mut parts| parts.pop())
+        .unwrap_or_else(|| clean_identifier(table))
 }
 
+/// A native classification can establish kind. A variable/temporary-shaped identifier without classification can
+/// only withhold advice that requires a persistent table; it cannot establish a local table variable or TVP.
 fn relational_input_kind(n: &PlanNode) -> Option<culprit_model::plan_facts::RelationalInputKind> {
     n.facts().relational_input.map(|input| input.qualified_kind()).or_else(|| {
-        n.object
-            .as_deref()
-            .map(table_leaf)
+        n.names
+            .relation
+            .as_ref()
+            .map(|relation| relation.relation.as_str().to_owned())
+            .or_else(|| n.object.as_deref().map(table_leaf))
             .filter(|name| name.starts_with(['@', '#']))
             .map(|_| culprit_model::plan_facts::RelationalInputKind::Unknown)
     })
