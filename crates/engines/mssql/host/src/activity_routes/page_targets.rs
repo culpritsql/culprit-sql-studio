@@ -195,6 +195,11 @@ pub(crate) async fn holder_focus() -> PageTaskHolderFocus {
     focus
 }
 
+/// A request as a poll sees it.
+pub(crate) async fn polled_request() -> ActivityObservation {
+    capture_activity(vec![native::metadata(42)]).await.1.remove(0)
+}
+
 pub(crate) async fn writer_focus() -> PageWaitWriterFocus {
     let row = native::page_wait(42, "PAGELATCH_EX", "7:1:4144");
     let (description, pages) = capture_page_waits(native::coordinator_replies(vec![row])).await;

@@ -1,7 +1,7 @@
 //! Whether the largest question of each kind fits into the file of its capture. The collector writes that file before it
 //! asks. If a question doesn't fit, nobody asks it, and the incident never says what it was meant to find out.
 
-use super::activity_routes::page_targets::{holder_focus, writer_focus};
+use super::activity_routes::page_targets::{holder_focus, polled_request, writer_focus};
 use culprit_admission::durable_fs;
 use culprit_collector::{capture_binding::ManifestWithBinding, collection_files::MAX_MANIFEST_BYTES};
 use culprit_core::telemetry::EngineFocus;
@@ -31,7 +31,8 @@ use culprit_mssql_portable::{
     reports::focus::{CompilationAdmissionMembership, FocusSourceState},
 };
 use culprit_protocol::{
-    CollectionStatus, CollectionStop, CollectionSubject, LocalResourceReadScope, NativeReadContext, ReferenceCoverage,
+    CollectionStatus, CollectionStop, CollectionSubject, CollectionTarget, LocalResourceReadScope, NativeReadContext,
+    ReferenceCoverage,
     activity::{
         ActivityWaitClass, AskedChain, ChainAnswer, ChainMember, MAX_ACTIVITY_FRAME_OBSERVATIONS, MAX_ANSWER_BYTES,
         MAX_CHAIN_MEMBERS, MAX_QUESTION_TEXT_BYTES,
@@ -51,21 +52,16 @@ fn longest() -> String {
     "字".repeat(LONGEST_NAME / 3)
 }
 
-/// The same request with every name as long as SQL Server allows, and with as much text as a question takes along. A poll
-/// of SQL Server records no text, but other engines ask the same questions.
-fn widest(mut focus: ActivityRequestFocus) -> ActivityRequestFocus {
+/// The same request with every name as long as SQL Server allows. The fixtures have it from the answer about its page, which
+/// has its text. A question has it from a poll.
+async fn widest(mut focus: ActivityRequestFocus) -> ActivityRequestFocus {
     let name = || Some(ClientName::from(longest()));
     let row = &mut focus.original;
-    let quotes = MAX_QUESTION_TEXT_BYTES - "\"\"".len();
-    let text = "x".repeat(quotes);
-    row.statement = DefinitionPayload::Available {
-        sha256: Digest::sha256(text.as_bytes()),
-        text,
-        redaction_version: u32::MAX,
-        recompile_on_execution: Some(true),
-        is_cut: true,
-    };
+    row.statement = polled_request().await.statement;
+    assert!(!row.statement.is_available(), "a poll of SQL Server records no text");
     row.database = Some(longest());
+    let CollectionTarget::Database(target) = &mut focus.target else { panic!("a request runs in a database") };
+    target.database = longest();
     row.client = Some(ActivityClient { application: name(), user: name(), host: name() });
     if let Some(session) = &mut row.session_context {
         session.client_library = name();
@@ -73,6 +69,21 @@ fn widest(mut focus: ActivityRequestFocus) -> ActivityRequestFocus {
     if let Some(resource) = row.wait.as_mut().and_then(|wait| wait.identified_resources.first_mut()) {
         resource.native.id = "r".repeat(256);
     }
+    focus
+}
+
+/// The same request with as much text as a question takes along. Other engines record it, and they ask some of the same
+/// questions.
+fn with_text(mut focus: ActivityRequestFocus) -> ActivityRequestFocus {
+    let quotes = MAX_QUESTION_TEXT_BYTES - "\"\"".len();
+    let text = "x".repeat(quotes);
+    focus.original.statement = DefinitionPayload::Available {
+        sha256: Digest::sha256(text.as_bytes()),
+        text,
+        redaction_version: u32::MAX,
+        recompile_on_execution: Some(true),
+        is_cut: true,
+    };
     focus
 }
 
@@ -201,8 +212,12 @@ fn size_of(focus: &DiagnosticFocus, poll: &NativeReadContext) -> usize {
 /// The rows of the capture name the gateways, so a server with many resource pools takes no more room than any other.
 #[tokio::test]
 async fn a_compile_answer_with_every_gateway_and_everybodys_texts_fits_into_the_file_of_its_capture() {
-    let mut waiter = widest(writer_focus().await.waiter.participant);
-    waiter.original.wait.as_mut().unwrap().class = Some(ActivityWaitClass::CompilationAdmission);
+    let mut waiter = widest(writer_focus().await.waiter.participant).await;
+    let wait = waiter.original.wait.as_mut().unwrap();
+    wait.class = Some(ActivityWaitClass::CompilationAdmission);
+    wait.native_type = Some("RESOURCE_SEMAPHORE_QUERY_COMPILE".into());
+    wait.identified_resources.clear();
+    assert!(waiter.is_valid());
     let waiters = AskedChain::of((1..=2 * MAX_CHAIN_MEMBERS).map(|session| {
         let mut other = waiter.original.clone();
         other.key.session.id = session.to_string();
@@ -231,7 +246,8 @@ async fn a_compile_answer_with_every_gateway_and_everybodys_texts_fits_into_the_
         gateways: MAX_FOCUSED_COMPILER_GATEWAYS as u32,
         waiters: Some(said),
     };
-    assert!(answer.is_valid() && answer.answers(Some(&waiters)));
+    assert!(answer.is_valid());
+    assert!(answer.answers(Some(&waiters)));
     let question = DiagnosticFocus::own(MssqlDiagnosticFocus::CompilationAdmission {
         focus: Box::new(waiter.clone()),
         waiters: Some(waiters),
@@ -243,14 +259,15 @@ async fn a_compile_answer_with_every_gateway_and_everybodys_texts_fits_into_the_
 #[tokio::test]
 async fn the_largest_question_of_every_kind_fits_into_the_file_of_its_capture() {
     let mut writers = writer_focus().await;
-    let participant = widest(writers.waiter.participant.clone());
+    let participant = widest(writers.waiter.participant.clone()).await;
     writers.waiter.participant = participant.clone();
     writers.candidates = vec![writers.candidates[0].clone(); MAX_PAGE_WAIT_WRITER_CANDIDATES];
     let mut holders = holder_focus().await;
-    holders.participant = widest(holders.participant);
+    holders.participant = widest(holders.participant).await;
     let waiter = writers.waiter.clone();
     let everybody = AskedChain::of(std::iter::repeat_n(ChainMember::of(&participant.original), 2 * MAX_CHAIN_MEMBERS));
     let request = || Box::new(participant.clone());
+    let of_any_engine = || Box::new(with_text(participant.clone()));
     let poll = poll_of(&participant);
     let requests = AskedRequests {
         named: vec![longest_selector(&participant); MAX_ASKED_REQUESTS],
@@ -282,8 +299,8 @@ async fn the_largest_question_of_every_kind_fits_into_the_file_of_its_capture() 
     };
     let statements = MssqlPrerequisite::ObservedStatements { statements: vec![statement; MAX_SELECTED_STATEMENTS] };
     let questions = [
-        DiagnosticFocus::Blocking { focus: request(), chain: everybody.clone() },
-        DiagnosticFocus::CurrentRequestWork { focus: request() },
+        DiagnosticFocus::Blocking { focus: of_any_engine(), chain: everybody.clone() },
+        DiagnosticFocus::CurrentRequestWork { focus: of_any_engine() },
         DiagnosticFocus::own(MssqlDiagnosticFocus::PageWait {
             focus: Box::new(waiter),
             waiters: Some(everybody.clone()),
