@@ -20,6 +20,7 @@ use crate::collector::{
 use culprit_auth::{
     BearerTokenProvider, CredentialProfileRegistry, CredentialResolver, DatabaseTokenProvider, PasswordCredential,
 };
+use culprit_collector_host::fleet::enrollment::CATALOG_PERIOD_SECONDS;
 use culprit_evidence::delivery::object_store::provider::RecoveryProvider;
 use culprit_model::{
     AuthKind, ComponentVersion, EngineId, Error, ErrorCode, Roster, error_detail::CollectionStop, plan::digest,
@@ -361,8 +362,9 @@ async fn a_dead_database_can_be_taken_out_of_the_list() {
     let names = (0..20).map(|number| format!("db{number:02}")).collect::<Vec<_>>();
     let names = names.iter().map(String::as_str).collect::<Vec<_>>();
     let slowest = |enrollment: &Enrollment| {
-        let reads = enrollment.summary.automatic.iter().map(|read| (read.recipe_id.clone(), read.every_seconds));
-        reads.filter(|(recipe, _)| recipe != "mysql.settings").map(|(_, every)| every).max().unwrap()
+        // The settings, tables and indexes are read every six hours with one database as with twenty.
+        let every = enrollment.summary.automatic.iter().map(|read| read.every_seconds);
+        every.filter(|&every| every < CATALOG_PERIOD_SECONDS).max().unwrap()
     };
     let root = tempfile::tempdir().unwrap();
     let state = root.path().join("fleet");
