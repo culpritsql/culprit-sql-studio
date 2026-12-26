@@ -12,6 +12,7 @@ use culprit_model::{
     format,
 };
 use serde::{Deserialize, Serialize};
+use std::cmp::{Ordering, Reverse};
 use ts_rs::TS;
 
 #[derive(Serialize, Deserialize, TS, Clone, Copy, Debug, PartialEq, Eq, culprit_model::EngineOwners)]
@@ -50,6 +51,17 @@ pub struct RankedAnswer {
     pub seen_until: UtcInstant,
     /// So many analyses of the window told of it.
     pub readings: u32,
+}
+
+impl RankedAnswer {
+    /// The order of every list: the worst first, then the one that was seen last, and an incident before a finding.
+    pub fn compare(&self, other: &Self) -> Ordering {
+        let order = |answer: &Self| {
+            let is_finding = answer.kind == DerivedAnswerKind::Finding;
+            (Reverse(answer.seen_until.clone()), is_finding, answer.case_id.clone())
+        };
+        other.score.total_cmp(&self.score).then_with(|| order(self).cmp(&order(other)))
+    }
 }
 
 /// What is wrong here, the worst first.

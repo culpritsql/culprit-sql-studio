@@ -4,7 +4,7 @@ use super::{literal, split};
 use crate::{catalog::SchemaCatalog, eligibility};
 use culprit_evidence::analytical::{
     query_helpers::{QueryHelperBinding, render_friendly_query},
-    ranked_answers::{MOST_ANSWERS, OPEN_WITHOUT_NEWS_DAYS},
+    ranked_answers::{MOST_ANSWERS, NEWEST_FIRST, OPEN_WITHOUT_NEWS_DAYS, WORST_FIRST},
 };
 use culprit_model::Result;
 use culprit_protocol::TelemetryStream;
@@ -56,6 +56,8 @@ pub(super) fn commands(
             ("$WINDOW_UNTIL", WINDOW_UNTIL.into()),
             ("$ASOF", ASOF.into()),
             ("$MOST", MOST_ANSWERS.to_string()),
+            ("$WORST_FIRST", WORST_FIRST.into()),
+            ("$NEWEST_FIRST", NEWEST_FIRST.into()),
             ("$CURRENT_ARGS", format!("{window},asof=now64(9,'UTC')")),
             ("$ARGS", args),
         ],

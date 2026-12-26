@@ -12,24 +12,23 @@ CulpritPublishedV1($CONTRACT,$STORE,Matched,max_of($FROM,window_from-$OPEN_FOR),
 let Reads=materialize($NAnswerReads($ARGS) | project RangeId);
 let Incidents=CulpritIncidentsV1
     | where ContractId == $CONTRACT and CollectedUntil <= asof and RangeId in (Reads)
-    | project Kind="incident",CaseId,Score,Revision=todecimal(Revision),RecordedAt,SeenFrom=todatetime(NativeFirstSeenAt),SeenUntil=todatetime(NativeLastSeenAt),IsOpen=Lifecycle != "resolved",RangeId,BatchId,RowOrdinal
-    | where SeenFrom < window_until;
+    | project Kind="incident",CaseId,Score,Revision=todecimal(Revision),StartedAt=todatetime(NativeFirstSeenAt),EndedAt=todatetime(NativeLastSeenAt),IsOpen=Lifecycle != "resolved",RangeId,BatchId,RowOrdinal
+    | where StartedAt < window_until;
 let Findings=CulpritFindingsV1
     | where ContractId == $CONTRACT and CollectedUntil <= asof and RangeId in (Reads)
-    | project Kind="finding",CaseId,Score,Revision=todecimal(0),RecordedAt,SeenFrom=OriginalObservedFrom,SeenUntil=OriginalObservedUntil,IsOpen=not(Inactive),RangeId,BatchId,RowOrdinal
-    | where SeenFrom < window_until and SeenUntil >= window_from;
+    | project Kind="finding",CaseId,Score,Revision=todecimal(0),StartedAt=OriginalObservedFrom,EndedAt=OriginalObservedUntil,IsOpen=not(Inactive),RangeId,BatchId,RowOrdinal
+    | where StartedAt < window_until and EndedAt >= window_from;
 let Found=materialize(union Incidents,Findings);
 let Seen=Found
-    | summarize SeenFrom=min(SeenFrom),SeenUntil=max(SeenUntil) by Kind,CaseId,RangeId
+    | summarize SeenFrom=min(StartedAt),SeenUntil=max(EndedAt) by Kind,CaseId,RangeId
     | summarize SeenFrom=min(SeenFrom),SeenUntil=max(SeenUntil),Readings=count() by Kind,CaseId;
 let Ranked=materialize(Found
-    | project-away SeenFrom,SeenUntil
-    | order by Kind asc,CaseId asc,Revision desc,Score desc,RecordedAt desc,RangeId asc,RowOrdinal asc
+    | order by Kind asc,CaseId asc,$NEWEST_FIRST
     | extend Place=row_number(1,Kind != prev(Kind) or CaseId != prev(CaseId))
     | where Place == 1
     | join kind=inner Seen on Kind,CaseId
     | where Kind == "finding" or IsOpen or SeenUntil >= window_from
-    | order by Score desc,SeenUntil desc,Kind asc,CaseId asc
+    | order by $WORST_FIRST
     | extend Rank=row_number());
 Ranked
 | extend Cases=toscalar(Ranked | count)

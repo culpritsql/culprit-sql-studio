@@ -1,6 +1,7 @@
 use super::*;
 use culprit_protocol::DiagnosticLifecycle;
 
+use crate::adapter_conformance::store_conformance::worst_first;
 use culprit_evidence::analytical::query_helpers::{QueryHelperBinding, QueryHelperPolicy};
 async fn count(server: &Server, call: &str) -> u64 {
     server.values(format!("SELECT count() AS n FROM {call}"), BTreeMap::new(), &[("n", "UInt64")]).await[0][0]
@@ -15,17 +16,23 @@ async fn assert_first_unavailable(server: &Server, label: &str, asof: i64) {
         server.values(query, BTreeMap::new(), &[("State", "String"), ("UnavailableFirstObservations", "UInt64")]).await;
     assert_eq!(state, vec![vec![json!("first-observation-unavailable"), json!(1)]]);
 }
-/// One question gives incidents and findings alike, with their whole rows: the kind, the state of the row, how many there
-/// are in all, whether it goes on, and whether it has a title.
+/// One question gives incidents and findings alike, with their whole rows: the kind, the case, the state of the row, how
+/// many there are in all, whether it goes on, and whether it has a title.
 async fn answers(server: &Server, label: &str, until: i64) -> Vec<Vec<Value>> {
     let call = format!(
         "FriendlySmokeAnswers(resource='{label}',window_from=toDateTime64('2019-01-01',9,'UTC'),window_until=fromUnixTimestamp64Nano({until}))"
     );
     let query = format!(
-        "SELECT Kind,State,toUInt64(Cases) AS Cases,IsOpen,toBool(notEmpty(ifNull(Title,''))) AS Titled FROM {call} ORDER BY Kind"
+        "SELECT Kind,CaseId,State,toUInt64(Cases) AS Cases,IsOpen,toBool(notEmpty(ifNull(Title,''))) AS Titled FROM {call} ORDER BY Rank"
     );
-    let columns =
-        [("Kind", "String"), ("State", "String"), ("Cases", "UInt64"), ("IsOpen", "Bool"), ("Titled", "Bool")];
+    let columns = [
+        ("Kind", "String"),
+        ("CaseId", "String"),
+        ("State", "String"),
+        ("Cases", "UInt64"),
+        ("IsOpen", "Bool"),
+        ("Titled", "Bool"),
+    ];
     server.values(query, BTreeMap::new(), &columns).await
 }
 pub(super) async fn run(server: &Server, catalog: &SchemaCatalog) {
@@ -73,8 +80,8 @@ pub(super) async fn run(server: &Server, catalog: &SchemaCatalog) {
     assert_eq!(count(server, &format!("FriendlySmokeResources(asof=fromUnixTimestamp64Nano({after}))")).await, 0);
     assert!(answers(server, &label, after).await.is_empty(), "nothing is told before it is published");
     first.publish().await;
-    let both = [json!(["finding", "complete", 2, true, true]), json!(["incident", "complete", 2, true, true])];
-    assert_eq!(json!(answers(server, &label, after).await), json!(both));
+    assert_eq!((output.incidents.len(), output.findings.len()), (1, 1));
+    assert_eq!(json!(answers(server, &label, after).await), json!(worst_first(&output)));
     let window = format!(
         "resource='{label}',window_from=fromUnixTimestamp64Nano({from}),window_until=fromUnixTimestamp64Nano({until})"
     );
@@ -196,7 +203,7 @@ pub(super) async fn run(server: &Server, catalog: &SchemaCatalog) {
 
     let told = answers(server, &label, after).await;
     let incident = told.iter().find(|row| row[0] == "incident").unwrap();
-    assert_eq!(incident[1..4], [json!("complete"), json!(told.len()), json!(false)], "the last revision counts");
+    assert_eq!(incident[2..5], [json!("complete"), json!(told.len()), json!(false)], "the last revision counts");
     assert_eq!(count(server, &format!("FriendlySmokeRecordedIncidentAlertsDuring({window})")).await, 0);
     assert_eq!(count(server, &format!("FriendlySmokeIncidentsDuring({window}) WHERE Lifecycle='resolved'")).await, 1);
     let broad = format!(

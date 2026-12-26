@@ -2,22 +2,22 @@ $PUBLISHED_READS;
 
 CREATE OR REPLACE VIEW $NAnswerCases SQL SECURITY INVOKER AS
 WITH Found AS (
-    SELECT 'incident' AS Kind,CaseId,Score,Revision,RecordedAt,parseDateTime64BestEffort(NativeFirstSeenAt,9,'UTC') AS StartedAt,parseDateTime64BestEffort(NativeLastSeenAt,9,'UTC') AS EndedAt,
+    SELECT 'incident' AS Kind,CaseId,Score,Revision,parseDateTime64BestEffort(NativeFirstSeenAt,9,'UTC') AS StartedAt,parseDateTime64BestEffort(NativeLastSeenAt,9,'UTC') AS EndedAt,
         Lifecycle!='resolved' AS GoesOn,RangeId,BatchId,RowOrdinal
     FROM CulpritIncidentsV1
     WHERE ContractId=$CONTRACT AND CollectedUntil<=$ASOF AND RangeId IN (SELECT RangeId FROM $NAnswerReads($ARGS)) AND StartedAt<$WINDOW_UNTIL
     UNION ALL
-    SELECT 'finding' AS Kind,CaseId,Score,toDecimal128(0,0) AS Revision,RecordedAt,OriginalObservedFrom AS StartedAt,OriginalObservedUntil AS EndedAt,
+    SELECT 'finding' AS Kind,CaseId,Score,toDecimal128(0,0) AS Revision,OriginalObservedFrom AS StartedAt,OriginalObservedUntil AS EndedAt,
         NOT Inactive AS GoesOn,RangeId,BatchId,RowOrdinal
     FROM CulpritFindingsV1
     WHERE ContractId=$CONTRACT AND CollectedUntil<=$ASOF AND RangeId IN (SELECT RangeId FROM $NAnswerReads($ARGS)) AND StartedAt<$WINDOW_UNTIL AND EndedAt>=$WINDOW_FROM
 ), Placed AS (
     SELECT *,min(StartedAt) OVER (PARTITION BY Kind,CaseId) AS SeenFrom,max(EndedAt) OVER (PARTITION BY Kind,CaseId) AS SeenUntil,
         uniqExact(RangeId) OVER (PARTITION BY Kind,CaseId) AS Readings,
-        row_number() OVER (PARTITION BY Kind,CaseId ORDER BY Revision DESC,Score DESC,RecordedAt DESC,RangeId ASC,RowOrdinal ASC) AS Place
+        row_number() OVER (PARTITION BY Kind,CaseId ORDER BY $NEWEST_FIRST) AS Place
     FROM Found
 ), Ranked AS (
-    SELECT *,row_number() OVER (ORDER BY Score DESC,SeenUntil DESC,Kind ASC,CaseId ASC) AS Rank,count() OVER () AS Cases
+    SELECT *,row_number() OVER (ORDER BY $WORST_FIRST) AS Rank,count() OVER () AS Cases
     FROM Placed WHERE Place=1 AND (Kind='finding' OR GoesOn OR SeenUntil>=$WINDOW_FROM)
 )
 SELECT Rank,Cases,Kind,CaseId,toBool(GoesOn) AS IsOpen,Score,SeenFrom,SeenUntil,Readings,RangeId,BatchId,RowOrdinal FROM Ranked WHERE Rank<=$MOST;

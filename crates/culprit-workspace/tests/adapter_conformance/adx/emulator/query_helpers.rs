@@ -11,6 +11,7 @@ mod query_store;
 mod status;
 use super::*;
 
+use crate::adapter_conformance::store_conformance::worst_first;
 use culprit_evidence::analytical::query_helpers::{QueryHelperBinding, QueryHelperPolicy};
 fn binding(range: &CommittedRange, analyzer: culprit_model::ComponentVersion, rules: String) -> QueryHelperBinding {
     QueryHelperBinding::new(
@@ -53,13 +54,20 @@ async fn assert_first_unavailable(emulator: &Emulator, label: &str, asof: &str) 
         .await;
     assert_eq!(state, vec![vec![json!("first-observation-unavailable"), json!(1)]]);
 }
-/// One question gives incidents and findings alike, with their whole rows: the kind, the state of the row, how many there
-/// are in all, whether it goes on, and whether it has a title.
+/// One question gives incidents and findings alike, with their whole rows: the kind, the case, the state of the row, how
+/// many there are in all, whether it goes on, and whether it has a title.
 async fn answers(emulator: &Emulator, label: &str, until: &str) -> Vec<Vec<Value>> {
     let query = format!(
-        "FriendlySmokeAnswers({label},datetime(2019),datetime({until})) | project Kind,State,Cases=tolong(Cases),IsOpen,Titled=isnotempty(Title) | order by Kind asc"
+        "FriendlySmokeAnswers({label},datetime(2019),datetime({until})) | order by Rank asc | project Kind,CaseId,State,Cases=tolong(Cases),IsOpen,Titled=isnotempty(Title)"
     );
-    let columns = [("Kind", "string"), ("State", "string"), ("Cases", "long"), ("IsOpen", "bool"), ("Titled", "bool")];
+    let columns = [
+        ("Kind", "string"),
+        ("CaseId", "string"),
+        ("State", "string"),
+        ("Cases", "long"),
+        ("IsOpen", "bool"),
+        ("Titled", "bool"),
+    ];
     let columns =
         columns.map(|(name, kind)| Column { column_name: name.into(), column_type: kind.into() }).into_iter().collect();
     emulator.values(query, BTreeMap::new(), columns).await
@@ -145,8 +153,8 @@ pub(super) async fn run(emulator: &Arc<Emulator>, catalog: &SchemaCatalog) {
     );
     assert!(answers(emulator, &label, &after).await.is_empty(), "nothing is told before it is published");
     first.publish(emulator).await;
-    let both = [json!(["finding", "complete", 2, true, true]), json!(["incident", "complete", 2, true, true])];
-    assert_eq!(json!(answers(emulator, &label, &after).await), json!(both));
+    assert_eq!((output.incidents.len(), output.findings.len()), (1, 1));
+    assert_eq!(json!(answers(emulator, &label, &after).await), json!(worst_first(&output)));
     let window = format!("{label},datetime({from}),datetime({until})");
     // Nonempty data is the failing boundary. Collect every stage and equivalent wrapper before the
     // production assertion; empty-only planning success cannot establish that the published path works.
@@ -328,7 +336,7 @@ pub(super) async fn run(emulator: &Arc<Emulator>, catalog: &SchemaCatalog) {
 
     let told = answers(emulator, &label, &after).await;
     let incident = told.iter().find(|row| row[0] == "incident").unwrap();
-    assert_eq!(incident[1..4], [json!("complete"), json!(told.len()), json!(false)], "the last revision counts");
+    assert_eq!(incident[2..5], [json!("complete"), json!(told.len()), json!(false)], "the last revision counts");
     assert_eq!(count(emulator, &format!("FriendlySmokeRecordedIncidentAlertsDuring({window})")).await, 0);
     assert_eq!(
         count(emulator, &format!("FriendlySmokeIncidentsDuring({window}) | where Lifecycle == \"resolved\"")).await,

@@ -1,9 +1,10 @@
-use super::{MOST_ANSWERS, Reading, worst_first};
+use super::{MOST_ANSWERS, NEWEST_FIRST, Reading, WORST_FIRST, is_newer, worst_first};
 use culprit_model::{Counter, UtcInstant, derived_diagnosis::DerivedAttributionStatus, finding::Confidence};
 use culprit_protocol::{
     EpisodeRevision, PublishedResourceWindow,
     derived_diagnosis::{DerivedAnswerKind as Kind, RankedAnswer, RankedAnswers},
 };
+use std::cmp::Ordering;
 
 fn at(minute: u32) -> UtcInstant {
     UtcInstant::parse(&format!("2026-11-13T11:{minute:02}:00Z")).unwrap()
@@ -58,6 +59,65 @@ fn incidents_and_findings_are_one_list_with_the_worst_first() {
         listed(found.into_iter().rev()),
         "the order in which they were read is no reason"
     );
+}
+
+/// As a store sorts its rows. The place of a row says nothing about an answer, so nobody compares it here.
+fn by_columns(order: &str, one: &Reading, other: &Reading) -> Ordering {
+    let kind = |reading: &Reading| serde_json::to_string(&reading.answer.kind).unwrap();
+    let compared = order.split(',').map(|part| {
+        let (column, direction) = part.split_once(' ').unwrap();
+        let (left, right) = (&one.answer, &other.answer);
+        let ascending = match column {
+            "Score" => left.score.total_cmp(&right.score),
+            "SeenUntil" | "EndedAt" => left.seen_until.cmp(&right.seen_until),
+            "Kind" => kind(one).cmp(&kind(other)),
+            "CaseId" => left.case_id.cmp(&right.case_id),
+            "Revision" => one.revision.cmp(&other.revision),
+            "RangeId" | "RowOrdinal" => Ordering::Equal,
+            _ => panic!("no answer has {column}"),
+        };
+        match direction {
+            "asc" => ascending,
+            "desc" => ascending.reverse(),
+            _ => panic!("{direction} is no direction"),
+        }
+    });
+    compared.fold(Ordering::Equal, Ordering::then)
+}
+
+#[test]
+fn the_stores_sort_answers_as_every_other_list_does() {
+    let mut readings = Vec::new();
+    for (kind, case_id) in [(Kind::Finding, "a"), (Kind::Finding, "b"), (Kind::Incident, "a"), (Kind::Incident, "b")] {
+        for (score, until) in [(40.0, 20), (40.0, 21), (90.0, 20)] {
+            readings.push(reading(kind, case_id, score, [10, until]));
+        }
+    }
+    for one in &readings {
+        for other in &readings {
+            let expected = one.answer.compare(&other.answer);
+            assert_eq!(by_columns(WORST_FIRST, one, other), expected, "{one:?} {other:?}");
+        }
+    }
+
+    // One finding, and one incident with a first and a second answer.
+    let mut about_one = readings[..3].to_vec();
+    assert!(about_one.iter().all(|reading| reading.answer.case_id == "a"));
+    for revision in [1, 2] {
+        about_one.extend(readings[6..9].iter().cloned().map(|reading| Reading {
+            revision: Some(EpisodeRevision::try_from(Counter::new(revision)).unwrap()),
+            ..reading
+        }));
+    }
+    let (finding, incident) = about_one.split_at(3);
+    for case in [finding, incident] {
+        for one in case {
+            for other in case {
+                let is_first = by_columns(NEWEST_FIRST, one, other).is_lt();
+                assert_eq!(is_first, is_newer(one, other), "{one:?} {other:?}");
+            }
+        }
+    }
 }
 
 #[test]

@@ -1,8 +1,9 @@
 //! Shared store-agnostic `EvidenceReader` conformance suite executed against every analytical warehouse backend.
 
 use culprit_core::evidence::CommittedRange;
+use culprit_model::UtcInstant;
 use culprit_native_collector::collector::analytical::encoding::BatchEncoder;
-use culprit_protocol::TelemetryStream;
+use culprit_protocol::{TelemetryStream, derived_diagnosis::RankedAnswer};
 
 use crate::capture_fixtures::Recovery;
 use culprit_core::telemetry::*;
@@ -17,6 +18,17 @@ use culprit_evidence::analytical::test_support::retained::Fault;
 use culprit_evidence::delivery::recovery::reopen;
 use serde_json::{Value, json};
 use std::sync::Arc;
+
+/// What an analysis tells, in the order of every list. The stores have to return their rows in the same one.
+pub fn worst_first(output: &culprit_core::DerivedDiagnosis) -> Vec<Value> {
+    let description = &output.description;
+    let seen = [&description.observed_from, &description.observed_until].map(|at| UtcInstant::parse(at).unwrap());
+    let findings = output.findings.iter().map(|finding| finding.ranked(&description.analysis_id, seen.clone()));
+    let mut answers: Vec<_> = output.incidents.iter().map(|incident| incident.ranked()).chain(findings).collect();
+    answers.sort_by(RankedAnswer::compare);
+    let cases = answers.len();
+    answers.iter().map(|answer| json!([answer.kind, answer.case_id, "complete", cases, true, true])).collect()
+}
 
 pub trait StoreMockReplies: Send + Sync {
     fn push(&self, publication: Vec<Value>, pages: Vec<Vec<Vec<Value>>>);

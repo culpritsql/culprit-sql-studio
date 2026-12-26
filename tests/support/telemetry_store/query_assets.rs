@@ -5,7 +5,7 @@ use crate::catalog::SchemaCatalog;
 use culprit_evidence::{
     analytical::{
         query_helpers::QueryHelperBinding,
-        ranked_answers::{MOST_ANSWERS, OPEN_WITHOUT_NEWS_DAYS},
+        ranked_answers::{MOST_ANSWERS, NEWEST_FIRST, OPEN_WITHOUT_NEWS_DAYS, WORST_FIRST},
     },
     delivery::contract::Contract,
 };
@@ -408,6 +408,9 @@ fn one_question_gives_incidents_and_findings_with_the_same_columns_and_the_worst
         assert!(!chosen.contains(large), "{large} isn't needed to choose the cases");
     }
     assert!(chosen.replace(' ', "").contains(&format!("Rank<={MOST_ANSWERS}")));
+    for order in [WORST_FIRST, NEWEST_FIRST] {
+        assert_eq!(chosen.matches(order).count(), 1, "the store has the order of every other list: {order}");
+    }
     let reads = definition(&assets.commands, "PilotAnswerReads");
     assert!(reads.contains(&OPEN_WITHOUT_NEWS_DAYS.to_string()) && reads.contains("rules-2"));
 }

@@ -5,7 +5,7 @@ use culprit_protocol::{
     EpisodeRevision, PublishedResourceWindow,
     derived_diagnosis::{DerivedAnswerKind, RankedAnswer, RankedAnswers},
 };
-use std::{cmp::Reverse, collections::BTreeMap};
+use std::collections::BTreeMap;
 
 /// The worst ones of a window. How many there are in all is told with each of them.
 pub const MOST_ANSWERS: usize = 50;
@@ -14,6 +14,13 @@ pub const MOST_ANSWERS: usize = 50;
 /// long, nobody can say that it still goes on.
 pub const OPEN_WITHOUT_NEWS_DAYS: u32 = 7;
 
+/// [`RankedAnswer::compare`] in the columns of the stores. KQL and SQL write it alike, and each kind has its name there.
+pub const WORST_FIRST: &str = "Score desc,SeenUntil desc,Kind desc,CaseId asc";
+
+/// The same for the answers about one case, of which only the first counts. `EndedAt` is the end that one of them saw. The
+/// place of the row decides only between equals, so that the same question has the same answer each time.
+pub const NEWEST_FIRST: &str = "Revision desc,Score desc,EndedAt desc,RangeId asc,RowOrdinal asc";
+
 /// What one analysis says about one case. An incident counts its answers, a finding doesn't.
 #[derive(Clone, Debug)]
 pub struct Reading {
@@ -21,7 +28,8 @@ pub struct Reading {
     pub answer: RankedAnswer,
 }
 
-/// Each case once, with its newest answer, and the worst cases first. The functions of the stores do the same.
+/// Each case once, with its newest answer, and the worst cases first. The functions of the stores do the same with
+/// [`WORST_FIRST`] and [`NEWEST_FIRST`].
 pub fn worst_first(
     readings: impl IntoIterator<Item = Reading>,
     window: &PublishedResourceWindow,
@@ -50,11 +58,7 @@ pub fn worst_first(
     }
     let belongs = |answer: &RankedAnswer| !is_incident(answer) || answer.is_open || answer.seen_until >= from;
     let mut worst: Vec<_> = cases.into_values().map(|known| known.answer).filter(belongs).collect();
-    worst.sort_by(|one, other| {
-        let order =
-            |answer: &RankedAnswer| (Reverse(answer.seen_until.clone()), !is_incident(answer), answer.case_id.clone());
-        other.score.total_cmp(&one.score).then_with(|| order(one).cmp(&order(other)))
-    });
+    worst.sort_by(RankedAnswer::compare);
     let cases = u32::try_from(worst.len()).unwrap_or(u32::MAX);
     worst.truncate(MOST_ANSWERS);
     Ok(RankedAnswers { cases, worst })
