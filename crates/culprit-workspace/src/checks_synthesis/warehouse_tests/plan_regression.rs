@@ -36,6 +36,7 @@ fn published_after(
         policy.replay(&originals, RECORDED_AT, &display, vec![], earlier).unwrap()
     };
     let mut before = replay(None).hours.remove(0).page;
+    assert!(!before.plans.is_empty(), "the hour keeps the plans of its query");
     before.hour = before.hour.earlier(1);
     let an_hour_earlier = |at: &UtcInstant| UtcInstant::from_millis(at.millis() - 3_600_000).unwrap();
     for plans in before.plans.values_mut() {
@@ -53,8 +54,10 @@ fn published_after(
     let checks = &diagnosis.description.finding_evaluations.checks;
     let of_check = checks.iter().find(|row| row.check == "plan-regression").unwrap();
     assert_ne!(of_check.status, CheckStatus::Unavailable, "{of_check:?}");
-    let findings = diagnosis.findings.into_iter().map(|row| row.finding);
     let judged = matches!(of_check.status, CheckStatus::Findings | CheckStatus::Assessed);
+    let all: Vec<_> = diagnosis.findings.iter().map(|row| &row.finding.id).collect();
+    eprintln!("{of_check:?}, and the diagnosis has {all:?}");
+    let findings = diagnosis.findings.into_iter().map(|row| row.finding);
     (findings.filter(|finding| finding.id.starts_with("plan-regression:")).collect(), judged)
 }
 
