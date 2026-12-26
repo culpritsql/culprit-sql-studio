@@ -314,9 +314,13 @@ async fn a_blocker_that_still_runs_shows_its_statement_and_the_procedure_around_
 }
 
 /// An idle session still has its lock. The server keeps its last batch, but that one can have come long after the lock.
+/// Then nobody suspects it, and the answer shows the statement that waited. The batch still stands with its session.
 #[tokio::test(start_paused = true)]
 async fn the_last_batch_of_an_idle_session_is_only_suspected_and_only_if_its_transaction_began_in_it() {
-    for (holder, status) in [(Holder::LastBatch, "candidates-only"), (Holder::OpenTransaction, "actor-only")] {
+    for (holder, status, kind, table) in [
+        (Holder::LastBatch, "candidates-only", AnsweredStatementKind::SupportedBatch, "UPDATE dbo.stock_days "),
+        (Holder::OpenTransaction, "actor-only", AnsweredStatementKind::Suffered, "FROM dbo.stock "),
+    ] {
         let mut server = Server::new(SHOP, vec![]);
         let idle = Member { state: State::Sleeps, hash: None, ..runs(71, CLOSES_DAYS) };
         let members = vec![idle, waits_for(72, 71, COUNTS_STOCK)];
@@ -331,13 +335,15 @@ async fn the_last_batch_of_an_idle_session_is_only_suspected_and_only_if_its_tra
         let [answer] = answers(&pages)[..] else { panic!("one wait, one case: {}", list(&pages)) };
         let shown =
             sql(answer).unwrap_or_else(|| panic!("{holder:?}: {answer:?}\n{:#}", parsed(&case, "Participants")));
-        assert!(shown.contains("dbo.stock_days") && !shown.contains("17"), "{holder:?}: {answer:?}");
+        assert!(shown.contains(table) && !shown.contains("17"), "{holder:?}: {answer:?}");
         // The server keeps the text of the whole batch, and says of no statement in it that it took the lock.
-        let is_suspected = role(answer) == Some(AnsweredStatementKind::SupportedBatch);
-        assert_eq!(is_suspected, holder == Holder::LastBatch, "{answer:?}");
+        assert_eq!(role(answer), Some(kind), "{holder:?}: {answer:?}");
         // The archive says the same in its own columns, for whoever asks it directly.
         assert_eq!(string(&case, "Sql"), shown, "{holder:?}");
-        assert_eq!(string(&case, "SqlKind") == "supported-batch", is_suspected, "{holder:?}: {case:?}");
+        assert_eq!(serde_json::json!(kind), string(&case, "SqlKind"), "{holder:?}: {case:?}");
+        let participants = parsed(&case, "Participants");
+        let idle = participants.as_array().unwrap().iter().find(|one| one["id"] == "71").unwrap();
+        assert!(idle["statements"].to_string().contains("UPDATE dbo.stock_days "), "{holder:?}: {idle:#}");
     }
 }
 
@@ -519,8 +525,8 @@ async fn a_deadlock_that_comes_back_is_an_incident_each_time_and_one_finding_wit
 /// of them: the long one whole, and the other one with its hash, until the read of the hour brings its text.
 #[tokio::test(start_paused = true)]
 async fn a_deadlock_has_the_whole_long_statement_and_gets_the_text_that_its_graph_lacks_from_the_query_history() {
-    let columns: Vec<_> = (0..400).map(|column| format!("pages_{column} = 17")).collect();
-    let long: &str = format!("UPDATE dbo.visits SET {} WHERE id = 17", columns.join(", ")).leak();
+    let columns: Vec<_> = (0..400).map(|column| format!("pages_{column} = 98765")).collect();
+    let long: &str = format!("UPDATE dbo.visits SET {} WHERE id = 98765", columns.join(", ")).leak();
     let mut server = Server::new(SHOP, vec![]);
     server.deadlocks = Some(vec![ScriptedDeadlock {
         at: clock::now() + chrono::TimeDelta::seconds(20),
@@ -548,7 +554,7 @@ async fn a_deadlock_has_the_whole_long_statement_and_gets_the_text_that_its_grap
     let [whole, unnamed] = ["81", "82"].map(|session| shown(&before, session));
     let text = whole["sql"]["text"].as_str().unwrap();
     assert!(text.len() > 4_096 && text.contains("pages_399 = ") && text.contains("WHERE id = "), "{text}");
-    assert!(!text.contains("17"), "{text}");
+    assert!(!text.contains("98765"), "{text}");
     assert_eq!(unnamed["query_hash"], CLOSES_DAYS.hash);
     assert!(unnamed["sql"]["text"].is_null(), "the batch isn't the statement: {unnamed:#?}");
     let batch = unnamed["code"].to_string();
