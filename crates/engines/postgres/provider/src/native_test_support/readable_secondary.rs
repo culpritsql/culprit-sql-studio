@@ -17,7 +17,8 @@ use std::{panic::AssertUnwindSafe, time::Duration};
 use tokio_util::sync::CancellationToken;
 
 const DATABASE: &str = "culprit_replication";
-const CASE_TIMEOUT: Duration = Duration::from_secs(300);
+/// A standby cancels what blocks its replay only after two minutes, and one case waits for that twice.
+const CASE_TIMEOUT: Duration = Duration::from_secs(420);
 const NATIVE_PHASE_TIMEOUT: Duration = Duration::from_secs(5);
 const CONFLICT_JOIN_TIMEOUT: Duration = Duration::from_secs(140);
 // The reader is at work before the first poll. A later poll, 60 s after the first one, opens its incident, and the actual
