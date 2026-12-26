@@ -15,7 +15,7 @@ use culprit_protocol::{
     NativeRecordIdentity,
     collector_diagnostics::WholePoll,
     collector_fleet::{DiagnosticAnalysisIssue, MissingIdentity},
-    diagnostic_revision::FocusPlan,
+    diagnostic_revision::{FocusPlan, RevisionEpisode},
     own_focus::FromLaterRow,
 };
 

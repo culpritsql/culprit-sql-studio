@@ -16,6 +16,7 @@ use culprit_model::{error_detail::CollectionStop, time::ObservationBounds};
 use culprit_protocol::{
     CollectionBudget, CollectionStatus, CollectionTarget, DiagnosticEvidenceRef, LocalResourceReadScope,
     QueryIdGeneration, SourcePartition, TelemetryStream, collector_fleet::DiagnosticAnalysisIssue,
+    diagnostic_revision::RevisionEpisode,
 };
 use std::{
     collections::BTreeMap,

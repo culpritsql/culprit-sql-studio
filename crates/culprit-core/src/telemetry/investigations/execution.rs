@@ -7,8 +7,10 @@ use crate::telemetry::{
     ActivityCaptureHeader, CollectionSelection, ExportedRecord, RecordedExecutionFocus, SourceObservation,
     TelemetryCollection, TelemetryRecord,
 };
-use culprit_protocol::DiagnosticEvidenceRef;
-use culprit_protocol::{CollectionSubject, NativeRecordIdentity, SourcePartition, TelemetryStream};
+use culprit_protocol::{
+    CollectionSubject, DiagnosticEvidenceRef, NativeRecordIdentity, SourcePartition, TelemetryStream,
+    diagnostic_revision::RevisionEpisode,
+};
 
 /// A caller-authenticated sealed row. The pure constructor checks consistency, not storage authenticity.
 pub struct DiagnosticSharedOwner<'a> {

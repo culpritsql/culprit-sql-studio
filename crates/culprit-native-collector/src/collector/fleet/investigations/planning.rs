@@ -30,6 +30,7 @@ use culprit_protocol::{
     CollectionTarget, DiagnosticCaptureRef, DiagnosticEvidenceRef, DiagnosticLifecycle, SourceWorkState,
     capture_digest, capture_id,
     collector_fleet::{DiagnosticAnalysisIssue, MAX_FLEET_TARGETS},
+    diagnostic_revision::RevisionEpisode,
 };
 use std::cmp::Reverse;
 use std::collections::{BTreeMap, BTreeSet};
