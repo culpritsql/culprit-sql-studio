@@ -79,7 +79,7 @@ test("recorded waits survive an empty current read with bounded lazy SQL and a f
   await expect(recorded.locator("pre")).toHaveCount(1);
   await toggle.click();
   await expect(recorded.locator("pre")).toHaveCount(2);
-  report.recorded_incident.original.payload_sha256 = "d".repeat(64);
+  report.recorded_incident.original.batch_id = "d".repeat(64);
   await inject(page, pageEvidence([]), report, source);
   await expect(recorded.locator("pre")).toHaveCount(1);
   await expect(recorded.locator("details[open]")).toHaveCount(0);
@@ -88,11 +88,11 @@ test("recorded waits survive an empty current read with bounded lazy SQL and a f
   expect(bounds.scroll).toBeLessThanOrEqual(bounds.width + 1);
   await recorded.screenshot({ path: info.outputPath("recorded-page-wait-empty-current.png") });
   report.recorded_incident.sql = { state: "unavailable", reason: "not-collected" };
-  report.recorded_incident.original.payload_sha256 = "e".repeat(64);
+  report.recorded_incident.original.batch_id = "e".repeat(64);
   await inject(page, pageEvidence([]), report, source);
   await expect(recorded.locator("pre")).toHaveCount(0);
   report.recorded_incident.sql = { state: "available", text: sql, sha256: "c".repeat(64), redaction_version: 1 };
-  report.recorded_incident.original.payload_sha256 = "f".repeat(64);
+  report.recorded_incident.original.batch_id = "f".repeat(64);
   await inject(page, pageEvidence([]), report, source);
   await expect(recorded.locator("pre")).toHaveCount(1);
   await expect(recorded.locator("details[open]")).toHaveCount(0);
@@ -166,7 +166,7 @@ test("earlier task SQL stays behind its own disclosure and never becomes later S
   await context.getByText(english["ui.page_waits.recorded.full_statement"], { exact: true }).click();
   await expect(context.locator("pre").last()).toHaveText(sql);
   await expect(context.locator("script")).toHaveCount(0);
-  earlier.original.payload_sha256 = "e".repeat(64);
+  earlier.original.batch_id = "e".repeat(64);
   await inject(page, pageEvidence([row]), report, source);
   await expect(context).not.toHaveAttribute("open");
   await expect(context.locator("pre")).toHaveCount(1);

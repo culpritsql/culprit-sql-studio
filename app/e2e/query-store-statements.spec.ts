@@ -1,5 +1,6 @@
 import { expect, test, type Page } from "@playwright/test";
 import english from "../../locales/en.json" with { type: "json" };
+import { evidencePlace } from "../src/lib/evidence-place";
 import type { PageServerReadReport } from "../src/views/mssql/reports";
 import { pageServerStatementReport } from "../src/test/query-store-statements";
 import { openConnection, waitForReport } from "./demo";
@@ -36,7 +37,7 @@ test("historical SQL is folded text with independent definition gaps and no live
   await disclosure.getByText(english["ui.query_store_statement.inspect"],{exact:true}).click();
   await expect(disclosure.locator("pre")).toHaveText(statement.preview!);
   await expect(disclosure).toContainText(english["view.query_store_statement.shortened"]);
-  await expect(disclosure).toContainText("opaque-original-definition");
+  await expect(disclosure).toContainText(evidencePlace(statement.definition!));
   await expect(disclosure.locator("a,button,input,textarea,img,script")).toHaveCount(0);
   await expect(region.getByText("9007199254740993",{exact:true})).toHaveCount(2);
   expect(await page.evaluate(() => "query_store_canary" in window)).toBe(false);
