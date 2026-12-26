@@ -371,7 +371,8 @@ mod tests {
             let blockers = blocker.map(|id| ("8".to_owned(), id.to_owned())).into_iter().collect();
             let blocking = BlockingEvidence { blockers, locks: vec![], resources: HashMap::new(), notes: vec![] };
             let grammar = culprit_mysql_portable::PROFILE.grammar();
-            let seen = live.project("2026-01-01T00:00:00Z".into(), blocking, HashMap::new(), grammar);
+            let latest = LastStatements::found(HashMap::new());
+            let seen = live.project("2026-01-01T00:00:00Z".into(), blocking, latest, grammar);
             (seen.sessions[0].waiting_on_lock, seen.wait_counts)
         };
         let lock = || (Some(true), vec![("Lock".to_owned(), 1)]);
