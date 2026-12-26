@@ -207,8 +207,13 @@ async fn prove(fixture: &mut BlockingFixture, completion: Completion) {
             .unwrap(),
     );
     let (first, victim, holder, request) = verify_original(fixture, &baseline, &focused);
+    // The holder is idle in both cases, and what it ran last is the only trace of the transaction that holds the lock.
+    let last = last_statement(&holder);
     if completion == Completion::RowLock {
         verify_row_lock(&victim, &holder);
+        assert!(last.contains("UPDATE") && last.contains("value"), "{last}");
+    } else {
+        assert!(last.contains("SELECT") && last.contains("id"), "{last}");
     }
     let owner = holder.key.session.clone();
     let manifest = Box::new(outbox.verify(&focused_capture.observation_id).await.unwrap());
@@ -375,10 +380,12 @@ fn verify_row_lock(victim: &ActivityObservation, holder: &ActivityObservation) {
     assert!(wait.elapsed_ms.is_some_and(|elapsed| elapsed.get() >= 20_000), "{:?}", wait.elapsed_ms);
     assert!(holder.key.transaction.is_some() && holder.open_transactions == Some(1));
     assert!(holder.transaction_age_ms.is_some_and(|age| age.get() >= 20_000), "{:?}", holder.transaction_age_ms);
+}
+fn last_statement(holder: &ActivityObservation) -> &str {
     let Some(PreviousRequest::Statement { text: DefinitionPayload::Available { text, .. } }) = &holder.previous else {
         panic!("the last statement of the holder: {:?}", holder.previous)
     };
-    assert!(text.contains("UPDATE") && text.contains("value"), "{text}");
+    text
 }
 struct ReceiptContext<'a> {
     plan: &'a Enrollment,
