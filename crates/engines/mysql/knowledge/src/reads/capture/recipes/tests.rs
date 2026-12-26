@@ -244,8 +244,7 @@ impl Session {
             }
             _ if edges(SelectedLockFamily::Metadata { waiters: 1 }) => vec![edge()],
             _ if edges(SelectedLockFamily::Data) && without_list => {
-                let owner = [("requesting_transaction_id", 421u64.into()), ("blocking_transaction_id", 420u64.into())];
-                vec![in_get_lock(edge().with_fields(&owner))]
+                vec![in_get_lock(row_edge(2u64, 102u64))]
             }
             _ if edges(SelectedLockFamily::Data) => {
                 Vec::from_iter(self.host.prepared_owner.then(|| row_edge(0u64, Value::Null)))

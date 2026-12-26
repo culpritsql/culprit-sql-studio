@@ -77,7 +77,7 @@ fn reader(after: Result<Vec<Rec>>) -> ActivityReader<Read> {
 #[tokio::test]
 async fn the_complete_native_phase_ledger_fits_twenty_and_frozen_paging_runs_no_optional_work() {
     let mut reader = reader(context("2020-01-01T06:00:00.200000Z", 1));
-    assert_eq!(reader.budget.max_queries, 20);
+    assert_eq!(reader.budget.max_queries, 20 + 2, "a poll can also ask who waits that InnoDB's list doesn't have");
     let frame = observe_frame(&mut reader).await;
     assert_eq!(reader.query_count(), 20, "includes PREPARE, EXECUTE and all seven native setup phases");
     assert!(frame.snapshot.coverage.complete_scope);

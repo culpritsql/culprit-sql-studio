@@ -496,9 +496,7 @@ fn a_server_without_a_list_of_these_locks_is_asked_for_the_name_that_the_stateme
         ("SELECT GET_LOCK(?, 30)", 3, DepthLimit, None),
     ] {
         let look = |event| {
-            let transactions =
-                [("requesting_transaction_id", 421u64.into()), ("blocking_transaction_id", 420u64.into())];
-            let row_lock = edge().with_fields(&transactions).with_fields(&[("blocker_state", "User lock".into())]);
+            let row_lock = row_edge(2u64, 102u64).with_fields(&[("blocker_state", "User lock".into())]);
             let holders = how.map(|_| Ok(vec![lock_of_an_application(2, 3)]));
             let sessions = [updating(), in_get_lock(event)].into_iter().chain(how.map(|_| row(3, "Sleep", false)));
             [Ok(vec![row_lock]), Ok(vec![text(2, event, statement)])]
