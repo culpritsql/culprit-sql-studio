@@ -4,8 +4,8 @@ use crate::workload_advice::{QueryStorePolicy, native::ScopeManagement};
 use std::{collections::BTreeSet, sync::LazyLock};
 
 use culprit_check_kit::{
-    CheckDecl, Decision, Diagnosis, ImpactEvidence, MetricEvidence, MetricValue, Scan, ScoreBasis, Tense, Verdict,
-    Wording, Words,
+    CheckDecl, DAYS_WITH_A_REPLACED_PLAN, Decision, Diagnosis, ImpactEvidence, MetricEvidence, MetricValue, Scan,
+    ScoreBasis, Tense, Verdict, Wording, Words,
     evidence::requirements::{QueryMeasure, Requirement},
     statement_handle::Handle,
 };
@@ -287,10 +287,17 @@ fn words(regression: &Regression<'_>) -> Words {
     f.caveats.push(t!("check.plan_regression.caveat.force_failure"));
     if regression.is_of_a_saved_hour {
         f.caveats.push(t!("check.plan_regression.caveat.saved"));
+        f.caveats.extend(compared_until(best).map(|until| t!("check.plan_regression.caveat.until", until = until)));
     } else if regression.manage.is_none() {
         f.caveats.push(t!("common.query_store.primary_configuration"));
     }
     f
+}
+
+/// Until when a saved hour is compared with the plan that the slower one replaced.
+fn compared_until(replaced: &PlanVariant) -> Option<String> {
+    let last = format::epoch_seconds(replaced.last_seen.as_deref()?)?;
+    Some(format::short_when(&format::iso_from_epoch(last + f64::from(DAYS_WITH_A_REPLACED_PLAN) * 86_400.0)))
 }
 
 /// The plan change, as its own finding says it, or (`told_elsewhere`) as a finding that takes it in says it: of "this

@@ -1,5 +1,7 @@
 //! What an hour is compared with: the hours right before it one by one, and of the weeks before them how much each hour had.
-use super::{DAYS_KEPT, DAYS_WITH_HOURS, DaysBefore, HeavyHour, HoursBefore, LedgerPages, pages::followed_entries};
+use super::{
+    DAYS_KEPT, DAYS_WITH_HOURS, DaysBefore, HeavyHour, HoursBefore, LedgerPages, pages::followed_entries, plans,
+};
 use crate::query_family::recorded::TEXT_RULES;
 use culprit_model::{
     Result,
@@ -37,6 +39,7 @@ pub fn read_earlier<'a>(
                 for key in page.large_so_far.iter().filter_map(|key| page.followed_key(key)) {
                     of_source.large_so_far.entry(key).or_default().insert(page.hour);
                 }
+                plans::join(&mut of_source.plans, page.plans);
             }
         }
         let mut days = saved.days(scope, DaysBefore { before: hour.in_day().0, days: DAYS_KEPT })?;
@@ -93,6 +96,7 @@ impl Older<'_> {
             read: BTreeMap::new(),
             large_so_far: BTreeMap::new(),
             statements: BTreeMap::new(),
+            plans: BTreeMap::new(),
         });
         for (key, hour, amount) in amounts.filter(|(key, _, amount)| key.has_busiest_hours() && *amount > 0.0) {
             known.amounts.entry(key).or_default().push((hour, amount));

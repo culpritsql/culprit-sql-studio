@@ -49,7 +49,7 @@ pub use limits::{SeenLimits, hours_for_limits, see_limits};
 pub use long_run::{KNOWN_RUN_LEAST_MS, usual_run};
 pub use older::read_earlier;
 pub use pages::{Taken, day, take};
-pub use plans::{first_hour_with_plans, keep_plans, plans_of_day};
+pub use plans::{first_hour_with_plans, keep_plans, keep_replaced_plans, plans_of_day};
 pub use ranked::{ReadInterval, hour_of, is_history_of, next_page_of, page_of, scope};
 pub use room::{PageSize, Saving, next_saving, subjects, thin};
 pub use sampled::{SeenSamples, see_samples};

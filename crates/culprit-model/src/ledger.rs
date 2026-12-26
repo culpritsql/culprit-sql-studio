@@ -404,7 +404,8 @@ pub struct HourPage {
     /// For a statement with several queries, the ones that ran as often as all the others together, and how often. A
     /// query is named by [`crate::NativeQueryIdentity::digest`].
     pub matching_calls: BTreeMap<StatementId, BTreeMap<Digest, f64>>,
-    /// All plans of the queries that took a part of the hour worth keeping. They are forgotten sooner than the numbers.
+    /// All plans of the queries that took a part of the hour worth keeping. After a day, only those stay that another plan
+    /// of their query has replaced.
     pub plans: PlansOfQueries,
     /// The statements that go on under another ID than their own, and those that have no number here.
     pub followed: BTreeMap<StatementId, FollowedAs>,
@@ -592,6 +593,8 @@ pub struct OlderHours {
     pub large_so_far: BTreeMap<LedgerKey, BTreeSet<UtcHour>>,
     /// The statements that these hours named, and how the last of them followed each one.
     pub statements: BTreeMap<StatementId, FollowedAs>,
+    /// The plans of these hours that another one has replaced.
+    pub plans: PlansOfQueries,
 }
 
 /// What is known about one number in one hour or day. An unknown number is never zero.

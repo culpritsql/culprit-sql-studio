@@ -77,18 +77,6 @@ pub fn save_hour(tx: &CaptureTx<'_>, page: &HourPage) -> Result<()> {
     count_bytes(tx, scope)
 }
 
-/// The numbers of these hours stay.
-pub fn forget_plans_before(tx: &CaptureTx<'_>, scope: &str, hour: UtcHour) -> Result<()> {
-    let Some(scope) = scope_number(tx, scope)? else { return Ok(()) };
-    tx.db()
-        .execute(
-            "UPDATE ledger_hours SET plans=NULL WHERE scope=?1 AND at<?2 AND plans IS NOT NULL",
-            params![scope, hour.0],
-        )
-        .map_err(failed_here!())?;
-    count_bytes(tx, scope)
-}
-
 pub fn remove_hour(tx: &CaptureTx<'_>, scope: &str, source: &str, hour: UtcHour) -> Result<()> {
     remove_hours(tx, scope, source, hour..UtcHour(hour.0 + 1))
 }

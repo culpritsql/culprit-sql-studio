@@ -100,10 +100,16 @@ fn of_polls(conn: &JournalRead<'_>, source: &CollectionDescription, at: &str) ->
 /// The caller's transaction also saves the result that the numbers come from. The same evidence again changes nothing.
 pub(crate) fn save(tx: &CaptureTx<'_>, parts: Vec<HourPage>, journal: &OutboxLimits) -> Result<()> {
     let mut changed = BTreeSet::new();
-    for part in parts {
-        if is_closed(tx, &part.scope, part.hour)? {
+    for mut part in parts {
+        let newest = newest_hour(tx, &part.scope)?;
+        if is_closed(newest, part.hour) {
             continue;
         }
+        if newest.is_some_and(|newest| part.hour < rules::first_hour_with_plans(newest)) {
+            // Which of its plans were replaced is already decided.
+            part.plans.clear();
+        }
+        let hour = part.hour;
         let same_hour = saved::hours(tx, &part.scope, part.hour..UtcHour(part.hour.0 + 1))?;
         let page = match same_hour.into_iter().find(|page| page.source == part.source) {
             None => part,
@@ -115,6 +121,9 @@ pub(crate) fn save(tx: &CaptureTx<'_>, parts: Vec<HourPage>, journal: &OutboxLim
             }
         };
         saved::save_hour(tx, &page)?;
+        if let Some(newest) = newest.filter(|newest| *newest < hour) {
+            forget_plans(tx, &page.scope, newest, hour)?;
+        }
         changed.insert(page.scope);
     }
     keep_within_room(tx, changed, journal)
@@ -132,7 +141,7 @@ pub(crate) fn save_runs<'r>(
     let mut changed = BTreeSet::new();
     for run in runs {
         let hour = rules::began_in(&run.seen_at, run.longest_ms);
-        if is_closed(tx, &scope, hour)? {
+        if is_closed(newest_hour(tx, &scope)?, hour) {
             continue;
         }
         let page = saved::hours(tx, &scope, hour..UtcHour(hour.0 + 1))?.pop();
@@ -145,17 +154,26 @@ pub(crate) fn save_runs<'r>(
 }
 
 /// The day of a closed hour is saved, and it doesn't change any more.
-fn is_closed(tx: &CaptureTx<'_>, scope: &str, hour: UtcHour) -> Result<bool> {
-    Ok(newest_hour(tx, scope)?.is_some_and(|newest| hour < rules::first_open_hour(newest)))
+fn is_closed(newest: Option<UtcHour>, hour: UtcHour) -> bool {
+    newest.is_some_and(|newest| hour < rules::first_open_hour(newest))
 }
 
 fn keep_within_room(tx: &CaptureTx<'_>, changed: BTreeSet<String>, journal: &OutboxLimits) -> Result<()> {
     for scope in changed {
-        if let Some(newest) = newest_hour(tx, &scope)? {
-            saved::forget_plans_before(tx, &scope, rules::first_hour_with_plans(newest))?;
-        }
         close_old_days(tx, &scope)?;
         make_room(tx, &scope, saved::room(saved::scopes(tx)?, journal))?;
+    }
+    Ok(())
+}
+
+/// Every hour that is a day old since the newest hour is `now` and no longer `before`.
+fn forget_plans(tx: &CaptureTx<'_>, scope: &str, before: UtcHour, now: UtcHour) -> Result<()> {
+    let first = rules::first_hour_with_plans(now);
+    let hours = saved::hours(tx, scope, rules::first_hour_with_plans(before)..UtcHour(now.0 + 1))?;
+    for page in hours.iter().filter(|page| page.hour < first && !page.plans.is_empty()) {
+        let mut page = page.clone();
+        rules::keep_replaced_plans(&mut page, &hours);
+        saved::save_hour(tx, &page)?;
     }
     Ok(())
 }

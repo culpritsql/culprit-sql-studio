@@ -16,8 +16,12 @@ use culprit_model::{
 use std::collections::BTreeMap;
 use std::sync::OnceLock;
 
-/// How the plans of each query ran on the day up to a saved hour, by the ID of the query.
+/// How the plans of each query ran on the day up to a saved hour, by the ID of the query. A plan that another one replaced
+/// before that day has its runs too, from the last day that it ran.
 pub type PlansOfDay = BTreeMap<String, Vec<PlanVariant>>;
+
+/// For so many days after its last run, a replaced plan is in [`PlansOfDay`].
+pub const DAYS_WITH_A_REPLACED_PLAN: u16 = 10;
 
 /// Positive configuration cases selected by the owner from a qualified settings read.
 #[derive(Clone, Debug, PartialEq, EngineOwners)]

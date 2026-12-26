@@ -255,8 +255,7 @@ fn the_counted_size_is_that_of_everything_that_is_saved() {
     assert_eq!(change(&|tx| save_hour(tx, &busy(55, 2))), Greater);
     let with_plans = HourPage { plans: plans(1), ..busy(55, 2) };
     assert_eq!(change(&|tx| save_hour(tx, &with_plans)), Greater);
-    assert_eq!(change(&|tx| forget_plans_before(tx, "database-1", UtcHour(55))), std::cmp::Ordering::Equal);
-    assert_eq!(change(&|tx| forget_plans_before(tx, "database-1", UtcHour(56))), Less);
+    assert_eq!(change(&|tx| save_hour(tx, &busy(55, 2))), Less);
     change(&|tx| close_day(tx, &day_of(&busy(30, 1))));
     assert_eq!(change(&|tx| remove_hour(tx, "database-1", "history", UtcHour(55))), Less);
     assert_eq!(change(&|tx| forget_before(tx, "database-1", UtcDay(9))), Less);
@@ -264,7 +263,7 @@ fn the_counted_size_is_that_of_everything_that_is_saved() {
 
 /// Eleven days of hours and 24 more days, each with 32 statements that did every kind of work and also failed, and
 /// another statement in the list every hour. Others were left out in each hour, and parts of it left out the listed ones
-/// too. A day of them also has 120 plans in each hour.
+/// too. A day of them also has 120 plans in each hour, and all others have as many as may stay.
 #[test]
 fn a_full_ledger_of_one_database_fits_its_room() {
     let root = tempfile::tempdir().unwrap();
@@ -295,7 +294,7 @@ fn a_full_ledger_of_one_database_fits_its_room() {
             (key.measure, LeftOut { subjects: 5_000, value, highest: value.size(), unidentified: value })
         });
         page.left_out = left_out.collect();
-        page.plans = if hour >= 34 * 24 - 1 { plans(120) } else { BTreeMap::new() };
+        page.plans = plans(if hour >= 34 * 24 - 1 { 120 } else { 16 });
         page
     };
     journal

@@ -1540,7 +1540,9 @@ elsewhere is not native evidence for an isolation change.
 A plan regression compares the plans of one query. A scan reads a window of Query Store that is long enough for both
 plans. A saved hour mostly has only the slower one, so the ledger keeps the plans of each query with at least a
 thousandth of an hour's time for 24 hours, and the check gets them joined with those of its own hour. The slower plan
-has to have run in the hour itself, and every share is one of that hour.
+has to have run in the hour itself, and every share is one of that hour. After these 24 hours, an hour keeps only the
+plans that another one has replaced since then, of at most 16 queries, for as long as its numbers are kept hour by hour.
+So the finding goes on while the slower plan does, and it says until when Culprit can compare the two.
 A plan regression retains a typed fast-plan baseline in the finding and digest. Recovery may use one later plan,
 forced or naturally selected, only with fresh, sufficiently sampled runs inside the new window that no longer meet
 the regression threshold. Losing an earlier variant alone never verifies recovery. Source failures, incompatible

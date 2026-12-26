@@ -1,16 +1,20 @@
 //! How the plans of each query ran. The plan that a slower one replaced has mostly run in an earlier hour, so the hours of
 //! a day are looked at together.
-use super::{HeavyHour, heavy_hour::whole_key};
-use culprit_check_kit::PlansOfDay;
+use super::{DAYS_WITH_HOURS, HeavyHour, heavy_hour::whole_key};
+use culprit_check_kit::{DAYS_WITH_A_REPLACED_PLAN, PlansOfDay};
 use culprit_model::{
     Digest, NativePlanIdentity, UtcInstant,
-    ledger::{EarlierPages, HourPage, PlanInHour, PlansOfQueries, UtcHour},
+    ledger::{EarlierPages, HourPage, OlderHours, PlanInHour, PlansOfQueries, UtcHour},
     workload::{PlanVariant, QueryStat, share::WorkMeasure},
 };
 use std::collections::{BTreeMap, btree_map::Entry};
 
 /// Of the time of an hour. No limit is about less, and at most a thousand queries can have as much.
 const LEAST_SHARE: f64 = 0.001;
+/// A page whose space is needed for something else keeps the plans of the queries that took most of its hour.
+const MOST_QUERIES: usize = 16;
+/// How long a replaced plan stays is how long its hour does.
+const _: () = assert!(DAYS_WITH_HOURS > DAYS_WITH_A_REPLACED_PLAN);
 
 /// Puts the plans of the queries that took enough of the hour on its page. If one plan of a query can't be described, none
 /// is kept: it could be the one that ran beside the others.
@@ -73,7 +77,44 @@ pub(super) fn join(known: &mut PlansOfQueries, others: PlansOfQueries) {
     }
 }
 
-/// The plans of each query on the page, with their runs in the day before it.
+/// Of an hour that is now a day old, only the plans stay that another one has replaced since then. A plan that got slower
+/// is compared with them until the page goes. `hours` are the ones after it.
+pub fn keep_replaced_plans(page: &mut HourPage, hours: &[HourPage]) {
+    let mut since = page.plans.clone();
+    for hour in hours.iter().filter(|hour| hour.hour > page.hour && is_same_history(hour, page)) {
+        join(&mut since, plans_of(hour, &page.plans));
+    }
+    page.plans.retain(|query, plans| {
+        let since = &since[query];
+        plans.retain(|id, _| since.values().any(|other| other.first > since[id].last));
+        !plans.is_empty()
+    });
+    keep_largest_plans(page);
+}
+
+/// All plans of a query stay, or none.
+pub(super) fn keep_largest_plans(page: &mut HourPage) {
+    if page.plans.len() <= MOST_QUERIES {
+        return;
+    }
+    let elapsed = |plans: &BTreeMap<_, PlanInHour>| plans.values().map(|plan| plan.elapsed_ms).sum::<f64>();
+    let mut ranked: Vec<_> = std::mem::take(&mut page.plans).into_iter().collect();
+    ranked.sort_by(|(_, one), (_, other)| elapsed(other).total_cmp(&elapsed(one)));
+    page.plans = ranked.into_iter().take(MOST_QUERIES).collect();
+}
+
+fn is_same_history(one: &HourPage, other: &HourPage) -> bool {
+    (&one.scope, &one.source, &one.epoch) == (&other.scope, &other.source, &other.epoch)
+}
+
+/// Only of the queries that the others have.
+fn plans_of(hour: &HourPage, others: &PlansOfQueries) -> PlansOfQueries {
+    let of_others = hour.plans.iter().filter(|(query, _)| others.contains_key(*query));
+    of_others.map(|(query, plans)| (query.clone(), plans.clone())).collect()
+}
+
+/// The plans of each query on the page, with their runs in the day before it. A plan that another one replaced has the runs
+/// of its last day, however long ago that is.
 pub fn plans_of_day<P, C, V, W>(
     page: &HourPage,
     earlier: &EarlierPages,
@@ -84,12 +125,24 @@ pub fn plans_of_day<P, C, V, W>(
         // Another part of the same hour counts too.
         let in_time = window.iter().any(|before| before == hour.hour)
             && (hour.hour != page.hour || !hour.covered.overlaps(&page.covered));
-        in_time && (&hour.scope, &hour.source, &hour.epoch) == (&page.scope, &page.source, &page.epoch)
+        in_time && is_same_history(hour, page)
     };
     let mut day = page.plans.clone();
     for hour in earlier.hours.iter().filter(is_before) {
-        let of_page = hour.plans.iter().filter(|(query, _)| page.plans.contains_key(*query));
-        join(&mut day, of_page.map(|(query, plans)| (query.clone(), plans.clone())).collect());
+        join(&mut day, plans_of(hour, &page.plans));
+    }
+    let is_own =
+        |older: &&OlderHours| (&older.scope, &older.source, &older.epoch) == (&page.scope, &page.source, &page.epoch);
+    for (query, plans) in earlier.older.iter().filter(is_own).flat_map(|older| &older.plans) {
+        // The plan of now has the runs of this day, also if another one replaced it once and it came back.
+        let newest = day.get(query).and_then(|plans| plans.iter().max_by_key(|(_, plan)| plan.last.clone()));
+        let Some(newest) = newest.map(|(id, _)| id.clone()) else { continue };
+        let ran_beside = |plan: &PlanInHour| {
+            plans.get(&newest).is_some_and(|other| other.first <= plan.last && plan.first <= other.last)
+        };
+        let replaced = plans.iter().filter(|(id, plan)| **id != newest && !ran_beside(plan));
+        let replaced = replaced.map(|(id, plan)| (id.clone(), plan.clone())).collect();
+        join(&mut day, [(query.clone(), replaced)].into());
     }
     let of = |query: &QueryStat<P, C, V, W>| {
         let plans = day.get(&Digest::parse(&query.id).ok()?)?;
@@ -124,7 +177,7 @@ fn variant<P, C, V, W>(query: &QueryStat<P, C, V, W>, id: &Digest, plan: &PlanIn
     }
 }
 
-/// No later hour is compared with the plans of the hours before this one.
+/// Of the hours before this one, a later hour is only compared with the plans that were replaced.
 pub fn first_hour_with_plans(newest: UtcHour) -> UtcHour {
     let window = HeavyHour::LIMIT.window(newest);
     window.before.earlier(window.hours.into())

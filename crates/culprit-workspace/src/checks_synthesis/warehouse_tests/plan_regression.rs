@@ -1,7 +1,11 @@
 //! A plan that replaced a faster one is found from saved hours, although the faster one ran in another hour.
 use super::*;
 use culprit_core::Finding;
-use culprit_model::{Digest, check_evidence::CheckStatus, ledger::PlanInHour};
+use culprit_model::{
+    Digest,
+    check_evidence::CheckStatus,
+    ledger::{OlderHours, PlanInHour},
+};
 
 /// In this hour, a query ran five times with one plan, for a second each.
 async fn hour(is_forced: Option<bool>) -> EvidenceCapture {
@@ -17,6 +21,14 @@ async fn hour(is_forced: Option<bool>) -> EvidenceCapture {
 /// What the hour publishes about the plan, and whether that query was judged. One hour before, it ran twenty times with
 /// another plan, for a tenth of a second each.
 fn published(capture: &EvidenceCapture, change: Option<&dyn Fn(&mut PlanInHour)>) -> (Vec<Finding>, bool) {
+    published_after(capture, change, |hour| EarlierPages { hours: vec![hour], ..Default::default() })
+}
+
+fn published_after(
+    capture: &EvidenceCapture,
+    change: Option<&dyn Fn(&mut PlanInHour)>,
+    saved: fn(HourPage) -> EarlierPages,
+) -> (Vec<Finding>, bool) {
     let original = capture.verified_original().unwrap();
     let (policy, display) = (policy(false), display());
     let replay = |hours| {
@@ -36,7 +48,7 @@ fn published(capture: &EvidenceCapture, change: Option<&dyn Fn(&mut PlanInHour)>
         }
         plans.insert(Digest::sha256(b"fast"), plan);
     }
-    let earlier = EarlierPages { hours: change.map(|_| before).into_iter().collect(), ..Default::default() };
+    let earlier = change.map(|_| saved(before)).unwrap_or_default();
     let diagnosis = replay(Some(&earlier)).diagnosis;
     let assessments = &diagnosis.description.finding_evaluations.assessments;
     let of_check = assessments.iter().find(|row| row.check.as_str() == "plan-regression").unwrap();
@@ -57,6 +69,25 @@ async fn a_slower_plan_is_reported_although_the_faster_one_ran_in_an_earlier_hou
     }
     let change = finding.facts.plan_change.as_ref().unwrap();
     assert_eq!(change.from, Digest::sha256(b"fast").as_str(), "the ID that the plan has in the warehouse");
+}
+
+#[tokio::test]
+async fn a_slower_plan_is_still_reported_days_after_the_faster_one_ran_last() {
+    let capture = hour(Some(false)).await;
+    let nine_days_before = |plan: &mut PlanInHour| {
+        for at in [&mut plan.first, &mut plan.last] {
+            *at = UtcInstant::from_millis(at.millis() - 9 * 86_400_000).unwrap();
+        }
+    };
+    let (found, _) = published_after(&capture, Some(&nine_days_before), |hour| {
+        let (amounts, read, large_so_far, statements) = Default::default();
+        let HourPage { scope, source, epoch, plans, .. } = hour;
+        let older = OlderHours { scope, source, epoch, amounts, read, large_so_far, statements, plans };
+        EarlierPages { older: vec![older], ..Default::default() }
+    });
+    let [finding] = found.as_slice() else { panic!("{found:?}") };
+    let says_when_it_ends = |caveat: &String| caveat.starts_with("Culprit keeps the numbers of the faster plan until ");
+    assert!(finding.caveats.iter().any(says_when_it_ends), "{:?}", finding.caveats);
 }
 
 #[tokio::test]

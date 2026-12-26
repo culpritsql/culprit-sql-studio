@@ -1,5 +1,5 @@
 //! What goes first when the pages of one scope need more space than they have.
-use super::pages::keep_counted_matches;
+use super::{pages::keep_counted_matches, plans::keep_largest_plans};
 use culprit_model::{
     cause::CauseSubject,
     ledger::{Combined, HourPage, LedgerKey, LedgerMeasure, LedgerValue, LeftOut, UtcHour},
@@ -40,9 +40,9 @@ pub fn subjects(page: &HourPage) -> usize {
     page.entries.keys().map(|key| &key.subject).collect::<BTreeSet<_>>().len()
 }
 
-/// Makes a page smaller. The plans go first, and then the subjects with the smallest parts.
+/// Makes a page smaller: of its plans the largest ones stay, and of its subjects the ones with the largest parts.
 pub fn thin(page: &mut HourPage, keep: usize) {
-    page.plans.clear();
+    keep_largest_plans(page);
     keep_largest(page, keep);
 }
 

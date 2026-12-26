@@ -115,34 +115,43 @@ fn a_day_keeps_its_numbers_when_its_hours_go_and_a_late_hour_does_not_replace_it
 }
 
 #[test]
-fn an_hour_keeps_its_plans_for_as_long_as_a_later_one_is_compared_with_them() {
+fn after_a_day_an_hour_keeps_only_the_plans_that_another_one_replaced() {
     let root = tempfile::tempdir().unwrap();
     let mut journal = journal(root.path());
-    let ended = UtcInstant::parse("2030-05-06T04:30:00Z").unwrap();
-    let plan = PlanInHour {
-        native_id: "7".into(),
-        runs: 20.0,
-        elapsed_ms: 5.0,
-        cpu_ms: None,
-        logical_reads: None,
-        first: ended.clone(),
-        last: ended,
-        is_forced: Some(false),
-    };
-    let ran = |hour| {
-        let plans = [(Digest::sha256(b"query"), [(Digest::sha256(b"plan"), plan.clone())].into())].into();
+    let ran = |hour: i64, plan: &str| {
+        let ended = UtcInstant::from_millis(hour * 3_600_000).unwrap();
+        let ran = PlanInHour {
+            native_id: "7".into(),
+            runs: 20.0,
+            elapsed_ms: 5.0,
+            cpu_ms: None,
+            logical_reads: None,
+            first: ended.clone(),
+            last: ended,
+            is_forced: Some(false),
+        };
+        let plans = [(Digest::sha256(b"query"), [(Digest::sha256(plan.as_bytes()), ran)].into())].into();
         HourPage { plans, ..whole(hour, 1.0) }
     };
-    let saved = |journal: &Journal| {
-        let all = UtcHour(0)..UtcHour(99);
+    let with_plans = |journal: &Journal| {
+        let all = UtcHour(0)..UtcHour(999);
         let pages = journal.with_conn(|conn| saved::hours(conn, "database-1", all)).unwrap();
-        pages.into_iter().map(|page| (page.hour.0, page.plans.len())).collect::<Vec<_>>()
+        pages.into_iter().filter(|page| !page.plans.is_empty()).map(|page| page.hour.0).collect::<Vec<_>>()
     };
-    write(&mut journal, vec![ran(50), ran(51)]);
+    write(&mut journal, vec![ran(50, "fast"), ran(51, "fast"), ran(52, "slow")]);
     write(&mut journal, vec![whole(74, 1.0)]);
-    assert_eq!(saved(&journal), [(50, 1), (51, 1), (74, 0)]);
-    write(&mut journal, vec![whole(75, 1.0)]);
-    assert_eq!(saved(&journal), [(50, 0), (51, 1), (74, 0), (75, 0)], "the numbers of the hour stay");
+    assert_eq!(with_plans(&journal), [50, 51, 52], "a later hour is compared with all of them");
+    write(&mut journal, vec![ran(78, "slow")]);
+    assert_eq!(with_plans(&journal), [50, 51, 78]);
+    // An hour that comes so late brings only its numbers.
+    write(&mut journal, vec![ran(53, "late")]);
+    assert_eq!(with_plans(&journal), [50, 51, 78]);
+    // The query stops for days. The plan that it had last wasn't replaced.
+    write(&mut journal, vec![whole(150, 1.0)]);
+    assert_eq!(with_plans(&journal), [50, 51]);
+    // They go with their hours.
+    write(&mut journal, vec![whole(14 * 24, 1.0)]);
+    assert_eq!(with_plans(&journal), [0_i64; 0]);
 }
 
 #[test]
