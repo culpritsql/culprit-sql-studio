@@ -20,7 +20,7 @@ pub fn shared_thing(resource: &ObservedWaitResource) -> Option<SharedThing> {
     let PageWaitAddress { database_id, file_id, page_id } =
         PageWaitAddress::parse_sql_server_resource(&resource.native.id)?;
     let address = format!("{database_id}:{file_id}:{page_id}");
-    let page = MessageValue::Digits(address.clone());
+    let page = MessageValue::name(&address);
     let in_tempdb = database_id == TEMPDB;
     let name = if in_tempdb {
         message!("view.page_waits.shared.tempdb", page = page)
@@ -58,6 +58,11 @@ mod tests {
         let own = page("7:1:122");
         assert_eq!((own.name.text(), own.of_the_server), ("page 7:1:122", false));
         assert_ne!(tempdb.subject, own.subject);
+        for mut name in [tempdb.name, own.name] {
+            let whole = name.text().to_owned();
+            assert!(name.share(culprit_mssql_portable::PROFILE.grammar()), "a finding about it has no title otherwise");
+            assert_eq!(name.text(), whole);
+        }
     }
 
     #[test]
