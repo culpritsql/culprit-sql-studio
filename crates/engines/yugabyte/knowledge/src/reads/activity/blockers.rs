@@ -8,7 +8,7 @@ use crate::{activity::session_id, family::activity_point::BackendPoint};
 use culprit_check_kit::incident_limit::WaitLimit;
 use culprit_model::{
     ActivityKey, Counter, ErrorCode, Result, UtcInstant,
-    coverage::UnreadBlockers,
+    coverage::UnreadAnswer,
     derived_diagnosis::DerivedUnseen,
     error::{DeclaredRight, SourceRefusal},
 };
@@ -45,14 +45,14 @@ pub struct LastAnswer {
     nobody_waited: bool,
     /// Long writes without a transaction that waited for nobody.
     harmless: Vec<(ActivityKey, UtcInstant)>,
-    failed: Option<(UtcInstant, UnreadBlockers)>,
+    failed: Option<(UtcInstant, UnreadAnswer)>,
 }
 
 struct Answer {
     locks: LockWaits,
     samples: Vec<Sample>,
     /// The history was needed and couldn't be read.
-    unread: Option<UnreadBlockers>,
+    unread: Option<UnreadAnswer>,
 }
 
 /// What the answer says about one request of the poll.
@@ -102,14 +102,13 @@ impl Polled {
                 }
                 Err(error) if error.code == ErrorCode::PermissionDenied => {
                     let right = DeclaredRight::everywhere("yb_db_admin");
-                    Some(UnreadBlockers::Refused(SourceRefusal::missing_right(&[right])))
+                    Some(UnreadAnswer::Refused(SourceRefusal::missing_right(&[right])))
                 }
-                Err(error) => Some(UnreadBlockers::because_of(&error)),
+                Err(error) => Some(UnreadAnswer::because_of(&error)),
             },
         };
         // Another failure, such as a part of a table that is just starting on another node, can be over by the next poll.
-        let rests =
-            matches!(unread, Some(UnreadBlockers::Refused(_) | UnreadBlockers::Stopped(CollectionStop::TimedOut)));
+        let rests = matches!(unread, Some(UnreadAnswer::Refused(_) | UnreadAnswer::Stopped(CollectionStop::TimedOut)));
         if let (true, None, Some(why)) = (rests, &last.failed, &unread) {
             last.failed = Some((now, why.clone()));
         }
@@ -149,8 +148,8 @@ impl Polled {
         let (samples, unread) = if self.needs_history(&locks) {
             match read_samples(reader).await {
                 Ok(Some(samples)) => (samples, None),
-                Ok(None) => (vec![], Some(UnreadBlockers::Stopped(CollectionStop::RowLimit))),
-                Err(error) => (vec![], Some(UnreadBlockers::because_of(&error))),
+                Ok(None) => (vec![], Some(UnreadAnswer::Stopped(CollectionStop::RowLimit))),
+                Err(error) => (vec![], Some(UnreadAnswer::because_of(&error))),
             }
         } else {
             (vec![], None)

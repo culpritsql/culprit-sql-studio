@@ -3,7 +3,7 @@ use culprit_core::read_adapter::FrozenObservation;
 use culprit_core::telemetry::CapturedActivity;
 use culprit_model::{
     ActivityScopeBasis, CaptureIdentity,
-    coverage::UnreadBlockers,
+    coverage::UnreadAnswer,
     error::{Error, ErrorCode, Result},
     error_detail::CollectionStop,
     plan::{DefinitionPayload, PayloadUnavailable},
@@ -305,7 +305,7 @@ async fn a_poll_is_kept_whole_if_asking_for_the_blockers_takes_too_long() {
     let poll = description.observation.activity().unwrap();
     assert_eq!((poll.observations, poll.native_rows), (2, 2));
     assert!(poll.coverage.fully_observed());
-    assert_eq!(poll.coverage.unread_blockers, Some(UnreadBlockers::Stopped(CollectionStop::TimedOut)));
+    assert_eq!(poll.coverage.unread_blockers, Some(UnreadAnswer::Stopped(CollectionStop::TimedOut)));
     let CollectionRead::Page { records, next_cursor: None, .. } =
         source.read_page(TelemetryStream::ActivityObservations, None).await.unwrap()
     else {

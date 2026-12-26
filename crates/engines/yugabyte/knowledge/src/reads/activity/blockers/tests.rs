@@ -215,7 +215,7 @@ impl Told {
         Some((counted.at_least, counted.longest_ms.map(Counter::get)))
     }
 
-    fn unread(&self) -> Option<UnreadBlockers> {
+    fn unread(&self) -> Option<UnreadAnswer> {
         self.frame.snapshot.coverage.unread_blockers.clone()
     }
 }
@@ -441,14 +441,14 @@ fn a_slow_write_that_waits_for_nobody_is_not_asked_about_again_for_five_minutes(
 
 #[test]
 fn a_missing_right_or_a_question_that_took_too_long_rests_and_every_poll_says_why() {
-    let right = UnreadBlockers::Refused(SourceRefusal::missing_right(&[DeclaredRight::everywhere("yb_db_admin")]));
+    let right = UnreadAnswer::Refused(SourceRefusal::missing_right(&[DeclaredRight::everywhere("yb_db_admin")]));
     let denied = culprit_model::Error::new(ErrorCode::PermissionDenied, "refused");
     let late = CollectionStop::TimedOut.error();
     let elsewhere = CollectionStop::SourceUnavailable.error();
     for (error, why, rests) in [
         (denied, right, true),
-        (late, UnreadBlockers::Stopped(CollectionStop::TimedOut), true),
-        (elsewhere, UnreadBlockers::Stopped(CollectionStop::SourceUnavailable), false),
+        (late, UnreadAnswer::Stopped(CollectionStop::TimedOut), true),
+        (elsewhere, UnreadAnswer::Stopped(CollectionStop::SourceUnavailable), false),
     ] {
         let first = ask(vec![holder(), waiter()], vec![Err(error)]);
         assert_eq!(first.unread(), Some(why.clone()));
@@ -477,7 +477,7 @@ fn an_answer_without_the_history_still_counts_who_waits() {
         [(Err(CollectionStop::TimedOut.error()), CollectionStop::TimedOut), (Ok(crowd), CollectionStop::RowLimit)]
     {
         let told = ask(vec![holder(), writer(3)], vec![view(), history]);
-        assert_eq!(told.unread(), Some(UnreadBlockers::Stopped(reason)));
+        assert_eq!(told.unread(), Some(UnreadAnswer::Stopped(reason)));
         assert_eq!(told.waiters(1), Some((4, Some(9_000))));
         assert_eq!(told.waits(3).2, ActivityBlockingStatus::Unknown);
     }
@@ -509,7 +509,7 @@ fn a_wait_that_began_after_the_poll_is_not_what_the_poll_saw() {
     early.frame.snapshot.observed_until = canonical_time("2026-01-17T10:00:01.000001Z").unwrap();
     early.frame.context.observed_until = early.frame.snapshot.observed_until.clone();
     let told = ask_server(early, Server { replies: [Ok(vec![seen(&[])])].into(), ..Server::default() }, None);
-    assert_eq!(told.unread(), Some(UnreadBlockers::Stopped(CollectionStop::SourceChanged)));
+    assert_eq!(told.unread(), Some(UnreadAnswer::Stopped(CollectionStop::SourceChanged)));
 }
 
 #[test]
