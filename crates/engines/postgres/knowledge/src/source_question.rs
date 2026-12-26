@@ -8,6 +8,8 @@ use culprit_protocol::{
     source_read::{QuestionDefinition, ReadAuthority, ReadPolicy, ReadSource, SnapshotQuestion, SnapshotRows},
 };
 
+mod scopes;
+
 pub use culprit_postgres_portable::capture::PostgresQuestion;
 
 pub use culprit_postgres_portable::capture::PostgresDataset;

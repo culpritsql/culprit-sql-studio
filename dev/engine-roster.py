@@ -572,7 +572,7 @@ def render_knowledge_cargo(manifest: Manifest) -> str:
 
 
 # The groups whose engines the host lists, instead of only asking a fact that it already has.
-LISTED = ("failures", "failure_files")
+LISTED = ("failures", "questions", "failure_files")
 
 
 def variant_of(union: str, variant: str) -> str:
@@ -838,6 +838,16 @@ def render_knowledge_union(manifest: Manifest) -> str:
                 "        }",
             )]
 
+        def lends(kind: str) -> list[str]:
+            return [line for variant, _, _ in having for line in (
+                "",
+                f"        impl ::culprit_protocol::own_rows::Lends<{own_type(variant, kind)}> for $union {{",
+                f"            fn lend(&self) -> Option<&{own_type(variant, kind)}> {{",
+                f"                if let Self::{variant}(own) = self {{ Some(own) }} else {{ None }}",
+                "            }",
+                "        }",
+            )]
+
         def each(call: str) -> list[str]:
             return [call.format(variant=variant, questions=f"<{facts} as {asked}::OwnQuestions>::QUESTIONS")
                     for variant, _, facts in having]
@@ -983,6 +993,7 @@ def render_knowledge_union(manifest: Manifest) -> str:
             "            }",
             "        }",
             *lifted("question"),
+            *lends("question"),
             "    };",
             "}",
             "",

@@ -1177,12 +1177,6 @@ impl<NativeSession: RequestSession, Lock: ActivityLock, Source, Row>
         }
     }
 
-    /// The next request gets a worker in moments, and then nothing shows any more who had them all. A readable secondary
-    /// lets redo wait for the query, so that question can wait too.
-    pub fn is_urgent_question(&self) -> bool {
-        matches!(self, Self::SourceQuestion(MssqlQuestion::WorkerStarvation))
-    }
-
     pub fn is_valid_jobs_read(&self) -> bool
     where
         Row: AgentObservation,

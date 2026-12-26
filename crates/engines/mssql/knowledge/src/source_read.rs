@@ -21,6 +21,7 @@ pub mod prerequisite;
 pub mod query_compilation;
 pub mod recent_compilations;
 pub mod relational_input;
+mod scopes;
 pub mod statement_definitions;
 pub mod temporary;
 pub mod workers;

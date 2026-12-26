@@ -53,3 +53,23 @@ pub trait OwnQuestions: FactOwner {
     /// What a report says when an earlier answer to the question was used again: a label and two details.
     fn history_reuse(question: Self::Question) -> Option<(Message, [Message; 2])>;
 }
+
+/// A question as an engine knows it: one of its own, or the one that several engines answer, each in its own way.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum AskedQuestion<Own> {
+    SecondaryRecovery,
+    Own(Own),
+}
+
+/// How an engine writes into a capture which question it answers.
+pub trait OwnQuestionScopes: OwnQuestions {
+    /// The fact that names the question, and nothing else. `None` if the engine isn't asked, or if its read writes down
+    /// more than that.
+    fn scope(question: AskedQuestion<Self::Question>) -> Option<Self>;
+
+    /// The question that such a fact names.
+    fn asked(&self) -> Option<AskedQuestion<Self::Question>>;
+
+    /// Whether the server may end the request before a question in second place is asked.
+    fn is_urgent(question: AskedQuestion<Self::Question>) -> bool;
+}

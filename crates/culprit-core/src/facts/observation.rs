@@ -21,7 +21,7 @@ impl ReadScope for EngineFact {
         if self.engine() != owner {
             return None;
         }
-        ask!(questions, self, |fact| fact.captured_question(), None)
+        self.asked()
     }
 }
 impl SampleScope for EngineFact {

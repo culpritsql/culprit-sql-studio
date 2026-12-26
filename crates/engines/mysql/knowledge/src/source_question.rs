@@ -18,6 +18,7 @@ use std::collections::BTreeSet;
 use ts_rs::TS;
 
 mod followups;
+mod scopes;
 pub use followups::MetadataLockScope;
 
 pub const MYSQL_METADATA_LOCK_CONTEXT_SOURCE: &str = "mysql-metadata-lock-context";

@@ -318,6 +318,13 @@ macro_rules! each_engine {
             $each($crate::mysql::ID, $($union)+::Mysql),
         ]
     };
+    (questions, [$($union:tt)+], $each:ident) => {
+        [
+            $each($crate::mssql::ID, $($union)+::Mssql),
+            $each($crate::postgres::ID, $($union)+::Postgres),
+            $each($crate::mysql::ID, $($union)+::Mysql),
+        ]
+    };
     (failure_files, [$($union:tt)+], $each:ident) => {
         [
             $each($crate::mssql::ID, $($union)+::Mssql),
@@ -613,6 +620,24 @@ macro_rules! engine_questions {
         impl From<$crate::mysql::source_question::MysqlQuestion> for $union {
             fn from(own: $crate::mysql::source_question::MysqlQuestion) -> Self {
                 Self::Mysql(own)
+            }
+        }
+
+        impl ::culprit_protocol::own_rows::Lends<$crate::mssql::source_read::MssqlQuestion> for $union {
+            fn lend(&self) -> Option<&$crate::mssql::source_read::MssqlQuestion> {
+                if let Self::Mssql(own) = self { Some(own) } else { None }
+            }
+        }
+
+        impl ::culprit_protocol::own_rows::Lends<$crate::postgres::source_question::PostgresQuestion> for $union {
+            fn lend(&self) -> Option<&$crate::postgres::source_question::PostgresQuestion> {
+                if let Self::Postgres(own) = self { Some(own) } else { None }
+            }
+        }
+
+        impl ::culprit_protocol::own_rows::Lends<$crate::mysql::source_question::MysqlQuestion> for $union {
+            fn lend(&self) -> Option<&$crate::mysql::source_question::MysqlQuestion> {
+                if let Self::Mysql(own) = self { Some(own) } else { None }
             }
         }
     };

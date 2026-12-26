@@ -71,19 +71,10 @@ impl culprit_mssql::facts::snapshot::SnapshotSample for crate::Observation {
 }
 
 pub(crate) trait MssqlHostFact {
-    fn captured_question(&self) -> Option<crate::telemetry::SourceReadQuestion>;
     fn project_unowned_failures(&mut self, disclosure: culprit_model::AdviceDisclosure) -> bool;
 }
 
 impl MssqlHostFact for MssqlFact {
-    fn captured_question(&self) -> Option<crate::telemetry::SourceReadQuestion> {
-        match self {
-            Self::SourceQuestion(question) => Some(SourceReadQuestion::Mssql(*question)),
-            Self::ReadableSecondaryRecoveryScope => Some(SourceReadQuestion::ReadableSecondaryRecovery),
-            _ => None,
-        }
-    }
-
     fn project_unowned_failures(&mut self, disclosure: culprit_model::AdviceDisclosure) -> bool {
         let Self::ExtendedEvents(input) = self else {
             return false;
@@ -101,18 +92,6 @@ impl MssqlHostFact for MssqlFact {
 impl From<culprit_mssql::focused_recipe::MssqlFocusedRecipeKind> for FocusedRecipeKind {
     fn from(kind: culprit_mssql::focused_recipe::MssqlFocusedRecipeKind) -> Self {
         Self::Mssql(kind)
-    }
-}
-
-impl From<culprit_mssql_portable::capture::MssqlQuestion> for EngineFact {
-    fn from(question: culprit_mssql_portable::capture::MssqlQuestion) -> Self {
-        MssqlFact::SourceQuestion(question).into()
-    }
-}
-
-impl EngineFact {
-    pub(super) fn mssql_secondary_recovery_scope() -> Self {
-        MssqlFact::ReadableSecondaryRecoveryScope.into()
     }
 }
 

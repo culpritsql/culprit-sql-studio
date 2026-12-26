@@ -3,7 +3,7 @@
 use crate::facts::singleton::snapshot_field;
 use culprit_mysql_knowledge::{
     group_replication::MYSQL_GROUP_REPLICATION_SOURCE, native_failures::error_log::MysqlErrorLogSnapshot,
-    session_memory::SessionMemorySnapshot, source_question::MysqlQuestion,
+    session_memory::SessionMemorySnapshot,
 };
 
 use crate::facts::{
@@ -29,18 +29,10 @@ impl EngineFact {
 
 /// Operations that bind the MySQL catalog to the host's authenticated capture and report unions.
 pub(super) trait MysqlRecords: Sized {
-    fn captured_question(&self) -> Option<crate::telemetry::SourceReadQuestion>;
     fn native_schedule(&self) -> Option<(&dyn crate::analysis::jobs::NativeSchedule, bool)>;
 }
 
 impl MysqlRecords for MysqlFact {
-    fn captured_question(&self) -> Option<crate::telemetry::SourceReadQuestion> {
-        match self {
-            Self::MetadataLockContextScope(_) => Some(SourceReadQuestion::Mysql(MysqlQuestion::MetadataLockContext)),
-            _ => None,
-        }
-    }
-
     fn native_schedule(&self) -> Option<(&dyn crate::analysis::jobs::NativeSchedule, bool)> {
         match self {
             Self::ScheduledEvents { snapshot, read_complete } => Some((snapshot.as_ref(), *read_complete)),

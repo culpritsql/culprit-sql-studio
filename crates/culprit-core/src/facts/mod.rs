@@ -464,33 +464,7 @@ impl Snapshot {
 #[cfg(test)]
 mod tests;
 
-impl crate::telemetry::SourceReadQuestion {
-    pub fn snapshot_scope(self, engine: culprit_model::EngineId) -> Option<EngineFact> {
-        use crate::telemetry::SourceReadQuestion;
-        if self.admission_owner().is_some_and(|owner| owner != engine) {
-            return None;
-        }
-        Some(match self {
-            SourceReadQuestion::Mssql(question) => question.into(),
-            SourceReadQuestion::Postgres(question) => question.into(),
-            SourceReadQuestion::ReadableSecondaryRecovery if engine == culprit_portable_roster::engine_ids::MSSQL => {
-                EngineFact::mssql_secondary_recovery_scope()
-            }
-            SourceReadQuestion::ReadableSecondaryRecovery
-                if engine == culprit_portable_roster::engine_ids::POSTGRES =>
-            {
-                EngineFact::postgres_secondary_recovery_scope()
-            }
-            _ => return None,
-        })
-    }
-
-    /// Whether the server may end the request before a question in second place is asked.
-    pub fn is_urgent(self, engine: culprit_model::EngineId) -> bool {
-        self.snapshot_scope(engine).is_some_and(|scope| ask!(recovery, &scope, |fact| fact.is_urgent_question(), false))
-    }
-}
-
+mod questions;
 mod report_projection;
 pub(crate) use report_projection::cleanup_parts;
 
