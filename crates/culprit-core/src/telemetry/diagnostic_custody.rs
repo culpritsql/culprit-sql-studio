@@ -1,9 +1,9 @@
 //! Native diagnostic eligibility and focus are decided against the authenticated original.
 use super::{
     BuiltinCaptureFiles, CollectionDescription, DIAGNOSTIC_CONTROLLER_VERSION, DIAGNOSTICS_SOURCE, DiagnosticFocus,
-    DiagnosticInvestigationIntent, DiagnosticInvestigationLineage, DiagnosticOriginalCondition, DiagnosticSourceKind,
-    Error, FocusedAnalysis, Result, SnapshotDataset, SourceObservation, SourceReadFocus, StateSnapshotDescription,
-    TelemetryRecord, diagnostic_original_source_kind,
+    DiagnosticInvestigationIntent, DiagnosticInvestigationLineage, DiagnosticSourceKind, Error, FocusedAnalysis,
+    Result, SnapshotDataset, SourceObservation, SourceReadFocus, StateSnapshotDescription, TelemetryRecord,
+    diagnostic_original_source_kind,
 };
 use culprit_model::error_detail::OutboxProblem;
 use culprit_model::locate_error;
@@ -145,7 +145,7 @@ pub fn takes_back_incident_rows_only(source: &CollectionDescription) -> bool {
 }
 
 pub fn takes_back(source: &CollectionDescription, row: &TelemetryRecord) -> bool {
-    !takes_back_incident_rows_only(source) || DiagnosticOriginalCondition::from_record(source, row).is_some()
+    !takes_back_incident_rows_only(source) || source.counts_failed_runs(row)
 }
 
 pub fn source_read_retains_rows(

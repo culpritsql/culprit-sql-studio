@@ -55,9 +55,7 @@ impl<'a> HeavyStatementEvidence<'a> {
         recorded: &'a RecordedHour,
     ) -> Result<Self> {
         DiagnosticOriginals::new(source, input, rows)?;
-        let profile = native_spec_for_id(&source.target.engine()).record_profile();
-        let rules = profile.map(MeasurementRules::of).unwrap_or_default();
-        let rows = rows_of_each(source.query_history(), rows, recorded, rules)?;
+        let rows = rows_of_each(source.query_history(), rows, recorded, source.measurement_rules())?;
         if !recorded.is_valid()
             || !source.read_hour_until(&recorded.until)
             || rows.iter().any(|rows| rows.measured.is_empty())
@@ -252,6 +250,17 @@ impl DiagnosticEpisode {
 }
 
 impl CollectionDescription {
+    fn measurement_rules(&self) -> MeasurementRules {
+        let profile = native_spec_for_id(&self.target.engine()).record_profile();
+        profile.map(MeasurementRules::of).unwrap_or_default()
+    }
+
+    /// Whether this row of a query history counts failed runs. The incident about them can still ask a question that
+    /// begins with such a row.
+    pub(in crate::telemetry) fn counts_failed_runs(&self, row: &TelemetryRecord) -> bool {
+        matches!(row, TelemetryRecord::QueryRuntime(runtime) if counts_failures(self.measurement_rules(), runtime))
+    }
+
     /// Whether this row of the capture has the text of one of the measured statements.
     pub(crate) fn defines<'r>(
         &self,
@@ -263,6 +272,10 @@ impl CollectionDescription {
             measured.into_iter().flat_map(counted).any(|point| point.sample().identity == definition.identity);
         Ok(is_known && definition.matches_source(self)?)
     }
+}
+
+fn counts_failures<Pages>(rules: MeasurementRules, runtime: &RuntimeMeasurement<Pages>) -> bool {
+    rules.run_end(&runtime.key.native) == Some(RunEnd::Failed)
 }
 
 /// One record can have the counters of many statements.
@@ -321,8 +334,7 @@ fn rows_of_each<'a>(
         match (row.record, history) {
             (TelemetryRecord::QueryRuntime(runtime), Some(history)) if is_of(history, runtime, recorded)? => {
                 if let Some(query) = &runtime.key.references.query {
-                    let has_failed = rules.run_end(&runtime.key.native) == Some(RunEnd::Failed);
-                    let failed = has_failed.then(|| runtime.executions.get() as f64);
+                    let failed = counts_failures(rules, runtime).then(|| runtime.executions.get() as f64);
                     let (row, amount) = (row.reference, time(runtime));
                     let measured = MeasuredRow { place: 0, amount, failed, row, counted: None };
                     add(&query.native.id, &query.native.qualifiers, measured);
