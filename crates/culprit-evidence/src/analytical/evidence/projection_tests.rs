@@ -47,6 +47,7 @@ fn captured_point() -> EvidenceCapture<FixtureDomain> {
             proof_bytes: 297,
             recovery_objects: 1,
             recovery_bytes: 647,
+            root: None,
         },
     }
 }

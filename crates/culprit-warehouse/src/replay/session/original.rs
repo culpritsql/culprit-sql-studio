@@ -1,8 +1,8 @@
-//! The existing one-root/index/manifest loader and metadata allowance. Absence is a value ONLY after a valid root.
+//! The existing root/index/manifest loader and metadata allowance. Absence is a value ONLY after a valid root.
 use super::{
     ArchiveDomain, CollectedEvidenceMetrics, CommittedRange, DeliveryProblem, DiagnosticCaptureRef,
     EvidenceCaptureMetadata, EvidenceReadBudget, EvidenceService, Future, MetadataAccounting, ReadFence, Result,
-    SessionUsage, TypedRecoveryReader, capacity, ranges::KnownRanges,
+    SessionUsage, TypedRecoveryReader, archive::KnownArchive, capacity,
 };
 use culprit_evidence::analytical::evidence::intact;
 use culprit_protocol::EvidenceGapReason;
@@ -35,21 +35,14 @@ pub(super) struct OriginalRead<'a, D: ArchiveDomain> {
 }
 impl<'a, D: ArchiveDomain> OriginalRead<'a, D> {
     pub(super) async fn open(
-        service: &'a EvidenceService<D>,
+        archive: &KnownArchive<'a, D>,
         range_id: &str,
-        ranges: &KnownRanges<D>,
         budget: EvidenceReadBudget,
         fence: ReadFence,
     ) -> Result<Self> {
-        let accounting = MetadataAccounting::new(
-            service.recovery.clone(),
-            budget.max_queries,
-            budget.max_proof_bytes,
-            fence.clone(),
-        );
         // A missing or damaged root, transport and permission failures remain errors: nothing of this store can be read.
-        let recovery = TypedRecoveryReader::open(accounting.clone(), service.contract.clone()).await?;
-        let original = match intact(ranges.open(&recovery, range_id).await) {
+        let (recovery, accounting) = archive.open(budget, &fence).await?;
+        let original = match intact(archive.range(&recovery, range_id).await) {
             Ok(Some(range)) => Original::Committed(range),
             Ok(None) => Original::Damaged,
             Err(error) if error.detail == Some(culprit_model::ErrorDetail::Delivery(DeliveryProblem::NotReady)) => {
@@ -58,7 +51,7 @@ impl<'a, D: ArchiveDomain> OriginalRead<'a, D> {
             Err(error) => return Err(error),
         };
         fence.check()?;
-        Ok(Self { service, recovery, original, accounting, budget, fence })
+        Ok(Self { service: archive.service, recovery, original, accounting, budget, fence })
     }
     /// What was read, in the words of the original manifest, or why nothing of this capture can be read.
     pub(super) fn source(&self) -> std::result::Result<&D::Source, EvidenceGapReason> {

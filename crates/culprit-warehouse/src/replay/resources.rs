@@ -1,7 +1,7 @@
 //! List authenticated published observations without a source database, native factory or current identity.
 use super::{
     ArchiveDomain, EvidenceService, EvidenceSession,
-    session::{MetadataAccounting, ReadFence, SessionUsage},
+    session::{KnownArchive, ReadFence, SessionUsage},
     target,
 };
 use culprit_evidence::analytical::evidence::EvidenceReadBudget;
@@ -18,7 +18,6 @@ use culprit_evidence::delivery::recovery::RecoveryRead;
 use culprit_evidence::delivery::recovery::reopen;
 use culprit_evidence::{
     analytical::{evidence::EvidenceCaptureMetadata, publication::PublishedSource},
-    delivery::object_store::TypedRecoveryReader,
     reader_contract::archive::ArchiveSource,
 };
 use culprit_model::{ErrorDetail, ObservationBounds, Result, UtcInstant, error_detail::DeliveryProblem};
@@ -41,16 +40,11 @@ impl<D: ArchiveDomain> EvidenceService<D> {
 }
 impl<'a, D: ArchiveDomain> EvidenceSession<'a, D> {
     pub(super) async fn validate_resource_selector(&mut self, selector: &PublishedResourceSelector) -> Result<()> {
+        let archive = self.archive();
         self.perform(
             |_| selector.validate(),
             |service, budget, fence| async move {
-                let accounting = MetadataAccounting::new(
-                    service.recovery.clone(),
-                    budget.max_queries,
-                    budget.max_proof_bytes,
-                    fence.clone(),
-                );
-                let recovery = TypedRecoveryReader::<D>::open(accounting.clone(), service.contract.clone()).await?;
+                let (recovery, accounting) = archive.open(budget, &fence).await?;
                 if resource_namespace_id(&service.contract, recovery.id())? != selector.namespace_id {
                     return Err(DeliveryProblem::DestinationChanged.error());
                 }
@@ -77,13 +71,14 @@ impl<'a, D: ArchiveDomain> EvidenceSession<'a, D> {
         clock: PublishedResourceClock,
         content: PublishedResourceContent,
     ) -> Result<SelectedPublications<D>> {
+        let archive = self.archive();
         self.perform(
             |budget| {
                 request.validate()?;
                 budget.validate()
             },
-            |service, budget, fence| async move {
-                discover(service, request, database, clock, content, budget, fence).await
+            |_, budget, fence| async move {
+                discover(&archive, request, database, clock, content, budget, fence).await
             },
         )
         .await
@@ -137,16 +132,11 @@ impl<'a, D: ArchiveDomain> EvidenceSession<'a, D> {
     where
         Asking: Future<Output = Result<(T, SessionUsage)>>,
     {
+        let archive = self.archive();
         self.perform(
             |budget| budget.validate(),
             |service, budget, fence| async move {
-                let accounting = MetadataAccounting::new(
-                    service.recovery.clone(),
-                    budget.max_queries,
-                    budget.max_proof_bytes,
-                    fence.clone(),
-                );
-                let recovery = TypedRecoveryReader::<D>::open(accounting.clone(), service.contract.clone()).await?;
+                let (recovery, accounting) = archive.open(budget, &fence).await?;
                 let query = PublishedResourceQuery {
                     selection,
                     recovery_store_id: recovery.id().into(),
@@ -183,7 +173,7 @@ pub(super) struct SelectedPublications<D: ArchiveDomain> {
     pub(super) damaged: DamagedRowSet,
 }
 async fn discover<D: ArchiveDomain>(
-    service: &EvidenceService<D>,
+    archive: &KnownArchive<'_, D>,
     selection: &PublishedResourceRequest,
     database: Option<IncidentDatabaseSelector>,
     clock: PublishedResourceClock,
@@ -191,10 +181,9 @@ async fn discover<D: ArchiveDomain>(
     budget: EvidenceReadBudget,
     fence: ReadFence,
 ) -> Result<(SelectedPublications<D>, SessionUsage)> {
-    let accounting =
-        MetadataAccounting::new(service.recovery.clone(), budget.max_queries, budget.max_proof_bytes, fence.clone());
+    let service = archive.service;
     // The actual namespace is learned from its bounded authoritative root, never a config label or candidate row.
-    let recovery = TypedRecoveryReader::<D>::open(accounting.clone(), service.contract.clone()).await?;
+    let (recovery, accounting) = archive.open(budget, &fence).await?;
     let request = PublishedResourceQuery {
         selection: selection.clone(),
         recovery_store_id: recovery.id().into(),
@@ -264,7 +253,7 @@ async fn discover<D: ArchiveDomain>(
         discovery_complete: gaps.is_empty(),
         gaps,
         candidate_rows: usage.candidate_rows,
-        archive_work: usage.metrics.clone(),
+        archive_work: CollectedEvidenceMetrics { root: archive.root(), ..usage.metrics.clone() },
         recovery_metadata_reads: metadata_work.reads,
     };
     let selection_key = request.key(&service.contract)?;

@@ -3,6 +3,7 @@
 
 use super::*;
 use crate::evidence::NamedWindowQuery;
+use culprit_evidence::delivery::object_store::state::ROOT_KEY;
 use culprit_protocol::{CollectedEvidenceMetrics, CollectionTarget, TelemetryStream, derived_diagnosis::RankedAnswer};
 
 const DATABASES: u32 = 50;
@@ -120,6 +121,46 @@ async fn one_database_of_fifty_costs_the_same_when_the_archive_is_twice_as_large
     assert_eq!((small.queries, small.selected_rows, small_rows), (large.queries, large.selected_rows, large_rows));
     assert_eq!(small.proof_bytes, large.proof_bytes);
     assert!(small.queries <= 16, "{small:?}");
+}
+
+/// So many captures wait for their first diagnosis, all of them newer than what is published. Returns the size of the root.
+fn let_captures_wait(fixture: &Fixture, captures: u64) -> u64 {
+    fixture.objects.rewrite(ROOT_KEY, |root| {
+        let first = root["head"]["order"].as_u64().unwrap() + 1;
+        let waiting = (first..first + captures).map(|order| {
+            let range_id = culprit_model::plan::digest(&order.to_le_bytes());
+            (order.to_string(), serde_json::json!(range_id))
+        });
+        root["pending"]["undiagnosed"] = serde_json::Value::Object(waiting.collect());
+        root["head"]["order"] = (first + captures).into();
+        root["indexed_order"] = (first + captures - 1).into();
+    })
+}
+
+#[tokio::test]
+async fn what_waits_in_the_archive_costs_an_answer_once_however_many_captures_it_opens() {
+    let (fixture, request) = fleet(4).await;
+    let before = named(&fixture, ASKED, &request).await.unwrap();
+    let bytes = let_captures_wait(&fixture, 20_000);
+    let max_proof_bytes = EvidenceReadBudget::default().max_proof_bytes;
+    assert!(
+        bytes < max_proof_bytes && 4 * bytes > max_proof_bytes,
+        "paid for each original, it would use up the limit"
+    );
+    fixture.objects.reads.lock().unwrap().clear();
+    let report = named(&fixture, ASKED, &request).await.unwrap();
+    assert!(report.next.is_none() && report.discovery_complete, "{:?}", report.gaps);
+    let said = |report: &WarehouseWindowReport| serde_json::to_value((&report.answers, &report.published)).unwrap();
+    assert_eq!(said(&report), said(&before));
+
+    let [root, small] = [&report, &before].map(|report| report.archive_work.root.clone().unwrap());
+    assert_eq!(root.bytes, bytes);
+    assert_eq!(report.archive_work.proof_bytes - before.archive_work.proof_bytes, bytes - small.bytes);
+    assert!(culprit_model::parse_utc_instant(&root.at).is_ok(), "the answer says as of when it knows the archive");
+    let reads = fixture.objects.reads.lock().unwrap();
+    let [roots, manifests] =
+        [ROOT_KEY, "manifests/"].map(|key| reads.iter().filter(|read| read.starts_with(key)).count());
+    assert!(roots == 1 && manifests > 1, "{roots} roots for {manifests} originals");
 }
 
 #[tokio::test]

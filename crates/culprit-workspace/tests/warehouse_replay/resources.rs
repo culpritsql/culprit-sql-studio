@@ -32,7 +32,7 @@ use std::{
     collections::BTreeMap,
     sync::{
         Arc, Mutex,
-        atomic::{AtomicUsize, Ordering},
+        atomic::{AtomicBool, AtomicUsize, Ordering},
     },
     time::Duration,
 };
@@ -556,27 +556,22 @@ async fn all_existing_session_read_routes_charge_metadata_before_publication_or_
         assert!(session.read_metadata(&manifest.range_id).await.is_err());
     }
     assert_eq!(archive.store.requests.load(Ordering::SeqCst), 0);
-    let (root, read_bytes) = {
+    let read_bytes = {
         let stored = archive.objects.objects.lock().unwrap();
-        let root = stored["recovery.json"].len() as u64;
-        let read = 2 * root
+        stored["recovery.json"].len() as u64
             + stored[&format!("ranges/{}.json", manifest.range_id)].len() as u64
-            + stored[&format!("manifests/{}.json", manifest.digest().unwrap())].len() as u64;
-        (root, read)
+            + stored[&format!("manifests/{}.json", manifest.digest().unwrap())].len() as u64
     };
-    // The manifest never changes, so the same action opens it once. The namespace is asked about again for each read, and
-    // something has to be left for the read itself.
-    for (max_proof_bytes, reads) in [(read_bytes + root + 1, 2), (read_bytes + root, 1)] {
+    // The same action reads the root and the manifest once, and something has to be left for each read itself.
+    for (max_proof_bytes, reads) in [(read_bytes + 1, 2), (read_bytes, 0)] {
         archive.store.requests.store(0, Ordering::SeqCst);
         let budget = EvidenceReadBudget { max_proof_bytes, ..Default::default() };
         let mut session = archive.service.session(budget, &cancellation).unwrap();
-        assert!(session.read_metadata(&manifest.range_id).await.unwrap().is_read_complete());
-        assert_eq!(session.read_metadata(&manifest.range_id).await.is_ok(), reads == 2);
-        assert_eq!(
-            archive.store.requests.load(Ordering::SeqCst),
-            reads,
-            "second metadata read cannot spend the first read's proof bytes again"
-        );
+        for _ in 0..2 {
+            let read = session.read_metadata(&manifest.range_id).await;
+            assert_eq!(read.is_ok_and(|metadata| metadata.is_read_complete()), reads == 2);
+        }
+        assert_eq!(archive.store.requests.load(Ordering::SeqCst), reads, "what is used up is asked for nothing more");
     }
 }
 
@@ -593,20 +588,21 @@ async fn rounded_search_clock_cannot_admit_an_outside_original_or_return_its_dat
     assert!(!result.discovery_complete);
     assert_eq!(archive.store.requests.load(Ordering::SeqCst), 1);
 }
-struct ChangedNamespace {
+/// Somebody deletes the archive and begins another one with the same ranges, after an answer has read the root.
+struct ReplacedArchive {
     objects: Arc<Blobs>,
-    roots: AtomicUsize,
+    replaced: AtomicBool,
 }
 #[async_trait::async_trait]
-impl ObjectReadTransport for ChangedNamespace {
+impl ObjectReadTransport for ReplacedArchive {
     async fn get(&self, key: &str) -> Result<Option<ObjectRead>> {
-        if key == "recovery.json" && self.roots.fetch_add(1, Ordering::SeqCst) == 1 {
+        if key.starts_with("ranges/") && !self.replaced.swap(true, Ordering::SeqCst) {
             let mut stored = self.objects.objects.lock().unwrap();
             let mut root: Root = serde_json::from_slice(&stored["recovery.json"]).unwrap();
-            root.store_id = digest(b"different namespace after discovery");
-            if let Some(head) = &mut root.head {
-                head.store_id = root.store_id.clone();
-            }
+            root.store_id = digest(b"another archive");
+            let head = root.head.as_mut().unwrap();
+            head.store_id.clone_from(&root.store_id);
+            stored.insert(head.range_key(), serde_json::to_vec(head).unwrap());
             root.validate(&root.contract).unwrap();
             stored.insert("recovery.json".into(), serde_json::to_vec(&root).unwrap());
         }
@@ -614,19 +610,16 @@ impl ObjectReadTransport for ChangedNamespace {
     }
 }
 #[tokio::test]
-async fn namespace_changed_between_candidate_discovery_and_reopening_original_is_refused() {
+async fn nothing_of_an_archive_that_took_the_place_of_the_one_being_read_is_shown() {
     let mut archive = Archive::single().await;
-    archive.service.replace_test_recovery(Arc::new(ChangedNamespace {
+    archive.service.replace_test_recovery(Arc::new(ReplacedArchive {
         objects: archive.objects.clone(),
-        roots: AtomicUsize::new(0),
+        replaced: AtomicBool::new(false),
     }));
-    let error = archive.read().await.unwrap_err();
-    assert_eq!(error.detail, Some(ErrorDetail::Delivery(DeliveryProblem::Integrity)));
-    assert_eq!(
-        archive.store.requests.load(Ordering::SeqCst),
-        1,
-        "raced namespace cannot reach public source projection"
-    );
+    let report = archive.read().await.unwrap();
+    assert!(report.resources.is_empty() && !report.discovery_complete);
+    assert!(matches!(report.gaps.as_slice(), [PublishedResourceGap::DamagedRows { .. }]), "{:?}", report.gaps);
+    assert_eq!(archive.store.requests.load(Ordering::SeqCst), 1, "its rows aren't even asked for");
 }
 
 async fn named_archive(cases: Vec<(CollectionDescription, Vec<TelemetryRecord>)>) -> Archive {

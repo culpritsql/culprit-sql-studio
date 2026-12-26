@@ -54,6 +54,25 @@ pub fn original_groups_key(list: &str) -> String {
     format!("original-groups/{list}.json")
 }
 
+fn require_committed(head: Option<&CommitIndex>, index: &CommitIndex) -> Result<()> {
+    if head.is_none_or(|head| index.order > head.order) {
+        return Err(locate_error!(integrity(), "evidence.commit_index.head_order"));
+    }
+    Ok(())
+}
+/// The commit of a range, given the newest commit and the index that is saved for the range. The newest commit may still
+/// lack its own.
+pub(super) fn committed(
+    head: Option<&CommitIndex>,
+    range_id: &str,
+    saved: Option<CommitIndex>,
+) -> Result<Option<CommitIndex>> {
+    match saved {
+        Some(index) => require_committed(head, &index).map(|()| Some(index)),
+        None => Ok(head.filter(|head| head.range_id == range_id).cloned()),
+    }
+}
+
 #[derive(Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
 pub struct Root {
@@ -144,17 +163,11 @@ impl Root {
         Ok(())
     }
     pub fn require_committed(&self, index: &CommitIndex) -> Result<()> {
-        if self.head.as_ref().is_none_or(|head| index.order > head.order) {
-            return Err(locate_error!(integrity(), "evidence.commit_index.head_order"));
-        }
-        Ok(())
+        require_committed(self.head.as_ref(), index)
     }
-    /// The commit of a range, given the index that is saved for it. The newest commit may still lack its own.
+    /// The commit of a range, given the index that is saved for it.
     pub fn committed(&self, range_id: &str, saved: Option<CommitIndex>) -> Result<Option<CommitIndex>> {
-        match saved {
-            Some(index) => self.require_committed(&index).map(|()| Some(index)),
-            None => Ok(self.head.as_ref().filter(|head| head.range_id == range_id).cloned()),
-        }
+        committed(self.head.as_ref(), range_id, saved)
     }
     pub fn head_id(&self) -> Option<&str> {
         self.head.as_ref().map(|head| head.range_id.as_str())

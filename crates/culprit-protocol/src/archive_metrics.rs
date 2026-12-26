@@ -50,6 +50,19 @@ pub struct CollectedEvidenceMetrics {
     pub proof_bytes: u64,
     pub recovery_objects: u32,
     pub recovery_bytes: u64,
+    /// `None` if the answer never asked the archive which captures it has.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    #[ts(optional)]
+    pub root: Option<ArchiveRootRead>,
+}
+
+/// The object that says what the archive has. An answer reads it once and keeps to it, and `proof_bytes` has it once.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, TS, culprit_model::EngineOwners)]
+#[engine_owners(api = culprit_model, id = culprit_model::EngineId)]
+pub struct ArchiveRootRead {
+    /// A capture that the archive got later can be missing in the answer.
+    pub at: String,
+    pub bytes: u64,
 }
 
 /// Rows of the archive that aren't what was published. A list shows all others and says how many these are.

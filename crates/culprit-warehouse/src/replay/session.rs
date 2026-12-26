@@ -1,7 +1,8 @@
+mod archive;
 mod metadata;
 mod original;
-mod ranges;
 use super::{ArchiveDomain, EvidenceRequest, EvidenceService, capacity};
+pub(super) use archive::KnownArchive;
 use culprit_evidence::analytical::evidence::CollectedEvidenceMetrics;
 use culprit_evidence::analytical::evidence::EvidenceFamily;
 use culprit_evidence::analytical::evidence::EvidenceReadBudget;
@@ -21,7 +22,6 @@ pub(super) use metadata::MetadataAccounting;
 pub use original::EvidenceMetadataLookup;
 use original::OriginalRead;
 pub(super) use original::metadata_reference;
-use ranges::KnownRanges;
 use std::{future::Future, sync::Arc, time::Duration};
 use tokio::time::Instant;
 use tokio_util::sync::CancellationToken;
@@ -51,7 +51,7 @@ pub struct EvidenceSession<'a, D: ArchiveDomain> {
     deadline: Instant,
     allowance: EvidenceReadBudget,
     remaining: Option<EvidenceReadBudget>,
-    ranges: Arc<KnownRanges<D>>,
+    archive: Arc<KnownArchive<'a, D>>,
     metrics: CollectedEvidenceMetrics,
     permit: Option<EvidenceReadPermit>,
 }
@@ -71,7 +71,7 @@ impl<'a, D: ArchiveDomain> EvidenceSession<'a, D> {
             deadline: now + time,
             allowance: budget,
             remaining: Some(budget),
-            ranges: Arc::default(),
+            archive: Arc::new(KnownArchive::new(service)),
             metrics: CollectedEvidenceMetrics::default(),
             permit: None,
         })
@@ -113,6 +113,11 @@ impl<'a, D: ArchiveDomain> EvidenceSession<'a, D> {
             || is_low(left.max_rows.into(), all.max_rows.into())
             || is_low(left.max_bytes, all.max_bytes)
             || is_low(left.max_proof_bytes, all.max_proof_bytes)
+    }
+
+    /// Every read of this action opens it here.
+    pub(super) fn archive(&self) -> Arc<KnownArchive<'a, D>> {
+        self.archive.clone()
     }
 
     pub(super) fn roster(&self) -> &Roster {
@@ -231,11 +236,11 @@ impl<'a, D: ArchiveDomain> EvidenceSession<'a, D> {
         reference: &DiagnosticCaptureRef,
     ) -> Result<EvidenceMetadataLookup<D>> {
         let range_id = range_id_for(&self.service.contract, &reference.capture)?;
-        let ranges = self.ranges.clone();
+        let archive = self.archive.clone();
         self.perform(
             |_| if reference.can_be_opened() { Ok(()) } else { Err(DeliveryProblem::InvalidContract.error()) },
             |service, budget, fence| async move {
-                OriginalRead::open(service, &range_id, &ranges, budget, fence).await?.metadata(reference).await
+                OriginalRead::open(&archive, &range_id, budget, fence).await?.metadata(reference).await
             },
         )
         .await
@@ -248,14 +253,14 @@ impl<'a, D: ArchiveDomain> EvidenceSession<'a, D> {
         range_id: &str,
         choose: impl FnOnce(&D::Source) -> Result<Vec<EvidenceFamily>>,
     ) -> Result<NamedCapture<D>> {
-        let ranges = self.ranges.clone();
+        let archive = self.archive.clone();
         self.perform(
             |budget| match valid_digest(range_id) {
                 true => budget.validate(),
                 false => Err(DeliveryProblem::InvalidContract.error()),
             },
             |service, budget, fence| async move {
-                let original = OriginalRead::open(service, range_id, &ranges, budget, fence).await?;
+                let original = OriginalRead::open(&archive, range_id, budget, fence).await?;
                 let source = match original.source() {
                     Ok(source) => source,
                     Err(reason) => return Ok((NamedCapture::Missing(reason), original.usage()?)),
@@ -313,7 +318,7 @@ impl<'a, D: ArchiveDomain> EvidenceSession<'a, D> {
         F: FnOnce(&'a EvidenceService<D>, CommittedRange<D>, TypedRecoveryReader<D>, EvidenceReadBudget) -> Reading,
         Reading: Future<Output = Result<(T, CollectedEvidenceMetrics)>>,
     {
-        let ranges = self.ranges.clone();
+        let archive = self.archive.clone();
         self.perform(
             |budget| {
                 if !valid_digest(range_id) {
@@ -322,7 +327,7 @@ impl<'a, D: ArchiveDomain> EvidenceSession<'a, D> {
                 validate(budget)
             },
             |service, budget, fence| async move {
-                OriginalRead::open(service, range_id, &ranges, budget, fence).await?.read(read).await
+                OriginalRead::open(&archive, range_id, budget, fence).await?.read(read).await
             },
         )
         .await
@@ -362,6 +367,7 @@ impl<'a, D: ArchiveDomain> EvidenceSession<'a, D> {
         }
         let remaining = used.remaining(budget)?;
         add_metrics(&mut self.metrics, &used.metrics)?;
+        self.metrics.root = self.archive.root();
         self.remaining = Some(remaining);
         Ok(result)
     }

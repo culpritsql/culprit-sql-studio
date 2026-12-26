@@ -97,7 +97,10 @@ async fn warehouse_queries_complete_responses_and_projection_proofs_share_one_ac
     assert!(used.proof_bytes > captured.metrics().proof_bytes, "the action also pays authenticated metadata reads");
     calibration.read(&fixture.request.range_id, &fixture.request.families).await.unwrap();
     let twice = calibration.completed_metrics().clone();
-    assert!(twice.proof_bytes < used.proof_bytes * 2, "one action opens the manifest of a range only once");
+    assert!(
+        twice.proof_bytes < used.proof_bytes * 2,
+        "one action opens the root and the manifest of a range only once"
+    );
     let largest_row = u64::from(fixture.largest_row_response_bytes);
     assert!(largest_row > 0);
     let original_history = fixture.objects.snapshot();

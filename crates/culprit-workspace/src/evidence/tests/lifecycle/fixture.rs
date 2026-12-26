@@ -55,6 +55,15 @@ impl Objects {
     pub(in crate::evidence::tests) fn snapshot(&self) -> BTreeMap<String, (Vec<u8>, String)> {
         self.entries.lock().unwrap().clone()
     }
+    /// Rewrites one object as a collector that did more would have written it. Returns its new size.
+    pub(in crate::evidence::tests) fn rewrite(&self, key: &str, change: impl FnOnce(&mut serde_json::Value)) -> u64 {
+        let mut entries = self.entries.lock().unwrap();
+        let (bytes, _) = entries.get_mut(key).unwrap();
+        let mut value = serde_json::from_slice(bytes).unwrap();
+        change(&mut value);
+        *bytes = serde_json::to_vec(&value).unwrap();
+        bytes.len() as u64
+    }
     pub(in crate::evidence::tests) fn remove_proofs(&self) {
         self.entries.lock().unwrap().retain(|key, _| !key.starts_with("validation/"));
     }
@@ -575,13 +584,12 @@ impl Fixture {
         range
     }
     /// As it is once every capture is published and has its diagnosis. The archive's root lists those that still wait,
-    /// and each original that is read opens the root.
+    /// and an answer reads the root.
     pub(in crate::evidence::tests) fn settle(&self) {
-        let mut entries = self.objects.entries.lock().unwrap();
-        let (bytes, _) = entries.get_mut(culprit_evidence::delivery::object_store::state::ROOT_KEY).unwrap();
-        let mut root: Value = serde_json::from_slice(bytes).unwrap();
-        root["pending"] = serde_json::to_value(culprit_evidence::delivery::pending::PendingRanges::default()).unwrap();
-        *bytes = serde_json::to_vec(&root).unwrap();
+        use culprit_evidence::delivery::{object_store::state::ROOT_KEY, pending::PendingRanges};
+        self.objects.rewrite(ROOT_KEY, |root| {
+            root["pending"] = serde_json::to_value(PendingRanges::default()).unwrap();
+        });
     }
     pub(in crate::evidence::tests) fn rows_for(
         &self,

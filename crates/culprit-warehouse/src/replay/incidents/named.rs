@@ -4,18 +4,12 @@ use super::{
     EvidenceSession, IncidentDatabaseSelector, IncidentReport, IncidentRequest, PublishedResourceSelector,
     PublishedSource as _, Result, around_clock, complete_resource, invalid, t,
 };
-use crate::replay::{
-    session::{MetadataAccounting, SessionUsage},
-    target,
-};
+use crate::replay::{session::SessionUsage, target};
 use culprit_evidence::{
     analytical::evidence::{
         CollectedEvidenceMetrics, FleetResourceQuery, intact, matches_resource_hint, resource_namespace_id,
     },
-    delivery::{
-        object_store::TypedRecoveryReader,
-        recovery::{RecoveryRead as _, reopen},
-    },
+    delivery::recovery::{RecoveryRead as _, reopen},
 };
 use culprit_protocol::WarehouseFleetRequest;
 
@@ -82,17 +76,12 @@ async fn databases_called<D: ArchiveDomain>(
     knows: bool,
     as_of: &str,
 ) -> Result<(Vec<PublishedResourceSelector>, bool)> {
+    let archive = session.archive();
     session
         .perform(
             |budget| budget.validate(),
             |service, budget, fence| async move {
-                let accounting = MetadataAccounting::new(
-                    service.recovery.clone(),
-                    budget.max_queries,
-                    budget.max_proof_bytes,
-                    fence.clone(),
-                );
-                let recovery = TypedRecoveryReader::<D>::open(accounting.clone(), service.contract.clone()).await?;
+                let (recovery, accounting) = archive.open(budget, &fence).await?;
                 let namespace_id = resource_namespace_id(&service.contract, recovery.id())?;
                 let mut query = FleetResourceQuery {
                     selection: WarehouseFleetRequest { as_of: as_of.into(), ..Default::default() },

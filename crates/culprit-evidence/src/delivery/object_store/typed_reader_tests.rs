@@ -1,18 +1,27 @@
 use super::{
-    TypedRecoveryReader,
-    state::CommitIndex,
+    KnownRoot, TypedRecoveryReader,
+    state::{CommitIndex, ROOT_KEY, Root},
     transport::{ObjectRead, ObjectReadTransport},
 };
 use crate::delivery::{
     contract::Contract,
     evidence::{StreamAdvance, range_id_for},
     range::{RangeDomain, RangeManifest},
-    recovery::{CommittedRange, RangeProof},
+    recovery::{CommittedRange, RangeProof, RecoveryRead as _},
 };
 use async_trait::async_trait;
-use culprit_model::{CaptureIdentity, CaptureRevision, Result, plan::digest};
+use culprit_model::{
+    CaptureIdentity, CaptureRevision, ErrorDetail, Result, error_detail::DeliveryProblem, plan::digest,
+};
 use culprit_protocol::{CapturedRange, ReferenceCoverage, TelemetryRange, TelemetryStream};
-use std::{io::Cursor, sync::Arc};
+use std::{
+    collections::BTreeMap,
+    io::Cursor,
+    sync::{
+        Arc, Mutex,
+        atomic::{AtomicUsize, Ordering},
+    },
+};
 
 #[derive(Clone, Debug, PartialEq)]
 struct TestDomain;
@@ -71,14 +80,17 @@ impl ObjectReadTransport for ManifestObject {
     }
 }
 
-#[tokio::test]
-async fn typed_recovery_authenticates_the_manifest_bytes_before_decoding() {
-    let contract = Contract::new("pipeline".into(), "shard".into(), "store".into(), "0".repeat(64)).unwrap();
+fn contract() -> Contract {
+    Contract::new("pipeline".into(), "shard".into(), "store".into(), "0".repeat(64)).unwrap()
+}
+
+fn range(contract: Contract, sequence: u64) -> RangeManifest<TestDomain> {
+    let sequence = sequence.to_string();
     let capture = CaptureIdentity {
         observation_id: "observation".into(),
-        revision: Some(CaptureRevision { outbox_id: "outbox".into(), owner_epoch: "1".into(), sequence: "2".into() }),
+        revision: Some(CaptureRevision { outbox_id: "outbox".into(), owner_epoch: "1".into(), sequence }),
     };
-    let range = RangeManifest::<TestDomain> {
+    RangeManifest {
         range_id: range_id_for(&contract, &capture).unwrap(),
         capture_manifest_sha256: "1".repeat(64),
         capture,
@@ -93,7 +105,12 @@ async fn typed_recovery_authenticates_the_manifest_bytes_before_decoding() {
         read_metrics: None,
         batches: Vec::new(),
         advances: Vec::new(),
-    };
+    }
+}
+
+#[tokio::test]
+async fn typed_recovery_authenticates_the_manifest_bytes_before_decoding() {
+    let range = range(contract(), 2);
     let wire = serde_json::to_vec(&range).unwrap();
     let mut index = CommitIndex {
         store_id: "2".repeat(64),
@@ -139,4 +156,96 @@ async fn typed_recovery_authenticates_the_manifest_bytes_before_decoding() {
         error.detail,
         Some(culprit_model::ErrorDetail::Delivery(culprit_model::error_detail::DeliveryProblem::UnsupportedSchema))
     );
+}
+
+/// An archive that commits one range after the other, and counts how often somebody asks for its root.
+struct Growing {
+    objects: Mutex<BTreeMap<String, Vec<u8>>>,
+    roots: AtomicUsize,
+}
+
+#[async_trait]
+impl ObjectReadTransport for Growing {
+    async fn get(&self, key: &str) -> Result<Option<ObjectRead>> {
+        self.roots.fetch_add(usize::from(key == ROOT_KEY), Ordering::SeqCst);
+        Ok(self.objects.lock().unwrap().get(key).cloned().map(|bytes| ObjectRead {
+            etag: "etag".into(),
+            bytes: bytes.len() as u64,
+            body: Box::pin(Cursor::new(bytes)),
+        }))
+    }
+}
+
+impl Growing {
+    fn new() -> Arc<Self> {
+        let mut root = Root::new(contract()).unwrap();
+        (root.epoch, root.token) = (1, Some("owner".into()));
+        let root = serde_json::to_vec(&root).unwrap();
+        Arc::new(Self { objects: Mutex::new([(ROOT_KEY.to_owned(), root)].into()), roots: AtomicUsize::new(0) })
+    }
+
+    /// The index of a range is there from now on, and the root says so if `is_committed`.
+    fn add(&self, order: u64, is_committed: bool) -> String {
+        let mut objects = self.objects.lock().unwrap();
+        let mut root = serde_json::from_slice::<Root>(&objects[ROOT_KEY]).unwrap();
+        let range = range(contract(), order);
+        let index = CommitIndex {
+            store_id: root.store_id.clone(),
+            order,
+            range_id: range.range_id.clone(),
+            manifest_digest: range.digest().unwrap(),
+            high_sequence: order,
+            previous: (order > 1).then(|| "3".repeat(64)),
+        };
+        objects.insert(index.manifest_key(), serde_json::to_vec(&range).unwrap());
+        objects.insert(index.range_key(), serde_json::to_vec(&index).unwrap());
+        if is_committed {
+            (root.indexed_order, root.high_sequence, root.head) = (order, order, Some(index));
+            objects.insert(ROOT_KEY.into(), serde_json::to_vec(&root).unwrap());
+        }
+        range.range_id
+    }
+}
+
+#[tokio::test]
+async fn an_answer_reads_the_root_once_and_again_only_for_a_range_that_is_newer() {
+    let archive = Growing::new();
+    let first = archive.add(1, true);
+    let known = Arc::new(KnownRoot::default());
+    let open = || TypedRecoveryReader::<TestDomain>::open_known(archive.clone(), contract(), known.clone());
+    let roots = || archive.roots.load(Ordering::SeqCst);
+    assert!(known.last_read().is_none());
+    for _ in 0..3 {
+        assert_eq!(open().await.unwrap().load(&first).await.unwrap().range_id, first);
+    }
+    let asked_once = known.last_read().unwrap();
+    assert_eq!((roots(), asked_once.bytes), (1, archive.objects.lock().unwrap()[ROOT_KEY].len() as u64));
+
+    let second = archive.add(2, true);
+    let reader = open().await.unwrap();
+    assert_eq!(reader.load(&first).await.unwrap().range_id, first);
+    assert_eq!(roots(), 1, "what a root confirms stays confirmed");
+    assert_eq!(reader.load(&second).await.unwrap().range_id, second, "it was committed while the answer was made");
+    assert_eq!(reader.load(&first).await.unwrap().range_id, first);
+    assert_eq!(roots(), 2);
+    assert!(
+        culprit_model::parse_utc_instant(&known.last_read().unwrap().at).unwrap()
+            >= culprit_model::parse_utc_instant(&asked_once.at).unwrap()
+    );
+
+    let nowhere = range(contract(), 3).range_id;
+    let missing = reader.load(&nowhere).await.unwrap_err();
+    assert_eq!(missing.detail, Some(ErrorDetail::Delivery(DeliveryProblem::NotReady)));
+    assert_eq!(roots(), 2, "a range without an index costs no root");
+
+    let never_committed = archive.add(9, false);
+    let refused = reader.load(&never_committed).await.unwrap_err();
+    assert_eq!(refused.diagnostic().and_then(|d| d.locator_in_test()), Some("evidence.commit_index.head_order"));
+
+    let always_newest = TypedRecoveryReader::<TestDomain>::open(archive.clone(), contract()).await.unwrap();
+    let before = roots();
+    for _ in 0..2 {
+        always_newest.load(&first).await.unwrap();
+    }
+    assert_eq!(roots(), before + 2, "a collector asks for each range in the root of that moment");
 }

@@ -4,7 +4,8 @@ use culprit_evidence::delivery::object_store::transport::{ObjectRead, ObjectRead
 use culprit_model::{Error, Result, error_detail::DeliveryProblem};
 use std::sync::{Arc, Mutex};
 
-/// An ordinary authenticated metadata read uses open/root/index/manifest, before its warehouse proof query.
+/// A range takes an index and a manifest before its warehouse proof query. The first one of an answer takes the root as
+/// well, and one that is newer than this root takes it again.
 const METADATA_READS_PER_QUERY: u32 = 4;
 #[derive(Clone, Copy, Default)]
 pub(in crate::replay) struct MetadataWork {

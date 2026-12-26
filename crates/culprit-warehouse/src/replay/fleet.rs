@@ -2,7 +2,7 @@
 use super::{
     ArchiveDomain, EvidenceReadPermit, EvidenceService, EvidenceSession, capacity, integrity as invalid,
     resources::native_bounds,
-    session::{MetadataAccounting, ReadFence, SessionUsage},
+    session::{KnownArchive, ReadFence, SessionUsage},
     target,
 };
 use culprit_evidence::analytical::evidence::EvidenceFamily;
@@ -16,7 +16,6 @@ use culprit_evidence::delivery::recovery::reopen;
 use culprit_evidence::reader_contract::{FleetReadFailure, FleetRequestTask};
 use culprit_evidence::{
     analytical::evidence::{EvidenceCapture, EvidenceCaptureMetadata},
-    delivery::object_store::TypedRecoveryReader,
     original_projection::OriginalOwners,
     reader_contract::{
         WarehouseFleetReader, WarehouseFleetTask,
@@ -105,12 +104,13 @@ impl<D: ArchiveDomain> EvidenceSession<'_, D> {
         &mut self,
         request: &WarehouseFleetRequest,
     ) -> std::result::Result<WarehouseFleetReport, FleetReadFailure> {
+        let archive = self.archive();
         self.perform(
             |budget| {
                 request.validate().map_err(FleetReadFailure::Request)?;
                 budget.validate().map_err(FleetReadFailure::Reader)
             },
-            |service, budget, fence| async move { evaluate_fleet(service, request, budget, fence).await },
+            |_, budget, fence| async move { evaluate_fleet(&archive, request, budget, fence).await },
         )
         .await
     }
@@ -135,14 +135,13 @@ impl<D: ArchiveDomain> WarehouseFleetReader for EvidenceService<D> {
 }
 
 async fn evaluate_fleet<D: ArchiveDomain>(
-    service: &EvidenceService<D>,
+    archive: &KnownArchive<'_, D>,
     selection: &WarehouseFleetRequest,
     budget: EvidenceReadBudget,
     fence: ReadFence,
 ) -> std::result::Result<(WarehouseFleetReport, SessionUsage), FleetReadFailure> {
-    let accounting =
-        MetadataAccounting::new(service.recovery.clone(), budget.max_queries, budget.max_proof_bytes, fence.clone());
-    let recovery = TypedRecoveryReader::<D>::open(accounting.clone(), service.contract.clone()).await?;
+    let service = archive.service;
+    let (recovery, accounting) = archive.open(budget, &fence).await?;
     let namespace_id = resource_namespace_id(&service.contract, recovery.id())?;
     let query = FleetResourceQuery {
         selection: selection.clone(),
@@ -263,7 +262,7 @@ async fn evaluate_fleet<D: ArchiveDomain>(
         discovery_complete: gaps.is_empty(),
         gaps,
         candidate_rows: usage.candidate_rows,
-        archive_work: usage.metrics.clone(),
+        archive_work: CollectedEvidenceMetrics { root: archive.root(), ..usage.metrics.clone() },
         qualifications,
         collector_targets: None,
     };

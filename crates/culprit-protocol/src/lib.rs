@@ -169,7 +169,8 @@ pub use admission::{
     ScanRecoveryStatus, SourceAdmissionRoute, SourceAdmissionStart,
 };
 pub use archive_metrics::{
-    CollectedEvidenceMetrics, DamagedRows, DecodedProjection, EvidenceGap, EvidenceGapReason, MAX_DERIVED_OUTPUT_BYTES,
+    ArchiveRootRead, CollectedEvidenceMetrics, DamagedRows, DecodedProjection, EvidenceGap, EvidenceGapReason,
+    MAX_DERIVED_OUTPUT_BYTES,
 };
 pub use archive_outbox::{ArchiveOutbox, ArchivedCapture};
 pub use archive_selector::IncidentDatabaseSelector;
