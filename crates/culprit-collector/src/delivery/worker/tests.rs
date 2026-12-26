@@ -558,7 +558,9 @@ async fn a_capture_that_cannot_be_archived_is_quarantined_and_the_next_one_goes_
 
     let (digest, state) = ("delivery.journal.manifest_digest", "delivery.journal.state_decodes");
     let files = "outbox.test.files_match";
-    assert_eq!(reported, [digest, digest, files, files, state, state]);
+    // Of the two with damaged files, the Outbox reports the second one itself. Of the third one the archive has a complete
+    // copy, and only the delivery knows that.
+    assert_eq!(reported, [digest, digest, files, state, state]);
     let quarantined = outbox.quarantined.lock().unwrap();
     let expected = [(id(0), digest), (id(1), files), (id(2), files), (id(3), state)];
     for (observation, rule) in &expected {

@@ -150,10 +150,8 @@ impl<D: RangeDomain + PartialEq> ArchiveWorker<'_, D> {
                 break;
             }
             let prepared = match self.outbox.prepare_archive(&observation, self.contract.clone()).await {
-                Err(error) if self.outbox.is_quarantined(&observation).await? => {
-                    report.emit(None, Err(error));
-                    continue;
-                }
+                // The Outbox names the capture that it set aside, with its connection and the broken rule.
+                Err(_) if self.outbox.is_quarantined(&observation).await? => continue,
                 Err(_) if !group.is_empty() => break,
                 Err(error) => {
                     self.rests_or_is_given_up(Stage::Archive, &observation, &error, now).await?;
