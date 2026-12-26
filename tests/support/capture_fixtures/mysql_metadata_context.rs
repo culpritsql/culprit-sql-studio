@@ -200,38 +200,40 @@ pub fn metadata_lock_context_result(
             },
             focus.key().unwrap(),
             Box::new(context),
-            culprit_core::facts::MysqlFact::MetadataLockContextScope(Box::new(MetadataLockContextDescription {
-                request: ActivityBlockingFocusResult {
-                    chain: Default::default(),
-                    focus: original.clone(),
-                    binding: if case == EndedRequest {
-                        FocusedRequestBinding::ParticipantMissing
-                    } else {
-                        FocusedRequestBinding::Matched
-                    },
-                    membership: if case == EndedRequest {
-                        FocusedRequestMembership::NotObserved
-                    } else {
-                        FocusedRequestMembership::Observed
-                    },
-                    request_end: if case == EndedRequest {
-                        BlockingRequestState::NotRead
-                    } else {
-                        BlockingRequestState::SameStatement
-                    },
-                    closure: BlockingClosureDescription {
-                        status: if case == EndedRequest {
-                            BlockingClosureStatus::NotRead
+            culprit_mysql_knowledge::facts::MysqlFact::MetadataLockContextScope(Box::new(
+                MetadataLockContextDescription {
+                    request: ActivityBlockingFocusResult {
+                        chain: Default::default(),
+                        focus: original.clone(),
+                        binding: if case == EndedRequest {
+                            FocusedRequestBinding::ParticipantMissing
                         } else {
-                            BlockingClosureStatus::LockEvidenceLimit
+                            FocusedRequestBinding::Matched
                         },
-                        max_lookups: MAX_BLOCKING_LOOKUPS,
-                        max_depth: 1,
-                        max_participants: MAX_BLOCKING_PARTICIPANTS,
+                        membership: if case == EndedRequest {
+                            FocusedRequestMembership::NotObserved
+                        } else {
+                            FocusedRequestMembership::Observed
+                        },
+                        request_end: if case == EndedRequest {
+                            BlockingRequestState::NotRead
+                        } else {
+                            BlockingRequestState::SameStatement
+                        },
+                        closure: BlockingClosureDescription {
+                            status: if case == EndedRequest {
+                                BlockingClosureStatus::NotRead
+                            } else {
+                                BlockingClosureStatus::LockEvidenceLimit
+                            },
+                            max_lookups: MAX_BLOCKING_LOOKUPS,
+                            max_depth: 1,
+                            max_participants: MAX_BLOCKING_PARTICIPANTS,
+                        },
                     },
+                    cohort: rows.iter().map(|row| row.key.clone()).collect(),
                 },
-                cohort: rows.iter().map(|row| row.key.clone()).collect(),
-            })),
+            )),
         ),
     };
     assert!(source.partition_is_consistent(), "{case:?}");

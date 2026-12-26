@@ -98,7 +98,7 @@ pub fn diagnostic_original_evidence(case: DiagnosticOriginalCase) -> (Collection
             for row in &mut rows {
                 let TelemetryRecord::Operational(row) = row else { unreachable!() };
                 let culprit_core::ObservationBody::Engine(culprit_core::facts::EngineFact::Mysql(
-                    culprit_core::facts::MysqlFact::MysqlErrorLog(row),
+                    culprit_mysql_knowledge::facts::MysqlFact::MysqlErrorLog(row),
                 )) = &mut row.body
                 else {
                     unreachable!()

@@ -101,7 +101,7 @@ pub fn group_replication_evidence(case: GroupReplicationCase) -> (CollectionDesc
                 point.source(),
                 point.key().unwrap(),
                 culprit_core::ObservationBody::Engine(culprit_core::facts::EngineFact::Mysql(
-                    culprit_core::facts::MysqlFact::MysqlGroupReplication(Box::new(point)),
+                    culprit_mysql_knowledge::facts::MysqlFact::MysqlGroupReplication(Box::new(point)),
                 )),
             ))
         })
@@ -146,7 +146,7 @@ pub fn group_replication_evidence(case: GroupReplicationCase) -> (CollectionDesc
                 records: records.len() as u32,
                 sources,
             },
-            culprit_core::facts::MysqlFact::GroupReplicationScope { metadata: Box::new(metadata) },
+            culprit_mysql_knowledge::facts::MysqlFact::GroupReplicationScope { metadata: Box::new(metadata) },
         ),
     };
     assert!(reads_a_cluster_member(&description));
@@ -166,11 +166,11 @@ pub fn group_replication_evidence(case: GroupReplicationCase) -> (CollectionDesc
 
 /// What the engine's rule makes of the evidence by itself, without a capture, an archive or a scan.
 pub fn group_replication_report(source: &CollectionDescription, records: &[TelemetryRecord]) -> GroupReplicationReport {
-    use culprit_core::{
-        ObservationBody,
-        facts::{EngineFact, MysqlFact},
+    use culprit_core::{ObservationBody, facts::EngineFact};
+    use culprit_mysql_knowledge::{
+        facts::MysqlFact,
+        replication_reports::{MemberRead, MemberRow, group_replication::explain},
     };
-    use culprit_mysql_knowledge::replication_reports::{MemberRead, MemberRow, group_replication::explain};
     let SourceObservation::Snapshot {
         snapshot,
         scope: Some(EngineFact::Mysql(MysqlFact::GroupReplicationScope { metadata })),

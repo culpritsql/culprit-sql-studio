@@ -102,6 +102,6 @@ fn record(observation: SessionMemoryObservation) -> TelemetryRecord {
     TelemetryRecord::Operational(culprit_core::Observation::engine_sample(
         observation.source.clone(),
         observation.key().unwrap(),
-        culprit_core::facts::MysqlFact::SessionMemory(Box::new(observation)).into(),
+        culprit_mysql_knowledge::facts::MysqlFact::SessionMemory(Box::new(observation)).into(),
     ))
 }

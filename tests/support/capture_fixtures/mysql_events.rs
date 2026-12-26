@@ -61,7 +61,7 @@ pub fn mysql_events_evidence(case: MysqlEventsCase) -> (CollectionDescription, V
             MYSQL_SCHEDULED_EVENTS_SOURCE,
             point.key().unwrap(),
             culprit_core::ObservationBody::Engine(culprit_core::facts::EngineFact::Mysql(
-                culprit_core::facts::MysqlFact::MysqlScheduledEvent(Box::new(point)),
+                culprit_mysql_knowledge::facts::MysqlFact::MysqlScheduledEvent(Box::new(point)),
             )),
         ))]
     };
@@ -110,7 +110,7 @@ pub fn mysql_events_evidence(case: MysqlEventsCase) -> (CollectionDescription, V
                 records: records.len() as u32,
                 sources: vec![coverage],
             },
-            culprit_core::facts::MysqlFact::MysqlEventsScope {
+            culprit_mysql_knowledge::facts::MysqlFact::MysqlEventsScope {
                 metadata: Box::new(MysqlEventsMetadata {
                     scheduler_setting: Some(if matches!(case, MysqlEventsCase::Enabled) {
                         MysqlEventSchedulerSetting::On

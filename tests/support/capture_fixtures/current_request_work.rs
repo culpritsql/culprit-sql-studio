@@ -148,7 +148,7 @@ fn evidence(case: Case) -> (CollectionDescription, Vec<TelemetryRecord>) {
         vec![TelemetryRecord::Operational(culprit_core::Observation::engine_sample(
             SOURCE,
             point.key().unwrap(),
-            culprit_core::facts::MysqlFact::CurrentRequestWork(Box::new(point)).into(),
+            culprit_mysql_knowledge::facts::MysqlFact::CurrentRequestWork(Box::new(point)).into(),
         ))]
     } else {
         vec![]
@@ -209,7 +209,7 @@ fn evidence(case: Case) -> (CollectionDescription, Vec<TelemetryRecord>) {
         let TelemetryRecord::Operational(culprit_core::Observation {
             body:
                 culprit_core::ObservationBody::Engine(culprit_core::facts::EngineFact::Mysql(
-                    culprit_core::facts::MysqlFact::CurrentRequestWork(point),
+                    culprit_mysql_knowledge::facts::MysqlFact::CurrentRequestWork(point),
                 )),
             ..
         }) = record
@@ -421,7 +421,9 @@ pub fn assert_current_request_work_capture(
                 assert_eq!(&point.actor, result.expected_actor().unwrap());
                 assert_eq!(point.work.read_bytes.get(), 9_007_199_254_740_993);
             }
-            culprit_core::facts::EngineFact::Mysql(culprit_core::facts::MysqlFact::CurrentRequestWork(point)) => {
+            culprit_core::facts::EngineFact::Mysql(culprit_mysql_knowledge::facts::MysqlFact::CurrentRequestWork(
+                point,
+            )) => {
                 assert_eq!(&point.actor, result.expected_actor().unwrap());
                 assert_eq!(point.work.rows_examined, Some(Counter::new(9_007_199_254_740_993)));
                 assert_eq!(point.work.created_tmp_disk_tables, Some(Counter::new(0)));

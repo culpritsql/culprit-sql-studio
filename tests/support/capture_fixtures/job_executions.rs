@@ -97,7 +97,9 @@ pub fn job_execution_evidence(case: JobExecutionCase) -> (CollectionDescription,
                     | culprit_core::facts::EngineFact::Postgres(
                         culprit_postgres_knowledge::facts::PostgresFact::TimescaleJobsScope { .. },
                     )
-                    | culprit_core::facts::EngineFact::Mysql(culprit_core::facts::MysqlFact::MysqlEventsScope { .. }),
+                    | culprit_core::facts::EngineFact::Mysql(
+                        culprit_mysql_knowledge::facts::MysqlFact::MysqlEventsScope { .. },
+                    ),
                 ),
             ..
         } => snapshot,
@@ -277,7 +279,7 @@ fn refresh_key(record: &mut TelemetryRecord) {
             culprit_postgres_knowledge::facts::PostgresFact::TimescaleContinuousAggregate(point),
         )) => point.key(),
         culprit_core::ObservationBody::Engine(culprit_core::facts::EngineFact::Mysql(
-            culprit_core::facts::MysqlFact::MysqlScheduledEvent(point),
+            culprit_mysql_knowledge::facts::MysqlFact::MysqlScheduledEvent(point),
         )) => point.key(),
         _ => unreachable!(),
     }

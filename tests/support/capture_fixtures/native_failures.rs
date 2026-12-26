@@ -35,7 +35,7 @@ fn mysql() -> (CollectionDescription, Vec<TelemetryRecord>) {
             (
                 row.key().unwrap(),
                 culprit_core::ObservationBody::Engine(culprit_core::facts::EngineFact::Mysql(
-                    culprit_core::facts::MysqlFact::MysqlErrorLog(Box::new(row)),
+                    culprit_mysql_knowledge::facts::MysqlFact::MysqlErrorLog(Box::new(row)),
                 )),
             )
         })

@@ -88,7 +88,7 @@ pub fn galera_evidence(case: GaleraCase) -> (CollectionDescription, Vec<Telemetr
             MARIADB_GALERA_SOURCE,
             point.key().unwrap(),
             culprit_core::ObservationBody::Engine(culprit_core::facts::EngineFact::Mysql(
-                culprit_core::facts::MysqlFact::MariadbGalera(Box::new(point)),
+                culprit_mysql_knowledge::facts::MysqlFact::MariadbGalera(Box::new(point)),
             )),
         ))]
     };
@@ -123,7 +123,7 @@ pub fn galera_evidence(case: GaleraCase) -> (CollectionDescription, Vec<Telemetr
                 records: records.len() as u32,
                 sources: vec![coverage],
             },
-            culprit_core::facts::MysqlFact::GaleraScope {
+            culprit_mysql_knowledge::facts::MysqlFact::GaleraScope {
                 metadata: Box::new(MariadbGaleraMetadata { observed_at: "2020-01-01T00:00:00Z".into(), enabled }),
             },
         ),
@@ -145,11 +145,11 @@ pub fn galera_evidence(case: GaleraCase) -> (CollectionDescription, Vec<Telemetr
 
 /// What the engine's rule makes of the evidence by itself, without a capture, an archive or a scan.
 pub fn galera_report(source: &CollectionDescription, records: &[TelemetryRecord]) -> GaleraReport {
-    use culprit_core::{
-        ObservationBody,
-        facts::{EngineFact, MysqlFact},
+    use culprit_core::{ObservationBody, facts::EngineFact};
+    use culprit_mysql_knowledge::{
+        facts::MysqlFact,
+        replication_reports::{MemberRead, MemberRow, galera::explain},
     };
-    use culprit_mysql_knowledge::replication_reports::{MemberRead, MemberRow, galera::explain};
     let SourceObservation::Snapshot {
         snapshot,
         scope: Some(EngineFact::Mysql(MysqlFact::GaleraScope { metadata })),
