@@ -11,11 +11,9 @@ use crate::{
         AcquisitionPolicy, ActivityScope, BlockingReceipt, ReadScope, RequestReceipt, SampleScope, SnapshotProof,
         SourceObservation,
     },
-    source_read::{ReadQuestion, SelectedRead, SharedReadAuthority, SourceReadExecutionScope},
+    source_read::{ReadQuestion, SelectedRead, SourceReadExecutionScope},
 };
 use culprit_model::{Result, locate_error};
-
-type Execution<Q> = SourceReadExecutionScope<<Q as ReadQuestion>::SharedAuthority>;
 
 fn invalid_read_shape() -> culprit_model::Error {
     locate_error!(invalid_page(), "telemetry.request.snapshot_read_shape")
@@ -33,7 +31,7 @@ where
 {
     pub fn matches_source_read_request<Row, Target, Focus>(
         source: &impl ActivityFocusSource<Observation = Self>,
-        request: &SelectedRequest<D, Row, Target, Focus, Execution<Fact::Question>>,
+        request: &SelectedRequest<D, Row, Target, Focus, SourceReadExecutionScope>,
     ) -> Result<()>
     where
         Focus: SelectedRead<Dataset = D, Question = Fact::Question, Scope = Fact>,
@@ -72,7 +70,7 @@ where
         &self,
         source: &impl ActivityFocusSource,
         focus: &impl SelectedRead<Dataset = D, Question = Fact::Question>,
-        expected: &Execution<Fact::Question>,
+        expected: &SourceReadExecutionScope,
         budget: &CollectionBudget,
     ) -> Result<()> {
         let (dataset, rows, header) = self.snapshot_read_header()?;
@@ -108,7 +106,7 @@ where
     fn matches_activity_read(
         source: &impl ActivityFocusSource<Observation = Self>,
         focus: &impl SelectedRead<Dataset = D, Question = Fact::Question, Scope = Fact>,
-        expected: &Execution<Fact::Question>,
+        expected: &SourceReadExecutionScope,
         budget: &CollectionBudget,
     ) -> Result<()> {
         let observation = source.observation();
@@ -167,8 +165,8 @@ where
     }
 }
 
-impl<Shared: SharedReadAuthority> SourceReadExecutionScope<Shared> {
-    pub fn validate_activity_read_question(&self, question: impl ReadQuestion<SharedAuthority = Shared>) -> Result<()> {
+impl SourceReadExecutionScope {
+    pub fn validate_activity_read_question(&self, question: impl ReadQuestion) -> Result<()> {
         if self.accepts_question(question) {
             return Ok(());
         }

@@ -7,9 +7,8 @@ use culprit_mssql_knowledge::activity::reads::held::worker_starvation::fixture::
 use culprit_mssql_knowledge::{
     activity::reads::page_server_reads::Availability,
     request_work::workers::{WorkerReadScope, WorkerStarvationRead},
-    source_read::SharedResourceReadScope,
 };
-use culprit_protocol::{CollectionStop, CollectionTarget, LocalResourceReadScope, source_read::SharedReadAuthority};
+use culprit_protocol::{CollectionStop, CollectionTarget, LocalResourceReadScope, SharedResourceReadScope};
 
 type WorkerReader<R> = Reader<R, WorkerReadScope>;
 

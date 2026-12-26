@@ -15,7 +15,6 @@ use crate::replication::samples::{
 use crate::resources::hyperscale_log_components::HyperscaleLogComponent;
 use crate::resources::log_rates::{ConfiguredLogRateLimits, ConfiguredLogRateRead};
 use crate::resources::managed_instance::{MssqlManagedInstanceResourceHistory, MssqlManagedInstanceResourceSample};
-use crate::source_read::SharedResourceReadScope;
 use crate::source_read::execution_profile::{CurrentExecutionProfileAnswer, CurrentExecutionProfileReport};
 use crate::source_read::log_rate::{LogRateAnswer, LogRateLimit};
 use crate::source_read::named_statement::{MemoryRequests, NamedStatement, StatementShare, TemporaryShare};
@@ -334,7 +333,6 @@ fn export_engine_declarations() {
     TemporaryResourceAnswer::export(&config).unwrap();
     TemporaryResourceContribution::export(&config).unwrap();
     TemporaryResourceMechanism::export(&config).unwrap();
-    SharedResourceReadScope::export(&config).unwrap();
     MssqlHyperscaleReplica::export(&config).unwrap();
     AvailabilityGroupContext::export(&config).unwrap();
     AvailabilityReplicaContext::export(&config).unwrap();

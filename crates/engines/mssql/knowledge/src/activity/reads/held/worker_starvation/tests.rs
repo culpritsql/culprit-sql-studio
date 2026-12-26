@@ -167,7 +167,6 @@ async fn permission_unknown_role_and_transport_generation_change_cannot_publish_
 #[tokio::test]
 async fn a_pool_is_asked_only_in_the_process_that_was_read_as_its_own() {
     use culprit_model::{NativeIdentity, SharedResourceIdentity};
-    use culprit_protocol::source_read::SharedReadAuthority;
 
     let pool = SharedResourceIdentity {
         engine: crate::ID,
@@ -185,7 +184,7 @@ async fn a_pool_is_asked_only_in_the_process_that_was_read_as_its_own() {
         database_writable: None,
     };
     let asked = |context: &NativeReadContext| {
-        WorkerReadScope::Shared(crate::source_read::SharedResourceReadScope::from_context(context).unwrap())
+        WorkerReadScope::Shared(culprit_protocol::SharedResourceReadScope::from_context(context).unwrap())
     };
     let mut reader = activity_reader(replies(5));
     let point = reader.capture_worker_starvation(&asked(&served)).await.unwrap().point;

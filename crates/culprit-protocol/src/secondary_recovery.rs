@@ -6,8 +6,7 @@ use crate::own_rows::{FactOwner, MemberReads};
 use crate::request_work::NativeRequestOrigin;
 use crate::required_answers::ReplacedPart;
 use crate::source_read::{
-    NoSharedResource, QuestionDefinition, ReadAuthority, ReadPolicy, ReadSource, SnapshotQuestion, SnapshotRows,
-    SourceReadExecutionScope,
+    QuestionDefinition, ReadAuthority, ReadPolicy, ReadSource, SnapshotQuestion, SnapshotRows, SourceReadExecutionScope,
 };
 use crate::{DiagnosticCaptureRef, DiagnosticEvidenceRef, NativeReadContext, NativeRecordIdentity, TelemetryStream};
 use culprit_model::{
@@ -171,8 +170,7 @@ impl<N: RequestSession, L: ActivityLock, Endpoint: RecoveryEndpoint>
                 "evidence.worker_projection.secondary_recovery"
             )
         })?;
-        let read =
-            SourceReadExecutionScope::<NoSharedResource>::under(ReadAuthority::ReadableSecondary, window.context())?;
+        let read = SourceReadExecutionScope::under(ReadAuthority::ReadableSecondary, window.context())?;
         Ok(vec![
             ReplacedPart::read_context(read.key()?, window.context()),
             ReplacedPart::request_focus(window.focus())?,

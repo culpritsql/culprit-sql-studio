@@ -17,7 +17,6 @@ use culprit_protocol::{
     own_rows::Lends,
     secondary_recovery::SecondaryRecovery,
     source_read::AsksAboutRequest,
-    source_read::ReadQuestion,
 };
 
 mod answer;
@@ -54,7 +53,6 @@ impl FollowupHost for IncidentJournal {
     type Fact = EngineFact;
     type Condition = EngineCondition;
     type Runs = RuntimeMeasurement;
-    type Shared = <SourceReadQuestion as ReadQuestion>::SharedAuthority;
     type Incident = DiagnosticEpisode;
 }
 

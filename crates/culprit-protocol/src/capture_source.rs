@@ -3,7 +3,6 @@ use crate::{
     CollectionBudget, CollectionReadFields, CollectionStop, NativeReadContext, PagedSnapshotDescription, RecipePurpose,
     RetainedRecord, SnapshotRecord, SnapshotStreams, SourceShutdown, StateSnapshotDescription, TelemetryStream,
     recipes::{RecipeCostScope, RecipeDiagnostic, RecipeSelection},
-    source_read::SharedReadAuthority,
 };
 use async_trait::async_trait;
 use culprit_model::{
@@ -11,7 +10,6 @@ use culprit_model::{
     error::{ReadInterval, StoppedRead},
     t,
 };
-use serde::Serialize;
 
 pub fn invalid_source() -> Error {
     Error::new(ErrorCode::QueryFailed, t!("collection.invalid_source"))
@@ -165,13 +163,9 @@ pub trait ProfileDomain: SourceDomain {
 
 /// The host supplies the installed native selection. Authority, budget and lifetime stay with the reader.
 pub trait ProfileSelection:
-    RecipeSelection<Scope = RecipeCostScope<Self::Diagnostic, Self::Shared>, Work: Send + Sync + 'static>
-    + Send
-    + Sync
-    + 'static
+    RecipeSelection<Scope = RecipeCostScope<Self::Diagnostic>, Work: Send + Sync + 'static> + Send + Sync + 'static
 {
     type Diagnostic: RecipeDiagnostic<Selector = Self> + Send + Sync + 'static;
-    type Shared: SharedReadAuthority + Serialize + Clone + Send + Sync + 'static;
 
     fn validated_budget(request: &Self::Request) -> Option<&CollectionBudget>;
     fn accepts_native_selection(request: &Self::Request, purpose: RecipePurpose, scope: Option<&Self::Scope>) -> bool;

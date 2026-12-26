@@ -1,18 +1,16 @@
 //! Worker answers require a native process scope and a single authenticated worker-queue point.
-use culprit_protocol::source_read::SnapshotReceipts;
+use culprit_protocol::source_read::{SnapshotReceipts, SourceReadExecutionScope};
 mod incident;
 
-use super::{SharedResourceReadScope, WORKER_QUEUE_SOURCE};
+use super::{MssqlQuestion, WORKER_QUEUE_SOURCE, definition};
 use crate::request_work::workers::{
     MssqlWorkerStarvationPoint, WorkerRequestObservation, WorkerStarvationEvidence,
     report::{self, WorkerStarvationReport},
     worker_point_key,
 };
 use culprit_model::{ObservationBounds, Result, SharedResourceIdentity, i18n::Message, locate_error};
-use culprit_protocol::source_read::SharedReadAuthority;
 use culprit_protocol::{
-    ActivityWaitOwner, CollectionStop, CollectionTarget, DiagnosticCaptureRef, DiagnosticEvidenceRef,
-    LocalResourceReadScope, NativeReadContext, SourcePartition,
+    ActivityWaitOwner, CollectionStop, DiagnosticCaptureRef, DiagnosticEvidenceRef, NativeReadContext, SourcePartition,
 };
 use serde::{Deserialize, Serialize};
 use ts_rs::TS;
@@ -108,11 +106,8 @@ impl WorkerStarvationAnswer {
     }
 
     fn matches_worker_scope(&self) -> bool {
-        match &self.result_context.target {
-            CollectionTarget::Shared(_) => SharedResourceReadScope::from_context(&self.result_context)
-                .is_ok_and(|scope| scope.matches_context(&self.basis_context)),
-            _ => LocalResourceReadScope::from_context(&self.result_context)
-                .is_ok_and(|scope| scope.matches_original_context(&self.basis_context)),
-        }
+        let authority = definition(MssqlQuestion::WorkerStarvation).policy.authority;
+        SourceReadExecutionScope::under(authority, &self.result_context)
+            .is_ok_and(|scope| scope.matches_original_context(&self.basis_context))
     }
 }

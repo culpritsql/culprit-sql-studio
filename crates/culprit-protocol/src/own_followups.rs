@@ -18,7 +18,7 @@ use crate::{
     invalid_page,
     own_datasets::OwnQuestions,
     own_rows::Lends,
-    source_read::{FollowupOrigin, SharedReadAuthority, SnapshotReceipts, SourceReadExecutionScope},
+    source_read::{FollowupOrigin, SnapshotReceipts, SourceReadExecutionScope},
 };
 use culprit_model::{
     ActivityKey, EngineId, EngineOwners, NativeIdentity, NativeQueryIdentity, Result, SourceState, i18n::Message,
@@ -36,8 +36,6 @@ pub trait FollowupHost: Sized + 'static {
     type Condition: 'static;
     /// The runs of a query that a history counted.
     type Runs: 'static;
-    /// What a read can be about if its rows belong to more than one database.
-    type Shared: SharedReadAuthority;
     type Incident: FollowupIncident<Self>;
 }
 
@@ -474,7 +472,7 @@ pub fn earlier_input<'a, Host: FollowupHost, Own: OwnAnswers<Host>>(
 ) -> Option<&'a DiagnosticEvidenceRef> {
     let (original, read_in) = earlier.original();
     let authority = Own::definition(Own::answered(earlier)).policy().authority;
-    let answered_in = SourceReadExecutionScope::<Host::Shared>::under(authority, earlier.response().context);
+    let answered_in = SourceReadExecutionScope::under(authority, earlier.response().context);
     let is_same_server = answered_in.is_ok_and(|scope| scope.matches_original_context(read_in));
     (original == basis && is_same_server).then(|| Own::input_from(proof, earlier)).flatten()
 }

@@ -7,9 +7,7 @@ use culprit_protocol::{
     DatasetFields,
     own_datasets::OwnQuestions,
     own_followups::{CauseQuestions, FollowupCause},
-    source_read::{
-        QuestionDefinition, ReadAuthority, ReadPolicy, ReadSource, SharedReadAuthority, SnapshotQuestion, SnapshotRows,
-    },
+    source_read::{QuestionDefinition, ReadAuthority, ReadPolicy, ReadSource, SnapshotQuestion, SnapshotRows},
 };
 mod answers;
 pub mod current_work;
@@ -28,13 +26,8 @@ mod scopes;
 pub mod statement_definitions;
 pub mod temporary;
 pub mod workers;
-use crate::{dataset::MssqlDataset, facts::MssqlFact};
-use culprit_model::{
-    EngineId, OwnerVisitor, OwnerWalkResult, Result, SharedResourceIdentity, SharedResourceKind, locate_error,
-};
-use culprit_protocol::{CollectionStop, CollectionTarget, NativeReadContext, SourcePartition};
-use serde::{Deserialize, Serialize};
-use ts_rs::TS;
+use crate::{dataset::MssqlDataset, facts::MssqlFact, request_work::workers::WORKER_SCOPES};
+use culprit_protocol::NativeReadContext;
 
 culprit_protocol::about_one_request!(
     log_rate::LogRateAnswer,
@@ -108,7 +101,7 @@ pub const fn definition(question: MssqlQuestion) -> SnapshotQuestion<DatasetFiel
             rows: SnapshotRows::Restricted,
             policy: ReadPolicy {
                 order: 5,
-                authority: ReadAuthority::LocalOrShared,
+                authority: ReadAuthority::LocalOrShared(WORKER_SCOPES),
                 source: ReadSource::Selected(WORKER_QUEUE_SOURCE),
                 needs_live_episode: true,
                 prompt: Some(|| message!("view.worker_starvation.question")),
@@ -202,64 +195,12 @@ impl<Request, Source, Row> OwnQuestions for MssqlFact<Request, Source, Row> {
     }
 }
 
-/// Shared worker resources have no database updateability role. Their exact native member/process must
-/// match the original shared observation; neither a database name nor a local route establishes this owner.
-#[derive(Serialize, Deserialize, TS, Clone, Debug, PartialEq, Eq)]
-#[serde(deny_unknown_fields)]
-#[derive(culprit_model::EngineOwners)]
-#[engine_owners(api = culprit_model, fixed = crate::ID, validate = Self::validate_admission)]
-pub struct SharedResourceReadScope {
-    pub target: SharedResourceIdentity,
-    pub partition: SourcePartition,
-}
-impl SharedResourceReadScope {
-    fn validate_admission(&self, visitor: &mut OwnerVisitor<'_, EngineId>) -> OwnerWalkResult {
-        visitor.check_integrity(self.is_valid())
-    }
-}
-
-impl SharedReadAuthority for SharedResourceReadScope {
-    fn accepts_target(target: &SharedResourceIdentity) -> bool {
-        target.engine == crate::ID
-            && matches!(target.kind, SharedResourceKind::Instance | SharedResourceKind::Node | SharedResourceKind::Pool)
-    }
-
-    fn from_context(context: &NativeReadContext) -> Result<Self> {
-        let CollectionTarget::Shared(target) = &context.target else {
-            return Err(locate_error!(CollectionStop::InvalidPage.error()));
-        };
-        let scope = Self { target: target.clone(), partition: context.partition.clone() };
-        // A server has no role. A pool's poll names the one of the database that it was read in, and that says nothing
-        // about the pool.
-        let has_role = context.database_writable.is_some() && target.kind != SharedResourceKind::Pool;
-        if !context.has_qualified_local_owner() || has_role || !scope.is_valid() {
-            return Err(locate_error!(CollectionStop::InvalidPage.error()));
-        }
-        Ok(scope)
-    }
-
-    fn is_valid(&self) -> bool {
-        self.target.is_valid()
-            && Self::accepts_target(&self.target)
-            && self.partition.is_valid_for(&CollectionTarget::Shared(self.target.clone()))
-            && matches!(&self.partition,
-                SourcePartition::InstanceLocal { member: Some(member), epoch: Some(_) } if member == &self.target)
-    }
-
-    fn target(&self) -> &SharedResourceIdentity {
-        &self.target
-    }
-
-    fn partition(&self) -> &SourcePartition {
-        &self.partition
-    }
-}
-
 #[cfg(test)]
 mod tests {
     use super::*;
     use crate::authority::fixture;
     use culprit_model::{ActivityKey, NativeActivityIdentity};
+    use culprit_protocol::{CollectionTarget, SharedResourceReadScope};
 
     type Facts = MssqlFact<(), (), ()>;
 
@@ -270,29 +211,6 @@ mod tests {
             MssqlQuestion::ALL.iter().filter(speaks).collect::<Vec<_>>(),
             [&MssqlQuestion::CurrentExecutionProfile]
         );
-    }
-
-    #[test]
-    fn only_the_original_shared_worker_member_and_epoch_match() {
-        let (mut original, _) = fixture::local();
-        let SourcePartition::InstanceLocal { member: Some(member), .. } = &original.partition else {
-            panic!("native member");
-        };
-        original.target = CollectionTarget::Shared(member.clone());
-        original.database_writable = None;
-        let scope = SharedResourceReadScope::from_context(&original).unwrap();
-        assert!(scope.matches_context(&original));
-
-        let mut restarted = original.clone();
-        let SourcePartition::InstanceLocal { epoch, .. } = &mut restarted.partition else {
-            panic!("native process");
-        };
-        *epoch = Some("new-process".into());
-        assert!(SharedResourceReadScope::from_context(&restarted).is_ok());
-        assert!(!scope.matches_context(&restarted));
-
-        original.database_writable = Some(true);
-        assert!(SharedResourceReadScope::from_context(&original).is_err());
     }
 
     #[test]
@@ -358,7 +276,7 @@ mod tests {
     #[test]
     fn worker_question_and_log_component_question_keep_distinct_native_populations() {
         let worker = definition(MssqlQuestion::WorkerStarvation);
-        assert!(matches!(worker.policy.authority, ReadAuthority::LocalOrShared));
+        assert_eq!(worker.policy.authority, ReadAuthority::LocalOrShared(WORKER_SCOPES));
         assert!(matches!(worker.dataset, DatasetFields::Native(MssqlDataset::WorkerStarvation)));
         assert_eq!(worker.policy.source, ReadSource::Selected(WORKER_QUEUE_SOURCE));
         assert!(worker.policy.needs_live_episode);

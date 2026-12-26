@@ -15,7 +15,7 @@ mod receipt;
 pub use policy::{QuestionDefinition, ReadPolicy, ReadSource, SnapshotQuestion, SnapshotRows};
 pub use receipt::SnapshotReceipts;
 mod scope;
-pub use scope::{NoSharedResource, ReadAuthority, SharedReadAuthority, SourceReadExecutionScope};
+pub use scope::{ReadAuthority, SourceReadExecutionScope};
 mod stages;
 pub use stages::SourceReadStages;
 #[cfg(test)]
@@ -33,7 +33,6 @@ pub enum ObservationOrdinal {
 /// Recovery closes admission to new live work. A previously admitted read still owns its result.
 pub trait ReadQuestion: Copy + Eq {
     type Dataset: Copy + PartialEq;
-    type SharedAuthority: SharedReadAuthority;
 
     fn admission_owner(&self) -> Option<culprit_model::EngineId>;
     fn contract(self) -> QuestionDefinition<Self::Dataset>;
@@ -53,7 +52,7 @@ pub trait ReadQuestion: Copy + Eq {
         dataset: Option<Self::Dataset>,
         sources: impl Iterator<Item = &'a str>,
         context: &crate::NativeReadContext,
-    ) -> Result<SourceReadExecutionScope<Self::SharedAuthority>> {
+    ) -> Result<SourceReadExecutionScope> {
         let owner = SourceReadExecutionScope::from_context(self, context)?;
         let contract = self.contract();
         if contract.dataset() != dataset || !contract.policy().source.accepts(sources) {

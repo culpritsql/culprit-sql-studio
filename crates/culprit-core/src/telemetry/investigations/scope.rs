@@ -1,14 +1,11 @@
 //! The registered selector identifies recorded executions. Scope comparison needs a fully bound original.
 use crate::telemetry::{
     CollectionDescription, DiagnosticScope, DiagnosticSourceKind, RecipeSelector, RecordedExecutionFocus,
-    SourceReadQuestion, StateSnapshotDescription,
+    StateSnapshotDescription,
 };
 use culprit_protocol::CollectionTarget;
 
-pub type RecipeCostScope = culprit_protocol::recipes::RecipeCostScope<
-    DiagnosticSourceKind,
-    <SourceReadQuestion as culprit_protocol::source_read::ReadQuestion>::SharedAuthority,
->;
+pub type RecipeCostScope = culprit_protocol::recipes::RecipeCostScope<DiagnosticSourceKind>;
 
 impl culprit_protocol::recipes::RecipeDiagnostic for DiagnosticSourceKind {
     type Selector = RecipeSelector;

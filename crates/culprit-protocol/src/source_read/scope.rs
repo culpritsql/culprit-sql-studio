@@ -1,53 +1,26 @@
 //! The scope admitted for a read is independent of historical execution populations.
 use super::ReadQuestion;
 use crate::{
-    CollectionSubject, CollectionTarget, LocalResourceReadScope, NativeReadContext, SourcePartition, capture_digest,
-    collector_fleet::DiagnosticAnalysisIssue, invalid_page,
+    CollectionSubject, CollectionTarget, LocalResourceReadScope, NativeReadContext, SharedResourceReadScope,
+    SourcePartition, capture_digest, collector_fleet::DiagnosticAnalysisIssue, invalid_page,
 };
-use culprit_model::{Result, SharedResourceIdentity};
+use culprit_model::{Result, SharedResourceKind};
 use serde::{Deserialize, Serialize};
 use ts_rs::TS;
 
-/// A local physical owner or a separately qualified shared resource.
+/// Where a question can be asked. The engine declares it with the question.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum ReadAuthority {
+    /// In the database of the original row, on the server that it was read on.
     Local,
-    LocalOrShared,
+    /// There too, or on a whole server or a pool of these kinds, if the original row is about one.
+    LocalOrShared(&'static [SharedResourceKind]),
     ReadableSecondary,
 }
 
-/// Native workers own eligibility for shared resources and the process identity that qualifies them.
-pub trait SharedReadAuthority: Sized + PartialEq {
-    fn accepts_target(target: &SharedResourceIdentity) -> bool;
-    fn from_context(context: &NativeReadContext) -> Result<Self>;
-    fn is_valid(&self) -> bool;
-    fn target(&self) -> &SharedResourceIdentity;
-    fn partition(&self) -> &SourcePartition;
-
-    fn matches_context(&self, context: &NativeReadContext) -> bool {
-        self.is_valid() && Self::from_context(context).is_ok_and(|actual| actual == *self)
-    }
-}
-
-/// For a read that can only run on one member. No shared resource answers it.
-#[derive(Serialize, PartialEq)]
-pub enum NoSharedResource {}
-
-impl SharedReadAuthority for NoSharedResource {
-    fn accepts_target(_: &SharedResourceIdentity) -> bool {
-        false
-    }
-    fn from_context(_: &NativeReadContext) -> Result<Self> {
-        Err(culprit_model::locate_error!(invalid_page()))
-    }
-    fn is_valid(&self) -> bool {
-        match *self {}
-    }
-    fn target(&self) -> &SharedResourceIdentity {
-        match *self {}
-    }
-    fn partition(&self) -> &SourcePartition {
-        match *self {}
+impl ReadAuthority {
+    fn covers(self, kind: SharedResourceKind) -> bool {
+        matches!(self, Self::LocalOrShared(kinds) if kinds.contains(&kind))
     }
 }
 
@@ -57,23 +30,21 @@ impl SharedReadAuthority for NoSharedResource {
 #[derive(culprit_model::EngineOwners)]
 #[engine_owners(api = culprit_model, id = culprit_model::EngineId)]
 #[expect(clippy::large_enum_variant, reason = "a request holds it in a box")]
-pub enum SourceReadExecutionScope<Shared> {
+pub enum SourceReadExecutionScope {
     Local(LocalResourceReadScope),
-    Shared(Shared),
+    Shared(SharedResourceReadScope),
 }
-impl<Shared> From<LocalResourceReadScope> for SourceReadExecutionScope<Shared> {
+impl From<LocalResourceReadScope> for SourceReadExecutionScope {
     fn from(scope: LocalResourceReadScope) -> Self {
         Self::Local(scope)
     }
 }
-impl<Shared: SharedReadAuthority> SourceReadExecutionScope<Shared> {
+impl SourceReadExecutionScope {
     pub fn supports_target(question: impl ReadQuestion, target: &CollectionTarget) -> bool {
         question.accepts_engine(&target.engine())
             && match target {
                 CollectionTarget::Database(_) => true,
-                CollectionTarget::Shared(resource) => {
-                    question.policy().authority == ReadAuthority::LocalOrShared && Shared::accepts_target(resource)
-                }
+                CollectionTarget::Shared(resource) => question.policy().authority.covers(resource.kind),
                 CollectionTarget::ConfiguredConnection(_) => false,
             }
     }
@@ -98,16 +69,14 @@ impl<Shared: SharedReadAuthority> SourceReadExecutionScope<Shared> {
 
     /// The scope of a read that ran, for an engine that knows what its own question needs.
     pub fn under(authority: ReadAuthority, context: &NativeReadContext) -> Result<Self> {
-        match authority {
-            ReadAuthority::LocalOrShared if matches!(context.target, CollectionTarget::Shared(_)) => {
-                Shared::from_context(context).map(Self::Shared)
+        match (authority, &context.target) {
+            (_, CollectionTarget::Shared(resource)) if authority.covers(resource.kind) => {
+                SharedResourceReadScope::from_context(context).map(Self::Shared)
             }
-            ReadAuthority::ReadableSecondary if context.database_writable != Some(false) => {
+            (ReadAuthority::ReadableSecondary, _) if context.database_writable != Some(false) => {
                 Err(culprit_model::locate_error!(invalid_page()))
             }
-            ReadAuthority::Local | ReadAuthority::LocalOrShared | ReadAuthority::ReadableSecondary => {
-                LocalResourceReadScope::from_context(context).map(Self::Local)
-            }
+            _ => LocalResourceReadScope::from_context(context).map(Self::Local),
         }
     }
     pub fn is_valid(&self) -> bool {
@@ -120,13 +89,12 @@ impl<Shared: SharedReadAuthority> SourceReadExecutionScope<Shared> {
         self.is_valid()
             && question.accepts_engine(match self {
                 Self::Local(scope) => &scope.target.engine,
-                Self::Shared(scope) => &scope.target().engine,
+                Self::Shared(scope) => &scope.target.engine,
             })
             && match (self, question.policy().authority) {
                 (Self::Local(_), ReadAuthority::ReadableSecondary) => self.database_writable() == Some(false),
-                (Self::Local(_), ReadAuthority::Local | ReadAuthority::LocalOrShared)
-                | (Self::Shared(_), ReadAuthority::LocalOrShared) => true,
-                _ => false,
+                (Self::Local(_), ReadAuthority::Local | ReadAuthority::LocalOrShared(_)) => true,
+                (Self::Shared(scope), authority) => authority.covers(scope.target.kind),
             }
     }
     pub fn local(&self) -> Option<&LocalResourceReadScope> {
@@ -138,19 +106,19 @@ impl<Shared: SharedReadAuthority> SourceReadExecutionScope<Shared> {
     pub fn target(&self) -> CollectionTarget {
         match self {
             Self::Local(scope) => CollectionTarget::Database(scope.target.clone()),
-            Self::Shared(scope) => CollectionTarget::Shared(scope.target().clone()),
+            Self::Shared(scope) => CollectionTarget::Shared(scope.target.clone()),
         }
     }
     pub fn subject(&self) -> CollectionSubject {
         match self {
             Self::Local(_) => CollectionSubject::Database,
-            Self::Shared(scope) => CollectionSubject::Shared { resource: scope.target().clone() },
+            Self::Shared(scope) => CollectionSubject::Shared { resource: scope.target.clone() },
         }
     }
     pub fn partition(&self) -> &SourcePartition {
         match self {
             Self::Local(scope) => &scope.partition,
-            Self::Shared(scope) => scope.partition(),
+            Self::Shared(scope) => &scope.partition,
         }
     }
     pub fn database_writable(&self) -> Option<bool> {
@@ -159,10 +127,7 @@ impl<Shared: SharedReadAuthority> SourceReadExecutionScope<Shared> {
             Self::Shared(_) => None,
         }
     }
-    pub fn key(&self) -> Result<String>
-    where
-        Shared: Serialize,
-    {
+    pub fn key(&self) -> Result<String> {
         if !self.is_valid() {
             return Err(culprit_model::locate_error!(invalid_page()));
         }
@@ -189,17 +154,16 @@ impl<Shared: SharedReadAuthority> SourceReadExecutionScope<Shared> {
 mod tests {
     use super::*;
     use crate::source_read::{QuestionDefinition, ReadPolicy, ReadSource, SnapshotQuestion, SnapshotRows};
-    use culprit_model::{DatabaseIdentity, EngineId, NativeIdentity, SharedResourceKind};
+    use culprit_model::{DatabaseIdentity, EngineId, NativeIdentity, SharedResourceIdentity};
 
     const ENGINE: EngineId = EngineId::from_static("primary");
 
     #[derive(Clone, Copy, PartialEq, Eq)]
     struct Question(ReadAuthority);
-    type Scope = SourceReadExecutionScope<NoSharedResource>;
+    type Scope = SourceReadExecutionScope;
 
     impl ReadQuestion for Question {
         type Dataset = ();
-        type SharedAuthority = NoSharedResource;
         fn admission_owner(&self) -> Option<EngineId> {
             Some(ENGINE)
         }
@@ -241,7 +205,8 @@ mod tests {
     /// A failover can change the role of a database and leave its server and the process as they were.
     #[test]
     fn a_question_from_before_a_failover_is_not_answered_in_the_other_role() {
-        for authority in [ReadAuthority::Local, ReadAuthority::LocalOrShared, ReadAuthority::ReadableSecondary] {
+        let anywhere = ReadAuthority::LocalOrShared(&[SharedResourceKind::Instance]);
+        for authority in [ReadAuthority::Local, anywhere, ReadAuthority::ReadableSecondary] {
             let now = server(None, Some("started"), false);
             let scope = Scope::from_context(Question(authority), &now).unwrap();
             for (role, asked, answered) in [(Some(false), true, true), (Some(true), false, false), (None, true, false)]
@@ -266,5 +231,25 @@ mod tests {
             let writable = server(incarnation, Some("started"), true);
             assert_eq!(Scope::refusal(secondary, &writable), DiagnosticAnalysisIssue::SourceChanged);
         }
+    }
+
+    /// The incident is about the server, and so is the question. Only the engine knows which of its questions fit that.
+    #[test]
+    fn a_question_about_a_whole_server_goes_out_only_if_the_engine_declares_that_kind() {
+        let database = server(Some("id"), Some("started"), true);
+        let SourcePartition::InstanceLocal { member: Some(whole), .. } = &database.partition else { panic!() };
+        let target = CollectionTarget::Shared(whole.clone());
+        let context = NativeReadContext { target, database_writable: None, ..database.clone() };
+        let of = |kinds| Question(ReadAuthority::LocalOrShared(kinds));
+        let asked = of(&[SharedResourceKind::Instance]);
+        let scope = Scope::from_context(asked, &context).unwrap();
+        assert!(scope.accepts_question(asked) && scope.matches_context(&context));
+        assert_eq!(scope.target(), context.target);
+        for other in [of(&[SharedResourceKind::Pool]), of(&[]), Question(ReadAuthority::Local)] {
+            assert!(!Scope::supports_target(other, &context.target) && !scope.accepts_question(other));
+            assert!(Scope::from_context(other, &context).is_err());
+            assert_eq!(Scope::refusal(other, &context), DiagnosticAnalysisIssue::Unsupported);
+        }
+        assert!(matches!(Scope::from_context(asked, &database), Ok(Scope::Local(_))), "or about one database of it");
     }
 }

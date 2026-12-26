@@ -487,7 +487,7 @@ fn export_protocol_declarations() {
     DiagnosisRefusal::export(&config).unwrap();
     DiagnosticAnalysisStatus::export(&config).unwrap();
     DiagnosticCaptureDescription::<()>::export(&config).unwrap();
-    source_read::SourceReadExecutionScope::<()>::export(&config).unwrap();
+    source_read::SourceReadExecutionScope::export(&config).unwrap();
     source_read::SourceReadStageState::<()>::export(&config).unwrap();
     source_read::SourceReadStage::<(), ()>::export(&config).unwrap();
     source_read::SourceReadStages::<(), ()>::export(&config).unwrap();
@@ -653,7 +653,7 @@ fn export_protocol_declarations() {
     recipes::BuiltinRecipeSafety::<()>::export(&config).unwrap();
     recipes::RecipeAdmission::<(), (), ()>::export(&config).unwrap();
     recipes::RecipeCostReceipt::<(), (), ()>::export(&config).unwrap();
-    recipes::RecipeCostScope::<(), ()>::export(&config).unwrap();
+    recipes::RecipeCostScope::<()>::export(&config).unwrap();
     recipes::RecipeDescriptor::<(), (), ()>::export(&config).unwrap();
     recipes::RecipeExecutionAdmission::<(), (), ()>::export(&config).unwrap();
     WindowActivityPoint::<()>::export(&config).unwrap();

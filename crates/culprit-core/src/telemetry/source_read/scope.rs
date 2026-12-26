@@ -7,8 +7,7 @@ use culprit_protocol::{
     source_read::{QuestionDefinition, ReadQuestion},
 };
 
-pub type SourceReadExecutionScope =
-    culprit_protocol::source_read::SourceReadExecutionScope<<SourceReadQuestion as ReadQuestion>::SharedAuthority>;
+pub use culprit_protocol::source_read::SourceReadExecutionScope;
 
 impl SourceReadFocus {
     /// The reader names the operation it actually ran. A detached focus cannot relabel its result.

@@ -1,14 +1,13 @@
 //! The closed selection binds native targets and execution questions. Read owns the original approval.
 use super::{
     CollectionRequest, CollectionSelection, DiagnosticSourceKind, NativeDataset, NativeSettingsContext,
-    RecipeCostScope, RecipeSelector, RecordedExecutionFocus, SnapshotInput, SourceReadQuestion,
+    RecipeCostScope, RecipeSelector, RecordedExecutionFocus, SnapshotInput,
 };
 use culprit_model::EngineId;
 use culprit_protocol::{CollectionBudget, ProfileSelection, RecipePurpose, source_observation::AcquisitionPolicy};
 
 impl ProfileSelection for RecipeSelector {
     type Diagnostic = DiagnosticSourceKind;
-    type Shared = <SourceReadQuestion as culprit_protocol::source_read::ReadQuestion>::SharedAuthority;
 
     fn validated_budget(request: &CollectionRequest) -> Option<&CollectionBudget> {
         request.validate().ok()?;

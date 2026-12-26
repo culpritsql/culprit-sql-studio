@@ -16,8 +16,7 @@ use culprit_protocol::{
     diagnostic_scope::{DiagnosticPeriod, DiagnosticPopulation, DiagnosticScope, DiagnosticSource},
     replication_pressure::ReplicationMeasurement,
     source_read::{
-        NoSharedResource, ObservationOrdinal, QuestionDefinition, ReadAnswer, ReadFocus, ReadQuestion, SelectedRead,
-        SourceReadStages,
+        ObservationOrdinal, QuestionDefinition, ReadAnswer, ReadFocus, ReadQuestion, SelectedRead, SourceReadStages,
     },
 };
 use serde::Serialize;
@@ -60,7 +59,6 @@ impl ReplicationMeasurement for Never {
 }
 impl ReadQuestion for Never {
     type Dataset = DatasetFields<Never>;
-    type SharedAuthority = NoSharedResource;
     fn admission_owner(&self) -> Option<EngineId> {
         match *self {}
     }

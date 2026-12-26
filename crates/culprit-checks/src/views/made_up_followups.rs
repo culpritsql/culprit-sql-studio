@@ -14,7 +14,7 @@ use culprit_protocol::{
     },
     own_rows::{FactOwner, Lends, MemberReads},
     secondary_recovery::SecondaryRecovery,
-    source_read::{FollowupOrigin, NoSharedResource, QuestionDefinition, SnapshotReceipts},
+    source_read::{FollowupOrigin, QuestionDefinition, SnapshotReceipts},
 };
 use std::convert::Infallible;
 
@@ -272,7 +272,6 @@ impl FollowupHost for Journal {
     type Fact = Fact;
     type Condition = Infallible;
     type Runs = Infallible;
-    type Shared = NoSharedResource;
     type Incident = Incident;
 }
 

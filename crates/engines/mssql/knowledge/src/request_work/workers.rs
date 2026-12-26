@@ -10,7 +10,7 @@ use culprit_model::{
     ActivityKey, NativeActivityIdentity, Result, SharedResourceIdentity, SharedResourceKind, plan::digest,
     time::ObservationBounds,
 };
-use culprit_protocol::source_read::{SharedReadAuthority, SourceReadExecutionScope};
+use culprit_protocol::source_read::SourceReadExecutionScope;
 use culprit_protocol::{
     CollectionStop, CollectionTarget, NativeReadContext, SourcePartition,
     activity::{ActivityFrameEntry, ActivityIndex, RequestWork},
@@ -32,16 +32,21 @@ pub(crate) fn worker_point_key(context: &NativeReadContext, observed_at: &str) -
         .map_err(|_| culprit_model::locate_error!(CollectionStop::InvalidPage.error()))
 }
 
+/// What has workers of its own: a server, a node of a Hyperscale database or an elastic pool.
+pub const WORKER_SCOPES: &[SharedResourceKind] =
+    &[SharedResourceKind::Instance, SharedResourceKind::Node, SharedResourceKind::Pool];
+
+fn is_worker_scope(resource: &SharedResourceIdentity) -> bool {
+    resource.engine == crate::ID && WORKER_SCOPES.contains(&resource.kind)
+}
+
 pub enum WorkerReadScope {
     Local(culprit_protocol::LocalResourceReadScope),
-    Shared(crate::source_read::SharedResourceReadScope),
+    Shared(culprit_protocol::SharedResourceReadScope),
 }
 
 impl WorkerReadScope {
-    pub fn for_target(
-        target: &CollectionTarget,
-        execution: &SourceReadExecutionScope<crate::source_read::SharedResourceReadScope>,
-    ) -> Result<Self> {
+    pub fn for_target(target: &CollectionTarget, execution: &SourceReadExecutionScope) -> Result<Self> {
         let scope = match execution {
             SourceReadExecutionScope::Local(local) => Self::Local(local.clone()),
             SourceReadExecutionScope::Shared(shared) => Self::Shared(shared.clone()),
@@ -55,7 +60,7 @@ impl WorkerReadScope {
     pub fn is_valid(&self) -> bool {
         match self {
             Self::Local(scope) => scope.target.engine == crate::ID && scope.is_valid(),
-            Self::Shared(scope) => scope.is_valid(),
+            Self::Shared(scope) => is_worker_scope(&scope.target) && scope.is_valid(),
         }
     }
 
@@ -374,9 +379,7 @@ impl<Request: WorkerRequestObservation> MssqlWorkerStarvationPoint<Request> {
                 }
                 CollectionTarget::ConfiguredConnection(_) => false,
                 CollectionTarget::Shared(owner) => {
-                    owner == &self.worker_scope
-                        && crate::source_read::SharedResourceReadScope::accepts_target(owner)
-                        && self.context.database_writable.is_none()
+                    owner == &self.worker_scope && is_worker_scope(owner) && self.context.database_writable.is_none()
                 }
             }
             && ObservationBounds::new(&self.context.observed_from, &self.context.observed_until)

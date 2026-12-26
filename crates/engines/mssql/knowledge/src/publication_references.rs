@@ -2,7 +2,7 @@
 use crate::{
     facts::{MssqlFact, snapshot::OwnSource},
     request_work::page_waits::{PageScopeAdmission, PageTargetScope},
-    source_read::{MssqlQuestion, SharedResourceReadScope},
+    source_read::MssqlQuestion,
 };
 use culprit_model::{
     NativeIdentity, Result,
@@ -109,7 +109,7 @@ fn answered_read(question: MssqlQuestion, context: &NativeReadContext) -> Result
         return Err(locate_error!(CollectionStop::InvalidPage.error()));
     }
     let authority = crate::source_read::definition(question).policy.authority;
-    let read = SourceReadExecutionScope::<SharedResourceReadScope>::under(authority, context)?;
+    let read = SourceReadExecutionScope::under(authority, context)?;
     Ok(ReplacedPart::read_context(read.key()?, context))
 }
 

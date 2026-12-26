@@ -13,16 +13,14 @@ use culprit_protocol::{
     source_read::{AsksAboutRequest, SelectedRead, SourceReadExecutionScope},
 };
 
-type Selection<D, Row, Target, Focus, Shared> =
-    CollectionSelection<D, Row, Target, Focus, SourceReadExecutionScope<Shared>>;
+type Selection<D, Row, Target, Focus> = CollectionSelection<D, Row, Target, Focus, SourceReadExecutionScope>;
 
-type Request<D, N, L, Target, Focus, Shared> =
-    CollectionRequestFields<Selection<D, RequestPoint<N, L>, Target, Focus, Shared>>;
+type Request<D, N, L, Target, Focus> = CollectionRequestFields<Selection<D, RequestPoint<N, L>, Target, Focus>>;
 
 impl ReadKind {
-    pub fn capture_selection<D, N, L, Target, Focus, Shared>(
+    pub fn capture_selection<D, N, L, Target, Focus>(
         self,
-        request: &Request<D, N, L, Target, Focus, Shared>,
+        request: &Request<D, N, L, Target, Focus>,
     ) -> Result<CaptureSelection>
     where
         D: Copy + PartialEq + From<MysqlCaptureDataset>,
@@ -85,9 +83,9 @@ pub struct BlockingSelection<'a, Row, Focus> {
 }
 
 impl BlockingDetail {
-    pub fn selection<D, N, L, Target, Focus, Shared>(
+    pub fn selection<D, N, L, Target, Focus>(
         self,
-        selection: &Selection<D, RequestPoint<N, L>, Target, Focus, Shared>,
+        selection: &Selection<D, RequestPoint<N, L>, Target, Focus>,
     ) -> Option<BlockingSelection<'_, RequestPoint<N, L>, Focus>>
     where
         N: RequestSession,

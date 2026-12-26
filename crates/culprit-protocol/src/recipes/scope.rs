@@ -4,7 +4,7 @@ use crate::{
     diagnostic_scope::{DiagnosticScope, DiagnosticSource},
     invalid_page,
     source_observation::CollectionSource,
-    source_read::{SharedReadAuthority, SourceReadExecutionScope},
+    source_read::SourceReadExecutionScope,
     valid_key,
 };
 use culprit_model::{Result, SharedResourceIdentity};
@@ -21,20 +21,20 @@ pub trait RecipeDiagnostic: DiagnosticSource + Clone {
 #[serde(tag = "kind", content = "data", rename_all = "kebab-case", deny_unknown_fields)]
 #[derive(culprit_model::EngineOwners)]
 #[engine_owners(api = culprit_model, id = culprit_model::EngineId)]
-pub enum RecipeCostScope<Source, Shared> {
+pub enum RecipeCostScope<Source> {
     Activity(DiagnosticScope<Source>),
     RecordedExecution(DiagnosticScope<Source>),
-    NativeRead(SourceReadExecutionScope<Shared>),
+    NativeRead(SourceReadExecutionScope),
     SharedResource { target: SharedResourceIdentity, partition: SourcePartition, source: String },
 }
 
-impl<Source, Shared> From<DiagnosticScope<Source>> for RecipeCostScope<Source, Shared> {
+impl<Source> From<DiagnosticScope<Source>> for RecipeCostScope<Source> {
     fn from(scope: DiagnosticScope<Source>) -> Self {
         Self::Activity(scope)
     }
 }
 
-impl<Source: RecipeDiagnostic, Shared: SharedReadAuthority + Serialize> RecipeCostScope<Source, Shared> {
+impl<Source: RecipeDiagnostic> RecipeCostScope<Source> {
     pub fn from_diagnostic(original: &DiagnosticScope<Source>, selector: &Source::Selector) -> Self {
         if Source::recorded_selector(original).as_ref() == Some(selector) {
             Self::RecordedExecution(original.clone())

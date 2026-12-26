@@ -9,8 +9,6 @@ use crate::{
 };
 use culprit_model::{Result, SourceState};
 
-type Execution<Q> = SourceReadExecutionScope<<Q as ReadQuestion>::SharedAuthority>;
-
 impl<D, Settings, Request, Blocking, Scope, Fact>
     SourceObservation<DatasetFields<D>, Settings, Request, Blocking, Scope, Fact>
 where
@@ -85,12 +83,12 @@ where
         focus: &impl SelectedRead<Dataset = D, Question = Fact::Question, Scope = Fact>,
         context: &NativeReadContext,
         expected: SourceState,
-    ) -> Result<Option<Execution<Fact::Question>>> {
+    ) -> Result<Option<SourceReadExecutionScope>> {
         let Some((header, state)) = Self::selected_response(source, focus)? else { return Ok(None) };
         if header.execution.as_ref() != context || state != expected {
             return Ok(None);
         }
-        Ok(Execution::<Fact::Question>::from_context(focus.question(), context)
+        Ok(SourceReadExecutionScope::from_context(focus.question(), context)
             .ok()
             .filter(|scope| focus.validated_target().is_some_and(|target| scope.matches_target(target))))
     }

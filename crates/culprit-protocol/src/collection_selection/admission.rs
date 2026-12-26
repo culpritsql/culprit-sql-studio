@@ -7,7 +7,7 @@ use crate::{
     activity::{ActivityLock, ActivityRequestFocus, RequestPoint, RequestSession, SnapshotSelectionFocus},
     event_history::valid_position,
     history_bounds, invalid_page,
-    source_read::{ReadQuestion, SelectedRead, SharedReadAuthority, SourceReadExecutionScope},
+    source_read::{ReadQuestion, SelectedRead, SourceReadExecutionScope},
     valid_key,
 };
 use chrono::{DateTime, Utc};
@@ -52,14 +52,13 @@ impl<D, Row, Target, Focus, Execution> CollectionRequestFields<CollectionSelecti
     }
 }
 
-impl<D, Row, Target, Focus, Shared> CollectionSelection<D, Row, Target, Focus, SourceReadExecutionScope<Shared>>
+impl<D, Row, Target, Focus> CollectionSelection<D, Row, Target, Focus, SourceReadExecutionScope>
 where
-    Focus: SelectedRead<Dataset = D, Question: ReadQuestion<SharedAuthority = Shared>>,
-    Shared: SharedReadAuthority,
+    Focus: SelectedRead<Dataset = D, Question: ReadQuestion>,
 {
     /// Project the requested operation from an admitted collection. A reader
     /// cannot take the scope belonging to a different question.
-    pub fn selected_read(&self, native: Focus::Question) -> Result<(&Focus, &SourceReadExecutionScope<Shared>)> {
+    pub fn selected_read(&self, native: Focus::Question) -> Result<(&Focus, &SourceReadExecutionScope)> {
         match self {
             Self::SourceRead { focus, execution } if focus.question() == native => Ok((focus, execution)),
             _ => Err(invalid_page()),
@@ -82,15 +81,14 @@ where
     }
 }
 
-impl<D, N, L, Target, Focus, Shared>
-    CollectionRequestFields<CollectionSelection<D, RequestPoint<N, L>, Target, Focus, SourceReadExecutionScope<Shared>>>
+impl<D, N, L, Target, Focus>
+    CollectionRequestFields<CollectionSelection<D, RequestPoint<N, L>, Target, Focus, SourceReadExecutionScope>>
 where
     N: RequestSession,
     L: ActivityLock,
     D: SnapshotAdmission<RequestPoint<N, L>>,
     Target: SelectionTarget<D, RequestPoint<N, L>>,
-    Focus: SelectedRead<Dataset = D, Question: ReadQuestion<SharedAuthority = Shared>>,
-    Shared: SharedReadAuthority,
+    Focus: SelectedRead<Dataset = D, Question: ReadQuestion>,
 {
     /// Establish request and target ownership before any family-specific check runs.
     pub fn validate_source(&self, source: &impl crate::source_observation::CollectionSource) -> Result<()> {

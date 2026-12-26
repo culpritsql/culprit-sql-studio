@@ -23,7 +23,7 @@ use crate::{
     DiagnosticCaptureRef, DiagnosticScopeKey, NativeDatasetRules, PagedSnapshotDescription,
     derived_diagnosis::DerivedDiagnosisDescription,
     invalid_page,
-    source_read::{ReadQuestion, SelectedRead, SharedReadAuthority, SourceReadExecutionScope},
+    source_read::{ReadQuestion, SelectedRead, SourceReadExecutionScope},
 };
 use culprit_model::{CaptureIdentity, Result, SourceContinuity, SourceState, StateSourceCoverage, locate_error};
 
@@ -160,17 +160,15 @@ where
 {
     /// Admit the actual recorded observation before comparing the selected family,
     /// its row budget and any additional owner-specific authority.
-    pub fn matches_request<Source, Focus, Shared>(
+    pub fn matches_request<Source, Focus>(
         source: &Source,
-        request: &SelectedRequest<D, RequestPoint<N, L>, Fact, Focus, SourceReadExecutionScope<Shared>>,
+        request: &SelectedRequest<D, RequestPoint<N, L>, Fact, Focus, SourceReadExecutionScope>,
     ) -> Result<()>
     where
         D: SnapshotAdmission<RequestPoint<N, L>>,
         Fact: SelectionTarget<D, RequestPoint<N, L>> + ScopeProof<DatasetFields<D>, Source, RequestPoint<N, L>>,
-        Fact::Question: ReadQuestion<SharedAuthority = Shared>,
         Source: RequestCapture<D, RequestPoint<N, L>, Observation = Self>,
         Focus: SelectedRead<Dataset = D, Question = Fact::Question, Scope = Fact>,
-        Shared: SharedReadAuthority,
         RequestPoint<N, L>: PartialEq,
     {
         request.validate_source(source)?;

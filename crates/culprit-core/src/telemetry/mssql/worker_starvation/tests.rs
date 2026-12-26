@@ -8,14 +8,13 @@ use culprit_model::Counter;
 use culprit_model::plan::digest;
 use culprit_model::{CaptureIdentity, SourceContinuity, StateSourceCoverage};
 use culprit_mssql::operations::queues::{QueueKind, QueueSample};
-use culprit_mssql::source_read::SharedResourceReadScope;
 use culprit_mssql::test_support::workers::point;
 use culprit_mssql_portable::capture::MssqlDataset;
 use culprit_mssql_portable::capture::MssqlQuestion;
 use culprit_protocol::CollectionSubject;
+use culprit_protocol::SharedResourceReadScope;
 use culprit_protocol::SourceReadHeader;
 use culprit_protocol::own_rows::{Lends, RowView};
-use culprit_protocol::source_read::SharedReadAuthority;
 use culprit_protocol::{CollectionTarget, DatasetFields, NativeReadContext, SourcePartition};
 #[test]
 fn local_readonly_and_shared_resource_scopes_are_distinct_and_shared_role_is_not_fabricated() {

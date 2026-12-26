@@ -21,7 +21,6 @@ culprit_knowledge_roster::engine_questions! {
 
 impl ReadQuestion for SourceReadQuestion {
     type Dataset = SnapshotDataset;
-    type SharedAuthority = culprit_mssql::source_read::SharedResourceReadScope;
 
     fn contract(self) -> QuestionDefinition<SnapshotDataset> {
         self.definition()

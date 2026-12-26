@@ -23,6 +23,7 @@ pub use activity::{
     UnknownWaitOwner,
 };
 pub use local_resource_scope::LocalResourceReadScope;
+pub use shared_resource_scope::SharedResourceReadScope;
 mod admission;
 mod archive_metrics;
 mod archive_outbox;
@@ -133,6 +134,7 @@ pub mod scheduler;
 pub mod secondary_recovery;
 mod session;
 pub mod settings;
+mod shared_resource_scope;
 mod snapshot;
 pub mod source_observation;
 pub mod source_overhead;

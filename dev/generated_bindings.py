@@ -217,7 +217,7 @@ PROTOCOL = frozenset(name + ".ts" for name in """
     protocol/CapturedRead protocol/CollectionDescription protocol/Sample protocol/ObservationFrame protocol/Dataset protocol/DeclaredDataset
     protocol/Selection protocol/CollectionRequest protocol/CollectionRead protocol/SourceCompletion
     DeadlockEvent EventHistoryDescription ExportedRecord
-    LocalResourceReadScope CollectionBudget TelemetryStream TelemetrySemantics RecipePurpose RecipeQualificationGap ConnectionTestKind SourceAdmissionRoute
+    LocalResourceReadScope SharedResourceReadScope CollectionBudget TelemetryStream TelemetrySemantics RecipePurpose RecipeQualificationGap ConnectionTestKind SourceAdmissionRoute
     CollectionAdmissionRecord CollectionAdmissionStatus SavedAdmissionTarget ScanRecoveryRoute ScanRecoveryStatus
     CurrentRecoveryTarget RecoveryLabel RecoveryTransport
     CapturedRange CollectedFile CollectorConnectionOutcome DefinitionContentKind
@@ -348,7 +348,7 @@ CONCRETE_SHADOWS = {
         "Request": (
             "CollectionRequest<CollectionSelection<NativeDataset, "
             "ActivityPoint<ActivitySessionContext<SessionNativeContext> | null, NativeLockEvidence>, "
-            "EngineFact, SourceReadFocus, SourceReadExecutionScope<SharedResourceReadScope>>>"
+            "EngineFact, SourceReadFocus, SourceReadExecutionScope>>"
         ),
         "Investigation": "DiagnosticInvestigationLineage",
         "Description": "CollectionDescription", "ReadMetrics": "ReadWorkMetrics<NativeSessionReadWork>",
@@ -526,7 +526,6 @@ def binding_owners():
 
             MssqlColumnstoreRowgroup
             MemoryFailureJsonDocument MemoryFailureJsonQualification MemoryFailureSnapshot MssqlOutOfMemoryObservation
-            SharedResourceReadScope
             CurrentExecutionProfileAnswer CurrentExecutionProfileReport OutputGrantRetentionAnswer WorkerStarvationAnswer
             RelationalInputAnswer RelationalInputGap RelationalInputSelection
             QueryCompilationAnswer QueryCompilationGap QueryCompilationSelection

@@ -1,8 +1,8 @@
 //! An incident of an engine that asks two follow-up questions of its own.
 use super::super::*;
 use crate::{
-    CollectionTarget, DatasetFields, DiagnosticEvidenceRef, NativeReadContext, NativeRecordIdentity,
-    REPRESENTATION_VERSION, SourcePartition, TelemetryStream, batch_id,
+    CollectionTarget, DatasetFields, DiagnosticEvidenceRef, NativeRecordIdentity, REPRESENTATION_VERSION,
+    TelemetryStream, batch_id,
     custody::EvidenceOrigin,
     derived_diagnosis::responsibility::Responsibility,
     diagnostic_revision::{
@@ -13,8 +13,7 @@ use crate::{
     replication_pressure::ReplicationMeasurement,
 };
 use culprit_model::{
-    CaptureIdentity, CaptureRevision, DatabaseIdentity, Digest, EngineId, i18n::Message,
-    identity::SharedResourceIdentity, workload::family::StatementId,
+    CaptureIdentity, CaptureRevision, DatabaseIdentity, Digest, EngineId, i18n::Message, workload::family::StatementId,
 };
 use std::sync::LazyLock;
 
@@ -81,23 +80,6 @@ impl ReplicationMeasurement for Never {
         match self {}
     }
 }
-impl SharedReadAuthority for Never {
-    fn accepts_target(_: &SharedResourceIdentity) -> bool {
-        false
-    }
-    fn from_context(_: &NativeReadContext) -> Result<Self> {
-        unreachable!()
-    }
-    fn is_valid(&self) -> bool {
-        match *self {}
-    }
-    fn target(&self) -> &SharedResourceIdentity {
-        match *self {}
-    }
-    fn partition(&self) -> &SourcePartition {
-        match *self {}
-    }
-}
 impl ReadAnswer for Never {
     fn capture(&self) -> &DiagnosticCaptureRef {
         match *self {}
@@ -114,7 +96,6 @@ pub(crate) enum Question {
 
 impl ReadQuestion for Question {
     type Dataset = DatasetFields<Never>;
-    type SharedAuthority = Never;
     fn admission_owner(&self) -> Option<EngineId> {
         Some(ENGINE)
     }
