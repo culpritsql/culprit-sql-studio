@@ -4,7 +4,7 @@ use super::{
     held_cleanup, memory_grant, memory_queue, network_wait, row_lock_waits, tier_limit, worker_pressure,
 };
 use crate::analysis::waits::snapshot_with;
-use crate::{ResourceSample, WaitStat, facts::postgres};
+use crate::{ResourceSample, WaitStat};
 use culprit_model::Counter;
 use culprit_model::MeasurementScope;
 use culprit_model::finding::Actionability;
@@ -12,6 +12,7 @@ use culprit_model::resources::{CleanupHolder, TransactionActivity};
 use culprit_model::resources::{OpenTransaction, Signal, SignalThresholds, SignalUnit};
 use culprit_model::{Severity, SignalScope};
 use culprit_mssql::resources::scan_pressure::signals::{pending_grants_signal, threadpool_now_signal};
+use culprit_postgres_knowledge::facts as postgres;
 
 fn with_signals(engine: culprit_model::EngineId, signals: Vec<Signal>) -> Snapshot {
     let mut s = snapshot_with(engine);

@@ -1,5 +1,5 @@
 use super::{FocusedRequestResult, MaintenanceProgressSnapshot, explain, t};
-use crate::facts::{EngineFact, PostgresFact};
+use crate::facts::EngineFact;
 use culprit_model::Counter;
 use culprit_model::DatabaseIdentity;
 use culprit_model::coverage::SourceState;
@@ -11,6 +11,7 @@ use culprit_model::{
         FocusedRequestBinding, FocusedRequestMembership, NativeIdentity, SharedResourceIdentity, SharedResourceKind,
     },
 };
+use culprit_postgres_knowledge::facts::PostgresFact;
 use culprit_postgres_knowledge::{
     family::maintenance_command::MaintenanceCommand,
     maintenance_progress::{
@@ -95,7 +96,7 @@ fn snapshot() -> MaintenanceProgressSnapshot {
         observations: vec![crate::Observation::engine_sample(
             source,
             pg_point().key().unwrap(),
-            crate::facts::PostgresFact::MaintenanceProgress(Box::new(pg_point())).into(),
+            culprit_postgres_knowledge::facts::PostgresFact::MaintenanceProgress(Box::new(pg_point())).into(),
         )],
     }
 }

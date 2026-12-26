@@ -410,7 +410,8 @@ fn source_read_snapshot_defenses_identify_the_qualified_shape_and_binding() {
 
 #[test]
 fn activity_source_read_defenses_refuse_bad_scope_coverage_and_execution_question() {
-    use crate::facts::{EngineFact, PostgresFact};
+    use crate::facts::EngineFact;
+    use culprit_postgres_knowledge::facts::PostgresFact;
 
     let (completed, request) = crate::telemetry::source_read::tests::snapshot_request_fixture();
     let CollectionSelection::SourceRead { execution, .. } = &request.selection else { unreachable!() };
@@ -516,7 +517,8 @@ fn focused_snapshot_defenses_check_coverage_source_subject_and_target() {
 
 #[test]
 fn local_headers_and_scoped_history_keep_their_defensive_admission_rules() {
-    use crate::facts::{EngineFact, PostgresFact};
+    use crate::facts::EngineFact;
+    use culprit_postgres_knowledge::facts::PostgresFact;
 
     let mut derived = crate::derived_diagnosis::tests::description();
     let analysis_id = derived.analysis_id.clone();

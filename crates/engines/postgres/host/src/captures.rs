@@ -86,12 +86,12 @@ fn bind_row(
         PageRow::Retention(holder) => TelemetryRecord::Operational(Observation::engine_sample(
             source,
             holder.key()?,
-            culprit_core::facts::PostgresFact::Retention(holder).into(),
+            culprit_postgres_knowledge::facts::PostgresFact::Retention(holder).into(),
         )),
         PageRow::RetentionCoverage(coverage) => TelemetryRecord::Operational(Observation::engine_sample(
             source,
             coverage.key()?,
-            culprit_core::facts::PostgresFact::RetentionCoverage(coverage).into(),
+            culprit_postgres_knowledge::facts::PostgresFact::RetentionCoverage(coverage).into(),
         )),
     })
 }

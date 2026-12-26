@@ -80,7 +80,7 @@ pub fn transaction_metadata_continuation_result(
     let (source, mut records) = transaction_metadata_result_at(focus, execution, source_case, from, at, until);
     if let Some(TelemetryRecord::Operational(row)) = records.first_mut() {
         let culprit_core::ObservationBody::Engine(culprit_core::facts::EngineFact::Postgres(
-            culprit_core::facts::PostgresFact::PostgresTransactionMetadata(point),
+            culprit_postgres_knowledge::facts::PostgresFact::PostgresTransactionMetadata(point),
         )) = &mut row.body
         else {
             unreachable!()

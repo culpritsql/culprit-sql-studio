@@ -182,7 +182,7 @@ fn evidence(
     let record = TelemetryRecord::Operational(culprit_core::Observation::engine_sample(
         native_source,
         point.key().unwrap(),
-        culprit_core::facts::PostgresFact::MaintenanceProgress(Box::new(point)).into(),
+        culprit_postgres_knowledge::facts::PostgresFact::MaintenanceProgress(Box::new(point)).into(),
     ));
     ExportedRecord::new_in(
         &source,
@@ -303,7 +303,7 @@ mod tests {
                 _ => {
                     let TelemetryRecord::Operational(row) = &mut record else { panic!() };
                     let culprit_core::ObservationBody::Engine(culprit_core::facts::EngineFact::Postgres(
-                        culprit_core::facts::PostgresFact::MaintenanceProgress(point),
+                        culprit_postgres_knowledge::facts::PostgresFact::MaintenanceProgress(point),
                     )) = &mut row.body
                     else {
                         panic!()

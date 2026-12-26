@@ -353,14 +353,14 @@ async fn native_streamed_statements_definitions_and_health_pass_through_common_c
                         assert!(set.is_valid());
                     }
                     culprit_core::ObservationBody::Engine(culprit_core::facts::EngineFact::Postgres(
-                        culprit_core::facts::PostgresFact::Retention(holder),
+                        culprit_postgres_knowledge::facts::PostgresFact::Retention(holder),
                     )) => {
                         assert!(holder.is_valid());
                         assert!(!holder.horizons.is_empty());
                         assert_eq!(holder.code_ownership, PayloadUnavailable::NotCollected);
                     }
                     culprit_core::ObservationBody::Engine(culprit_core::facts::EngineFact::Postgres(
-                        culprit_core::facts::PostgresFact::RetentionCoverage(coverage),
+                        culprit_postgres_knowledge::facts::PostgresFact::RetentionCoverage(coverage),
                     )) => {
                         assert_eq!(dataset, SnapshotDataset::Cleanup);
                         assert!(coverage.is_valid());
@@ -462,7 +462,7 @@ async fn native_streamed_statements_definitions_and_health_pass_through_common_c
     assert_eq!(records.len(), 1, "an empty native holder set still carries its qualification metadata");
     let TelemetryRecord::Operational(record) = &records[0].record else { panic!() };
     let culprit_core::ObservationBody::Engine(culprit_core::facts::EngineFact::Postgres(
-        culprit_core::facts::PostgresFact::RetentionCoverage(qualification),
+        culprit_postgres_knowledge::facts::PostgresFact::RetentionCoverage(qualification),
     )) = &record.body
     else {
         panic!()

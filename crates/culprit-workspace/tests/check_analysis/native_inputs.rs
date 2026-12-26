@@ -1,7 +1,8 @@
 //! Small native controls for the demo snapshots used by these integration tests.
-use culprit_core::{SnapshotDraft, facts::postgres, telemetry::StatementGrantSnapshot};
+use culprit_core::{SnapshotDraft, telemetry::StatementGrantSnapshot};
 use culprit_model::{coverage::SourceOutcome, resources::OpenTransaction};
 use culprit_mssql::facts::scan::edit_statement_grants;
+use culprit_postgres_knowledge::facts as postgres;
 use culprit_postgres_knowledge::{
     retention::RetentionSnapshot,
     settings::cohort::{PostgresSettingsAcquisition, PostgresSettingsRead},

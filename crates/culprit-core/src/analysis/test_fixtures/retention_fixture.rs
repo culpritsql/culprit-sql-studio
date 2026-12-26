@@ -6,7 +6,7 @@ use culprit_postgres_knowledge::retention::{
     RetentionSourceCoverage,
 };
 
-use crate::{SnapshotDraft as Snapshot, facts::postgres};
+use crate::SnapshotDraft as Snapshot;
 use culprit_model::MeasurementScope;
 use culprit_model::{
     NativeActivityIdentity,
@@ -17,6 +17,7 @@ use culprit_model::{
     coverage::SourceState,
     resources::{CleanupHolder, OpenTransaction},
 };
+use culprit_postgres_knowledge::facts as postgres;
 
 pub(crate) fn observation(snapshot: &Snapshot, display: &OpenTransaction) -> RetentionObservation {
     let source = match display.holder {

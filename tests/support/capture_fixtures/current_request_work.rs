@@ -438,7 +438,9 @@ pub fn assert_current_request_work_capture(
                 assert_eq!(point.work.logical_reads, None);
                 assert!(point.work.is_valid());
             }
-            culprit_core::facts::EngineFact::Postgres(culprit_core::facts::PostgresFact::CurrentRequestWork(point)) => {
+            culprit_core::facts::EngineFact::Postgres(
+                culprit_postgres_knowledge::facts::PostgresFact::CurrentRequestWork(point),
+            ) => {
                 assert_eq!(&point.actor, result.expected_actor().unwrap());
                 assert_eq!(point.progress.bytes_processed, Some(Counter::new(9_007_199_254_740_993)));
                 assert_eq!(point.progress.bytes_total, Some(Counter::new(0)));

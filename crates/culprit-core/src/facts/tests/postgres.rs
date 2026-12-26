@@ -1,6 +1,7 @@
 //! PostgreSQL's facts in a scan that Core shares.
-use crate::{SnapshotDraft, analysis::postgres_settings_fixture::record_settings_acquisition, facts::postgres::scan};
+use crate::{SnapshotDraft, analysis::postgres_settings_fixture::record_settings_acquisition};
 use culprit_model::{MeasurementScope, catalog::Setting};
+use culprit_postgres_knowledge::facts::scan;
 use culprit_postgres_knowledge::settings::cohort::PostgresSettingsRead;
 use culprit_protocol::settings::SettingObservation;
 

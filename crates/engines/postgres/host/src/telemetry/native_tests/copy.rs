@@ -51,7 +51,7 @@ async fn genuine_copy_stdin_retains_exact_original_native_scope_request_and_prog
             assert_eq!(point.records.len(), 1);
             let TelemetryRecord::Operational(row) = &point.records[0].record else { panic!() };
             let culprit_core::ObservationBody::Engine(culprit_core::facts::EngineFact::Postgres(
-                culprit_core::facts::PostgresFact::CurrentRequestWork(work),
+                culprit_postgres_knowledge::facts::PostgresFact::CurrentRequestWork(work),
             )) = &row.body
             else {
                 panic!()

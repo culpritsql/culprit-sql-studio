@@ -28,7 +28,7 @@ pub async fn native_maintenance_progress_preserves_original_actor_scope_role_pha
                 TelemetryRecord::Operational(culprit_core::Observation {
                     body:
                         culprit_core::ObservationBody::Engine(culprit_core::facts::EngineFact::Postgres(
-                            culprit_core::facts::PostgresFact::MaintenanceProgress(point),
+                            culprit_postgres_knowledge::facts::PostgresFact::MaintenanceProgress(point),
                         )),
                     ..
                 }) => (&point.actor, point.command, point.index_reference(), serde_json::to_string(point).unwrap()),

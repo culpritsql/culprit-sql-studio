@@ -5,11 +5,7 @@ use crate::{
 };
 use culprit_core::{
     ConnectionOutcomeSnapshot, NativeTableFacts, Observation, ObservationBody, Snapshot, SnapshotAcquisition,
-    SnapshotNative, TableNative,
-    adapter_capture::split_workload,
-    facts::{EngineFact, PostgresFact},
-    source_id,
-    waits::PressureNative,
+    SnapshotNative, TableNative, adapter_capture::split_workload, facts::EngineFact, source_id, waits::PressureNative,
 };
 use culprit_model::{
     MeasurementScope, SnapshotBase,
@@ -19,6 +15,7 @@ use culprit_model::{
     resources::FileScope,
     snapshot_options::{RecordedScanRequest, SnapshotOptions},
 };
+use culprit_postgres_knowledge::facts::{PostgresFact, rows::FactIn};
 use culprit_postgres_knowledge::{
     ID,
     retention::RetentionCoverage,
@@ -115,7 +112,7 @@ pub(crate) fn bind(read: PostgresScan, options: &SnapshotOptions) -> Result<Snap
     Snapshot::from_parts(SnapshotBase::assemble(fields, Default::default())?, native).map(SnapshotAcquisition::from)
 }
 
-fn scan_fact(source: &str, value: PostgresFact) -> Observation {
+fn scan_fact(source: &str, value: FactIn<Observation>) -> Observation {
     Observation::database(source, ObservationBody::Engine(EngineFact::Postgres(value)))
 }
 

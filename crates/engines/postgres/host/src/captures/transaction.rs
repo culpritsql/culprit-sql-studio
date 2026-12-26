@@ -28,7 +28,7 @@ pub fn bind_postgres_transaction(read: TransactionRead, request: &CollectionRequ
                 POSTGRES_TRANSACTION_METADATA_SOURCE,
                 point.key()?,
                 culprit_core::ObservationBody::Engine(culprit_core::facts::EngineFact::Postgres(
-                    culprit_core::facts::PostgresFact::PostgresTransactionMetadata(point),
+                    culprit_postgres_knowledge::facts::PostgresFact::PostgresTransactionMetadata(point),
                 )),
             )))
         })

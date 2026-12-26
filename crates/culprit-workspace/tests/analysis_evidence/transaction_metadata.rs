@@ -1,7 +1,7 @@
-use culprit_core::facts::PostgresFact;
 use culprit_core::telemetry::{IncidentJournal, SourceReadAnswer};
 use culprit_model::Counter;
 use culprit_model::{CaptureIdentity, CaptureRevision, plan::digest, time::ObservationBounds};
+use culprit_postgres_knowledge::facts::PostgresFact;
 use culprit_postgres_knowledge::transaction_metadata::{
     PostgresAnswer, PostgresSlruChange, PostgresSlruChangeGap, PostgresSlruCounterChange, PostgresSlruKind,
     SlruOriginal, TransactionMetadataAnswer, TransactionMetadataWait, report,
@@ -87,7 +87,7 @@ fn compare(
     let TelemetryRecord::Operational(culprit_core::Observation {
         body:
             culprit_core::ObservationBody::Engine(culprit_core::facts::EngineFact::Postgres(
-                culprit_core::facts::PostgresFact::PostgresTransactionMetadata(point),
+                culprit_postgres_knowledge::facts::PostgresFact::PostgresTransactionMetadata(point),
             )),
         ..
     }) = &current.row.record
@@ -214,7 +214,7 @@ fn edited_row_or_source_cannot_borrow_a_canonical_endpoint_reference() {
     let TelemetryRecord::Operational(culprit_core::Observation {
         body:
             culprit_core::ObservationBody::Engine(culprit_core::facts::EngineFact::Postgres(
-                culprit_core::facts::PostgresFact::PostgresTransactionMetadata(point),
+                culprit_postgres_knowledge::facts::PostgresFact::PostgresTransactionMetadata(point),
             )),
         ..
     }) = &mut before.row.record

@@ -123,7 +123,8 @@ pub(super) async fn capture_with_cancellation(
             row.clone()
         })
         .collect();
-    use culprit_core::facts::{EngineFact, PostgresFact};
+    use culprit_core::facts::EngineFact;
+    use culprit_postgres_knowledge::facts::PostgresFact;
     let EngineFact::Postgres(PostgresFact::TimescaleJobs { snapshot, read_complete: true }) =
         EngineFact::jobs_from_source(source, observations, true).unwrap()
     else {
@@ -149,7 +150,7 @@ pub(super) fn state<'a>(
 ) -> &'a TimescaleJobState {
     let mut matches = snapshot.observations.iter().filter_map(|row| match &row.body {
         culprit_core::ObservationBody::Engine(culprit_core::facts::EngineFact::Postgres(
-            culprit_core::facts::PostgresFact::TimescaleJobState(point),
+            culprit_postgres_knowledge::facts::PostgresFact::TimescaleJobState(point),
         )) if point.job_id == id => Some(point.as_ref()),
         _ => None,
     });
@@ -167,7 +168,7 @@ pub(super) fn runs<'a>(
         .iter()
         .filter_map(|row| match &row.body {
             culprit_core::ObservationBody::Engine(culprit_core::facts::EngineFact::Postgres(
-                culprit_core::facts::PostgresFact::TimescaleJobRun(point),
+                culprit_postgres_knowledge::facts::PostgresFact::TimescaleJobRun(point),
             )) if point.job_id == id => Some(point.as_ref()),
             _ => None,
         })

@@ -43,7 +43,7 @@ async fn jobs_reconstruct_from_the_existing_operational_projection_with_original
                     panic!("bounded native job facts stay inline")
                 };
                 assert_eq!(*actual, expected);
-                if matches!(&expected.record, TelemetryRecord::Operational(culprit_core::Observation { body: culprit_core::ObservationBody::Engine(culprit_core::facts::EngineFact::Postgres(culprit_core::facts::PostgresFact::TimescaleJobState(point))), .. }) if point.configuration_check.is_some())
+                if matches!(&expected.record, TelemetryRecord::Operational(culprit_core::Observation { body: culprit_core::ObservationBody::Engine(culprit_core::facts::EngineFact::Postgres(culprit_postgres_knowledge::facts::PostgresFact::TimescaleJobState(point))), .. }) if point.configuration_check.is_some())
                 {
                     let mut altered = values.clone();
                     let details = altered.get_mut("Details").unwrap();

@@ -23,7 +23,8 @@ fn timescale_jobs_from_source(
     source: &CollectionDescription,
     observations: Vec<crate::Observation>,
 ) -> culprit_model::Result<TimescaleJobsSnapshot<crate::Observation>> {
-    use crate::facts::{EngineFact, PostgresFact};
+    use crate::facts::EngineFact;
+    use culprit_postgres_knowledge::facts::PostgresFact;
     let EngineFact::Postgres(PostgresFact::TimescaleJobs { snapshot, read_complete: false }) =
         EngineFact::jobs_from_source(source, observations, false)?
     else {
@@ -103,7 +104,7 @@ fn source(rows: &[crate::Observation]) -> CollectionDescription {
                     StateSourceCoverage::observed(TIMESCALE_CONTINUOUS_AGGREGATES_SOURCE.into(), 0, true),
                 ],
             },
-            crate::facts::EngineFact::Postgres(crate::facts::PostgresFact::TimescaleJobsScope {
+            crate::facts::EngineFact::Postgres(culprit_postgres_knowledge::facts::PostgresFact::TimescaleJobsScope {
                 metadata: Box::new(metadata()),
             }),
         ),
@@ -114,7 +115,7 @@ fn row(run: TimescaleJobRun) -> crate::Observation {
         TIMESCALE_JOB_RUNS_SOURCE,
         run.key().unwrap(),
         crate::ObservationBody::Engine(crate::facts::EngineFact::Postgres(
-            crate::facts::PostgresFact::TimescaleJobRun(Box::new(run)),
+            culprit_postgres_knowledge::facts::PostgresFact::TimescaleJobRun(Box::new(run)),
         )),
     )
 }
@@ -161,7 +162,9 @@ fn exact_original_view_window_and_source_are_required_at_export_even_with_no_row
                     snapshot,
                     header: None,
                     scope:
-                        Some(crate::facts::EngineFact::Postgres(crate::facts::PostgresFact::TimescaleJobsScope { .. })),
+                        Some(crate::facts::EngineFact::Postgres(
+                            culprit_postgres_knowledge::facts::PostgresFact::TimescaleJobsScope { .. },
+                        )),
                 } = &mut changed.observation
                 else {
                     panic!()
@@ -172,10 +175,9 @@ fn exact_original_view_window_and_source_are_required_at_export_even_with_no_row
                 let SourceObservation::Snapshot {
                     header: None,
                     scope:
-                        Some(crate::facts::EngineFact::Postgres(crate::facts::PostgresFact::TimescaleJobsScope {
-                            metadata,
-                            ..
-                        })),
+                        Some(crate::facts::EngineFact::Postgres(
+                            culprit_postgres_knowledge::facts::PostgresFact::TimescaleJobsScope { metadata, .. },
+                        )),
                     ..
                 } = &mut changed.observation
                 else {
@@ -187,10 +189,9 @@ fn exact_original_view_window_and_source_are_required_at_export_even_with_no_row
                 let SourceObservation::Snapshot {
                     header: None,
                     scope:
-                        Some(crate::facts::EngineFact::Postgres(crate::facts::PostgresFact::TimescaleJobsScope {
-                            metadata,
-                            ..
-                        })),
+                        Some(crate::facts::EngineFact::Postgres(
+                            culprit_postgres_knowledge::facts::PostgresFact::TimescaleJobsScope { metadata, .. },
+                        )),
                     ..
                 } = &mut changed.observation
                 else {
@@ -202,10 +203,9 @@ fn exact_original_view_window_and_source_are_required_at_export_even_with_no_row
                 let SourceObservation::Snapshot {
                     header: None,
                     scope:
-                        Some(crate::facts::EngineFact::Postgres(crate::facts::PostgresFact::TimescaleJobsScope {
-                            metadata,
-                            ..
-                        })),
+                        Some(crate::facts::EngineFact::Postgres(
+                            culprit_postgres_knowledge::facts::PostgresFact::TimescaleJobsScope { metadata, .. },
+                        )),
                     ..
                 } = &mut changed.observation
                 else {
@@ -255,7 +255,10 @@ fn inaccessible_or_absent_views_retain_coverage_without_inventing_empty_success(
     let SourceObservation::Snapshot {
         snapshot,
         header: None,
-        scope: Some(crate::facts::EngineFact::Postgres(crate::facts::PostgresFact::TimescaleJobsScope { metadata })),
+        scope:
+            Some(crate::facts::EngineFact::Postgres(culprit_postgres_knowledge::facts::PostgresFact::TimescaleJobsScope {
+                metadata,
+            })),
     } = &mut source.observation
     else {
         panic!()
@@ -268,7 +271,11 @@ fn inaccessible_or_absent_views_retain_coverage_without_inventing_empty_success(
     assert_eq!(source.observation.snapshot().unwrap().sources[1].state, SourceState::Unavailable);
     let SourceObservation::Snapshot {
         header: None,
-        scope: Some(crate::facts::EngineFact::Postgres(crate::facts::PostgresFact::TimescaleJobsScope { metadata, .. })),
+        scope:
+            Some(crate::facts::EngineFact::Postgres(culprit_postgres_knowledge::facts::PostgresFact::TimescaleJobsScope {
+                metadata,
+                ..
+            })),
         ..
     } = &mut source.observation
     else {
@@ -326,14 +333,17 @@ fn a_shared_job_read_keeps_its_server_its_owner_and_its_measurements() {
         TIMESCALE_JOBS_SOURCE,
         point.key().unwrap(),
         crate::ObservationBody::Engine(crate::facts::EngineFact::Postgres(
-            crate::facts::PostgresFact::TimescaleJobState(Box::new(point)),
+            culprit_postgres_knowledge::facts::PostgresFact::TimescaleJobState(Box::new(point)),
         )),
     );
     let mut source = source(&[]);
     let SourceObservation::Snapshot {
         snapshot,
         header: None,
-        scope: Some(crate::facts::EngineFact::Postgres(crate::facts::PostgresFact::TimescaleJobsScope { .. })),
+        scope:
+            Some(crate::facts::EngineFact::Postgres(culprit_postgres_knowledge::facts::PostgresFact::TimescaleJobsScope {
+                ..
+            })),
     } = &mut source.observation
     else {
         panic!()
@@ -344,9 +354,13 @@ fn a_shared_job_read_keeps_its_server_its_owner_and_its_measurements() {
     let mut snapshot: crate::SnapshotDraft =
         serde_json::from_str(include_str!(concat!(env!("CARGO_MANIFEST_DIR"), "/../../fixtures/postgres-demo.json")))
             .unwrap();
-    crate::facts::postgres::scan::set_timescale_jobs(&mut snapshot, Some((Box::new(original.clone()), true))).unwrap();
+    culprit_postgres_knowledge::facts::scan::set_timescale_jobs(
+        &mut snapshot,
+        Some((Box::new(original.clone()), true)),
+    )
+    .unwrap();
     let shared = crate::redact::redact_snapshot_in(&crate::test_support::snapshot(&roster, &snapshot)).unwrap();
-    let (read, shared_complete) = crate::facts::postgres::scan::timescale_jobs(&shared).unwrap();
+    let (read, shared_complete) = culprit_postgres_knowledge::facts::scan::timescale_jobs(&shared).unwrap();
     assert!(read.is_valid_read(shared_complete));
     let json = serde_json::to_string(read).unwrap();
     for name in
@@ -360,9 +374,9 @@ fn a_shared_job_read_keeps_its_server_its_owner_and_its_measurements() {
     let reshared = crate::redact::redact_snapshot_in(&crate::test_support::snapshot(&roster, &shared)).unwrap();
     assert_eq!(
         serde_json::to_value(read).unwrap(),
-        serde_json::to_value(crate::facts::postgres::scan::timescale_jobs(&reshared).unwrap().0).unwrap()
+        serde_json::to_value(culprit_postgres_knowledge::facts::scan::timescale_jobs(&reshared).unwrap().0).unwrap()
     );
-    let (native, read_complete) = crate::facts::postgres::scan::timescale_jobs(&snapshot).unwrap();
+    let (native, read_complete) = culprit_postgres_knowledge::facts::scan::timescale_jobs(&snapshot).unwrap();
     assert_eq!(native, &original);
     assert!(read_complete);
 }
@@ -410,7 +424,10 @@ fn jobs_require_the_native_profile_subject_and_a_typed_header_even_for_empty_rea
     let SourceObservation::Snapshot {
         snapshot,
         header: None,
-        scope: Some(crate::facts::EngineFact::Postgres(crate::facts::PostgresFact::TimescaleJobsScope { .. })),
+        scope:
+            Some(crate::facts::EngineFact::Postgres(culprit_postgres_knowledge::facts::PostgresFact::TimescaleJobsScope {
+                ..
+            })),
     } = &mut oversized.observation
     else {
         panic!()
@@ -447,7 +464,11 @@ fn stored_labels_require_the_verified_original_view_contract_and_never_current_d
     let mut source = source(std::slice::from_ref(&original));
     let SourceObservation::Snapshot {
         header: None,
-        scope: Some(crate::facts::EngineFact::Postgres(crate::facts::PostgresFact::TimescaleJobsScope { metadata, .. })),
+        scope:
+            Some(crate::facts::EngineFact::Postgres(culprit_postgres_knowledge::facts::PostgresFact::TimescaleJobsScope {
+                metadata,
+                ..
+            })),
         ..
     } = &mut source.observation
     else {
@@ -457,7 +478,11 @@ fn stored_labels_require_the_verified_original_view_contract_and_never_current_d
     assert!(timescale_jobs_from_source(&source, vec![original.clone()]).is_ok());
     let SourceObservation::Snapshot {
         header: None,
-        scope: Some(crate::facts::EngineFact::Postgres(crate::facts::PostgresFact::TimescaleJobsScope { metadata, .. })),
+        scope:
+            Some(crate::facts::EngineFact::Postgres(culprit_postgres_knowledge::facts::PostgresFact::TimescaleJobsScope {
+                metadata,
+                ..
+            })),
         ..
     } = &mut source.observation
     else {
@@ -467,7 +492,7 @@ fn stored_labels_require_the_verified_original_view_contract_and_never_current_d
     assert!(timescale_jobs_from_source(&source, vec![original.clone()]).is_err());
     let mut unknown = original;
     let crate::ObservationBody::Engine(crate::facts::EngineFact::Postgres(
-        crate::facts::PostgresFact::TimescaleJobRun(point),
+        culprit_postgres_knowledge::facts::PostgresFact::TimescaleJobRun(point),
     )) = &mut unknown.body
     else {
         panic!()

@@ -9,7 +9,7 @@ use culprit_protocol::CollectionBudget;
 
 fn maintenance_point(snapshot: &MaintenanceProgressSnapshot) -> &PostgresMaintenanceProgressObservation {
     let culprit_core::ObservationBody::Engine(culprit_core::facts::EngineFact::Postgres(
-        culprit_core::facts::PostgresFact::MaintenanceProgress(point),
+        culprit_postgres_knowledge::facts::PostgresFact::MaintenanceProgress(point),
     )) = &snapshot.observations[0].body
     else {
         panic!()
@@ -222,7 +222,7 @@ async fn manual_scope_uses_native_backend_type_and_never_infers_command_from_cur
     let mut io = progress_reader(180_000, 1, Some(vacuum_progress(180_000, &[])));
     let captured = capture(&mut io).await.unwrap();
     let culprit_core::ObservationBody::Engine(culprit_core::facts::EngineFact::Postgres(
-        culprit_core::facts::PostgresFact::MaintenanceProgress(point),
+        culprit_postgres_knowledge::facts::PostgresFact::MaintenanceProgress(point),
     )) = &captured.observations[0].body
     else {
         panic!()
@@ -294,7 +294,7 @@ async fn live_copy_retains_native_current_work_without_a_fake_phase_or_completio
     };
     assert_eq!(snapshot.result.membership, FocusedRequestMembership::Observed);
     let culprit_core::ObservationBody::Engine(culprit_core::facts::EngineFact::Postgres(
-        culprit_core::facts::PostgresFact::CurrentRequestWork(point),
+        culprit_postgres_knowledge::facts::PostgresFact::CurrentRequestWork(point),
     )) = &snapshot.observations[0].body
     else {
         panic!()

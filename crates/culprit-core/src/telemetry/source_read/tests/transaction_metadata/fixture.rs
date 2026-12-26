@@ -186,7 +186,7 @@ pub(super) fn point(
         POSTGRES_TRANSACTION_METADATA_SOURCE,
         point.key().unwrap(),
         crate::ObservationBody::Engine(crate::facts::EngineFact::Postgres(
-            crate::facts::PostgresFact::PostgresTransactionMetadata(Box::new(point)),
+            culprit_postgres_knowledge::facts::PostgresFact::PostgresTransactionMetadata(Box::new(point)),
         )),
     ));
     let (row, reference) = exported(&source, row, sequence);
@@ -242,7 +242,7 @@ pub(super) fn trial_with_end(end: BlockingRequestState) -> Trial {
     let TelemetryRecord::Operational(crate::Observation {
         body:
             crate::ObservationBody::Engine(crate::facts::EngineFact::Postgres(
-                crate::facts::PostgresFact::PostgresTransactionMetadata(native),
+                culprit_postgres_knowledge::facts::PostgresFact::PostgresTransactionMetadata(native),
             )),
         ..
     }) = &mut point.record

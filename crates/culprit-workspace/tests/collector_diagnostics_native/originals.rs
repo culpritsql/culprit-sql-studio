@@ -909,9 +909,9 @@ fn materialization_recovers_only_when_the_same_monitored_view_meets_its_deadline
             snapshot,
             header: None,
             scope:
-                Some(culprit_core::facts::EngineFact::Postgres(culprit_core::facts::PostgresFact::TimescaleJobsScope {
-                    metadata,
-                })),
+                Some(culprit_core::facts::EngineFact::Postgres(
+                    culprit_postgres_knowledge::facts::PostgresFact::TimescaleJobsScope { metadata },
+                )),
         } = &mut source.observation
         else {
             panic!()
@@ -922,7 +922,7 @@ fn materialization_recovers_only_when_the_same_monitored_view_meets_its_deadline
         metadata.run_window.until = snapshot.observed_from.clone();
         let [TelemetryRecord::Operational(row)] = rows.as_mut_slice() else { panic!() };
         let culprit_core::ObservationBody::Engine(culprit_core::facts::EngineFact::Postgres(
-            culprit_core::facts::PostgresFact::TimescaleContinuousAggregate(point),
+            culprit_postgres_knowledge::facts::PostgresFact::TimescaleContinuousAggregate(point),
         )) = &mut row.body
         else {
             panic!()

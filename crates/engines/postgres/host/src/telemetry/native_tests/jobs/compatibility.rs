@@ -38,7 +38,7 @@ async fn installed_public_job_views_retain_paused_states_actual_failures_and_exa
         .iter()
         .filter_map(|row| match &row.body {
             culprit_core::ObservationBody::Engine(culprit_core::facts::EngineFact::Postgres(
-                culprit_core::facts::PostgresFact::TimescaleContinuousAggregate(point),
+                culprit_postgres_knowledge::facts::PostgresFact::TimescaleContinuousAggregate(point),
             )) => Some(point.as_ref()),
             _ => None,
         })

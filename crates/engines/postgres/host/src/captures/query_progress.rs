@@ -26,7 +26,7 @@ pub fn project_postgres_progress(session: &str, captured: PostgresProgressRead) 
                 Some(culprit_core::Observation {
                     body:
                         culprit_core::ObservationBody::Engine(culprit_core::facts::EngineFact::Postgres(
-                            culprit_core::facts::PostgresFact::MaintenanceProgress(point),
+                            culprit_postgres_knowledge::facts::PostgresFact::MaintenanceProgress(point),
                         )),
                     ..
                 }) => Some(point.as_ref()),
@@ -45,7 +45,7 @@ pub fn project_postgres_progress(session: &str, captured: PostgresProgressRead) 
                 Some(culprit_core::Observation {
                     body:
                         culprit_core::ObservationBody::Engine(culprit_core::facts::EngineFact::Postgres(
-                            culprit_core::facts::PostgresFact::CurrentRequestWork(point),
+                            culprit_postgres_knowledge::facts::PostgresFact::CurrentRequestWork(point),
                         )),
                     ..
                 }) => Some((point.observed_at.clone(), (*point.progress).clone())),

@@ -367,17 +367,19 @@ pub fn readable_secondary_result(
     };
     let (mut source, record) = if case.engine() == culprit_portable_roster::engine_ids::POSTGRES {
         recovery_source_read(
-            culprit_core::facts::PostgresFact::ReadableSecondaryRecovery(Box::new(SecondaryRecoveryPoint {
-                context,
-                focus: Box::new(original.clone()),
-                observed_at: "2020-01-01T12:00:02.5Z".into(),
-                checked_until: "2020-01-01T12:00:05Z".into(),
-                binding: FocusedRequestBinding::Matched,
-                membership: FocusedRequestMembership::Observed,
-                request_end,
-                before: Some(Box::new(postgres_endpoint(original, false, case))),
-                after: Some(Box::new(postgres_endpoint(original, true, case))),
-            })),
+            culprit_postgres_knowledge::facts::PostgresFact::ReadableSecondaryRecovery(Box::new(
+                SecondaryRecoveryPoint {
+                    context,
+                    focus: Box::new(original.clone()),
+                    observed_at: "2020-01-01T12:00:02.5Z".into(),
+                    checked_until: "2020-01-01T12:00:05Z".into(),
+                    binding: FocusedRequestBinding::Matched,
+                    membership: FocusedRequestMembership::Observed,
+                    request_end,
+                    before: Some(Box::new(postgres_endpoint(original, false, case))),
+                    after: Some(Box::new(postgres_endpoint(original, true, case))),
+                },
+            )),
             focus,
             Vec::new(),
         )

@@ -106,7 +106,7 @@ fn state(index: u32) -> culprit_core::Observation {
         TIMESCALE_JOBS_SOURCE,
         point.key().unwrap(),
         culprit_core::ObservationBody::Engine(culprit_core::facts::EngineFact::Postgres(
-            culprit_core::facts::PostgresFact::TimescaleJobState(Box::new(point)),
+            culprit_postgres_knowledge::facts::PostgresFact::TimescaleJobState(Box::new(point)),
         )),
     )
 }
@@ -144,7 +144,7 @@ fn report() -> Box<Report> {
         TIMESCALE_JOB_RUNS_SOURCE,
         run.key().unwrap(),
         culprit_core::ObservationBody::Engine(culprit_core::facts::EngineFact::Postgres(
-            culprit_core::facts::PostgresFact::TimescaleJobRun(Box::new(run)),
+            culprit_postgres_knowledge::facts::PostgresFact::TimescaleJobRun(Box::new(run)),
         )),
     ));
     let native = TimescaleJobsSnapshot {
@@ -167,7 +167,10 @@ fn report() -> Box<Report> {
     report
         .snapshot
         .set_jobs_fact(Some(culprit_core::facts::EngineFact::Postgres(
-            culprit_core::facts::PostgresFact::TimescaleJobs { snapshot: Box::new(native), read_complete: true },
+            culprit_postgres_knowledge::facts::PostgresFact::TimescaleJobs {
+                snapshot: Box::new(native),
+                read_complete: true,
+            },
         )))
         .unwrap();
     report
@@ -286,10 +289,9 @@ fn valid_foreign_carriers_are_refused_even_when_a_cached_report_claims_matching_
                 None,
             )),
             _ => {
-                let culprit_core::facts::EngineFact::Postgres(culprit_core::facts::PostgresFact::TimescaleJobs {
-                    snapshot: native,
-                    ..
-                }) = report.snapshot.jobs_fact_mut().unwrap()
+                let culprit_core::facts::EngineFact::Postgres(
+                    culprit_postgres_knowledge::facts::PostgresFact::TimescaleJobs { snapshot: native, .. },
+                ) = report.snapshot.jobs_fact_mut().unwrap()
                 else {
                     panic!()
                 };

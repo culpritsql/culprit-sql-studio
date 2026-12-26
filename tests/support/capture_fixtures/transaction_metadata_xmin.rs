@@ -39,7 +39,7 @@ pub fn transaction_metadata_xmin_result(
     let (mut source, mut records) = transaction_metadata_result(focus, execution, base);
     let TelemetryRecord::Operational(row) = &mut records[0] else { panic!() };
     let culprit_core::ObservationBody::Engine(culprit_core::facts::EngineFact::Postgres(
-        culprit_core::facts::PostgresFact::PostgresTransactionMetadata(point),
+        culprit_postgres_knowledge::facts::PostgresFact::PostgresTransactionMetadata(point),
     )) = &mut row.body
     else {
         panic!()

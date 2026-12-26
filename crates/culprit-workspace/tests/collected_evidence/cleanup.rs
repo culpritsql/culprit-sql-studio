@@ -181,7 +181,7 @@ async fn an_embedded_cleanup_source_needs_the_original_inventory_when_it_has_no_
     let (mut source, mut records) = cleanup_evidence(CleanupCase::QualifiedEmptyRetention);
     let [TelemetryRecord::Operational(point)] = records.as_mut_slice() else { unreachable!() };
     let culprit_core::ObservationBody::Engine(culprit_core::facts::EngineFact::Postgres(
-        culprit_core::facts::PostgresFact::RetentionCoverage(coverage),
+        culprit_postgres_knowledge::facts::PostgresFact::RetentionCoverage(coverage),
     )) = &mut point.body
     else {
         unreachable!()
@@ -351,7 +351,7 @@ async fn every_cleanup_population_uses_original_rows_sources_and_the_existing_pu
                 .unwrap_or_else(|| panic!("{case:?}: explanation must reference its exact original row"));
             if let Some(identity) = &entry.reference.identity {
                 let culprit_core::ObservationBody::Engine(culprit_core::facts::EngineFact::Postgres(
-                    culprit_core::facts::PostgresFact::Retention(holder),
+                    culprit_postgres_knowledge::facts::PostgresFact::Retention(holder),
                 )) = &row.body
                 else {
                     panic!("retainer reference")
@@ -486,7 +486,7 @@ async fn pg_horizons_preserve_independent_oldest_ties_and_only_the_captured_cove
     for row in &tied.context.records {
         if let TelemetryRecord::Operational(row) = &row.row.record
             && let culprit_core::ObservationBody::Engine(culprit_core::facts::EngineFact::Postgres(
-                culprit_core::facts::PostgresFact::Retention(holder),
+                culprit_postgres_knowledge::facts::PostgresFact::Retention(holder),
             )) = &row.body
         {
             assert!(holder.session.is_none() && holder.query.is_none());
@@ -538,7 +538,7 @@ async fn losing_the_pg_metadata_row_in_the_warehouse_keeps_holder_prose_without_
     );
     assert_eq!(analysis.context.records.len(), 2);
     assert!(analysis.context.records.iter().all(|row| matches!(&row.row.record,
-        TelemetryRecord::Operational(row) if matches!(row.body, culprit_core::ObservationBody::Engine(culprit_core::facts::EngineFact::Postgres(culprit_core::facts::PostgresFact::Retention(_)))))));
+        TelemetryRecord::Operational(row) if matches!(row.body, culprit_core::ObservationBody::Engine(culprit_core::facts::EngineFact::Postgres(culprit_postgres_knowledge::facts::PostgresFact::Retention(_)))))));
 }
 
 #[tokio::test]
@@ -623,7 +623,7 @@ async fn database_capture_rejects_foreign_unlabelled_and_other_scope_holders_eve
                     scope,
                     body:
                         culprit_core::ObservationBody::Engine(culprit_core::facts::EngineFact::Postgres(
-                            culprit_core::facts::PostgresFact::Retention(holder),
+                            culprit_postgres_knowledge::facts::PostgresFact::Retention(holder),
                         )),
                     ..
                 }) => Some((scope, holder)),
@@ -691,7 +691,7 @@ async fn a_replication_slot_capture_cannot_supply_a_session_horizon() {
     let (source, mut records) = cleanup_evidence(CleanupCase::TiedRetention);
     let TelemetryRecord::Operational(row) = &mut records[1] else { unreachable!() };
     let culprit_core::ObservationBody::Engine(culprit_core::facts::EngineFact::Postgres(
-        culprit_core::facts::PostgresFact::Retention(holder),
+        culprit_postgres_knowledge::facts::PostgresFact::Retention(holder),
     )) = &mut row.body
     else {
         unreachable!()
@@ -730,7 +730,7 @@ fn server_horizon(reader: culprit_postgres_knowledge::retention::read::Kind, id:
     TelemetryRecord::Operational(culprit_core::Observation::engine_sample(
         reader.source(),
         holder.key().unwrap(),
-        culprit_core::facts::PostgresFact::Retention(Box::new(holder)).into(),
+        culprit_postgres_knowledge::facts::PostgresFact::Retention(Box::new(holder)).into(),
     ))
 }
 
@@ -759,7 +759,7 @@ async fn server_scoped_slot_and_walsender_horizons_preserve_foreign_database_con
             if let TelemetryRecord::Operational(culprit_core::Observation {
                 body:
                     culprit_core::ObservationBody::Engine(culprit_core::facts::EngineFact::Postgres(
-                        culprit_core::facts::PostgresFact::Retention(holder),
+                        culprit_postgres_knowledge::facts::PostgresFact::Retention(holder),
                     )),
                 ..
             }) = record.row.record

@@ -245,14 +245,14 @@ fn retention_capture(
     let mut records = vec![TelemetryRecord::Operational(culprit_core::Observation::engine_sample(
         RetentionCoverage::SOURCE,
         coverage.key().unwrap(),
-        culprit_core::facts::PostgresFact::RetentionCoverage(coverage).into(),
+        culprit_postgres_knowledge::facts::PostgresFact::RetentionCoverage(coverage).into(),
     ))];
     let native_rows = u32::from(holder.is_some());
     if let Some(holder) = holder {
         records.push(TelemetryRecord::Operational(culprit_core::Observation::engine_sample(
             holder.source.clone(),
             holder.key().unwrap(),
-            culprit_core::facts::PostgresFact::Retention(Box::new(holder)).into(),
+            culprit_postgres_knowledge::facts::PostgresFact::Retention(Box::new(holder)).into(),
         )));
     }
     manifest.source.source = "cleanup-holders".into();

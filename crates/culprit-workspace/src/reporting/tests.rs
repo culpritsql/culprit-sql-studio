@@ -420,11 +420,9 @@ fn digest_preserves_single_report_redacted_output() {
 
 #[test]
 fn digest_preserves_plan_owner_priority_after_structural_preflight() {
-    use culprit_core::{
-        Observation, ObservationBody,
-        facts::{EngineFact, PostgresFact},
-    };
+    use culprit_core::{Observation, ObservationBody, facts::EngineFact};
     use culprit_model::lookup_observer::observe_policy;
+    use culprit_postgres_knowledge::facts::PostgresFact;
     use culprit_postgres_knowledge::maintenance::FreezeAge;
 
     let home = tempfile::tempdir().unwrap();
@@ -1001,11 +999,8 @@ fn replay_keeps_authentic_collection_history_and_changes_byte_for_byte() {
 fn add_mismatched_native_observation(snapshot: &mut Snapshot) {
     use crate::capture_fixtures::readable_secondary_recovery::ReadableSecondaryCase;
     use crate::capture_fixtures::readable_secondary_recovery::readable_secondary_evidence;
-    use culprit_core::{
-        ObservationBody,
-        facts::{EngineFact, PostgresFact},
-        telemetry::TelemetryRecord,
-    };
+    use culprit_core::{ObservationBody, facts::EngineFact, telemetry::TelemetryRecord};
+    use culprit_postgres_knowledge::facts::PostgresFact;
 
     let (_, mut records) = readable_secondary_evidence(ReadableSecondaryCase::PostgresRelation);
     let TelemetryRecord::Operational(mut observation) = records.remove(0) else { panic!("native sample") };

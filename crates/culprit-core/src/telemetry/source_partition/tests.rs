@@ -252,11 +252,9 @@ fn local_resource_header_requires_instance_catalog_authority_but_preserves_node_
 
 #[test]
 fn a_file_feed_cannot_gain_an_engine_scope_or_hide_its_range_at_partition_admission() {
-    use crate::{
-        facts::{EngineFact, PostgresFact},
-        telemetry::SnapshotCaptureHeader,
-    };
+    use crate::{facts::EngineFact, telemetry::SnapshotCaptureHeader};
     use culprit_model::plan::digest;
+    use culprit_postgres_knowledge::facts::PostgresFact;
     use culprit_protocol::{CollectionTarget, FileFeedPosition, FileFeedRange};
 
     let resource = SharedResourceIdentity {

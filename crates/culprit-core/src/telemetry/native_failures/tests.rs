@@ -234,12 +234,13 @@ fn new_native_failure_collection_is_independent_of_other_opt_ins_and_windows() {
 #[test]
 fn every_failure_log_restores_its_own_events_and_masks_them_when_nobody_owns_them() {
     use crate::{
-        facts::{EngineFact, MssqlFact, NativeFailureRead, PostgresFact},
+        facts::{EngineFact, MssqlFact, NativeFailureRead},
         telemetry::DiagnosticOriginalCondition,
     };
     use culprit_model::{AdviceDisclosure, plan::DefinitionPayload};
     use culprit_mssql_portable::plan::{MssqlExtendedEventKind, MssqlExtendedEventObservation};
     use culprit_portable_roster::engine_ids;
+    use culprit_postgres_knowledge::facts::PostgresFact;
     use culprit_postgres_knowledge::native_failures::log::PostgresLogFailureObservation;
 
     let roster = culprit_portable_roster::builtin_roster();

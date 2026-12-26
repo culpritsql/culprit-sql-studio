@@ -15,7 +15,7 @@ fn policy_rows(case: JobsCase, schema: &str, duplicate: bool) -> (CollectionDesc
     let (mut source, mut records) = jobs_evidence(case);
     let TelemetryRecord::Operational(row) = &mut records[0] else { unreachable!() };
     let culprit_core::ObservationBody::Engine(culprit_core::facts::EngineFact::Postgres(
-        culprit_core::facts::PostgresFact::TimescaleJobState(current),
+        culprit_postgres_knowledge::facts::PostgresFact::TimescaleJobState(current),
     )) = &mut row.body
     else {
         unreachable!()
@@ -26,7 +26,7 @@ fn policy_rows(case: JobsCase, schema: &str, duplicate: bool) -> (CollectionDesc
         let mut duplicate = records[0].clone();
         let TelemetryRecord::Operational(row) = &mut duplicate else { unreachable!() };
         let culprit_core::ObservationBody::Engine(culprit_core::facts::EngineFact::Postgres(
-            culprit_core::facts::PostgresFact::TimescaleJobState(state),
+            culprit_postgres_knowledge::facts::PostgresFact::TimescaleJobState(state),
         )) = &mut row.body
         else {
             unreachable!()
@@ -38,9 +38,9 @@ fn policy_rows(case: JobsCase, schema: &str, duplicate: bool) -> (CollectionDesc
             snapshot,
             header: None,
             scope:
-                Some(culprit_core::facts::EngineFact::Postgres(culprit_core::facts::PostgresFact::TimescaleJobsScope {
-                    ..
-                })),
+                Some(culprit_core::facts::EngineFact::Postgres(
+                    culprit_postgres_knowledge::facts::PostgresFact::TimescaleJobsScope { .. },
+                )),
         } = &mut source.observation
         else {
             unreachable!()
@@ -84,7 +84,7 @@ async fn archived_explanation(
         let reference = evidence.reference.as_ref().unwrap();
         let (resolved, position) = ReferenceIndex::new(originals).resolve(reference).unwrap().unwrap();
         assert!(matches!(&resolved.records()[position].row().record,
-            TelemetryRecord::Operational(row) if matches!(row.body,culprit_core::ObservationBody::Engine(culprit_core::facts::EngineFact::Postgres(culprit_core::facts::PostgresFact::TimescaleJobState(_))) | culprit_core::ObservationBody::Engine(culprit_core::facts::EngineFact::Postgres(culprit_core::facts::PostgresFact::TimescaleContinuousAggregate(_))))));
+            TelemetryRecord::Operational(row) if matches!(row.body,culprit_core::ObservationBody::Engine(culprit_core::facts::EngineFact::Postgres(culprit_postgres_knowledge::facts::PostgresFact::TimescaleJobState(_))) | culprit_core::ObservationBody::Engine(culprit_core::facts::EngineFact::Postgres(culprit_postgres_knowledge::facts::PostgresFact::TimescaleContinuousAggregate(_))))));
     }
     assert_eq!(warehouse.work(), work);
     result
@@ -167,7 +167,7 @@ async fn a_current_refresh_target_with_a_finite_pending_range_keeps_its_own_rece
         for entry in &mut records {
             let TelemetryRecord::Operational(row) = entry else { unreachable!() };
             if let culprit_core::ObservationBody::Engine(culprit_core::facts::EngineFact::Postgres(
-                culprit_core::facts::PostgresFact::TimescaleJobState(state),
+                culprit_postgres_knowledge::facts::PostgresFact::TimescaleJobState(state),
             )) = &mut row.body
             {
                 state.procedure = TimescaleJobProcedure {

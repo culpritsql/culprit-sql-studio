@@ -3,8 +3,9 @@
 use culprit_postgres_knowledge::timescale::jobs::evidence::{TIMESCALE_JOBS_SOURCE, TimescaleJobsSnapshot};
 
 use culprit_core::telemetry::*;
-use culprit_core::{Observation, facts::PostgresFact, read_adapter::FrozenObservation};
+use culprit_core::{Observation, read_adapter::FrozenObservation};
 use culprit_model::error::Result;
+use culprit_postgres_knowledge::facts::PostgresFact;
 use culprit_postgres_knowledge::timescale::jobs::acquisition::JobRead;
 use culprit_protocol::CollectionStop;
 pub fn bind_postgres_jobs(read: JobRead, request: &CollectionRequest) -> Result<FrozenObservation> {

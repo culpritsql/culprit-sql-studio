@@ -395,7 +395,7 @@ fn retention(case: CleanupCase) -> (CollectionDescription, Vec<TelemetryRecord>)
     let (mut source, mut rows) = crate::capture_fixtures::observations::retention_evidence();
     let TelemetryRecord::Operational(first) = &mut rows[1] else { unreachable!() };
     let culprit_core::ObservationBody::Engine(culprit_core::facts::EngineFact::Postgres(
-        culprit_core::facts::PostgresFact::Retention(holder),
+        culprit_postgres_knowledge::facts::PostgresFact::Retention(holder),
     )) = &mut first.body
     else {
         unreachable!()
@@ -410,12 +410,12 @@ fn retention(case: CleanupCase) -> (CollectionDescription, Vec<TelemetryRecord>)
     rows.push(TelemetryRecord::Operational(culprit_core::Observation::engine_sample(
         tied.source.clone(),
         tied.key().unwrap(),
-        culprit_core::facts::PostgresFact::Retention(Box::new(tied)).into(),
+        culprit_postgres_knowledge::facts::PostgresFact::Retention(Box::new(tied)).into(),
     )));
     if case == CleanupCase::UnorderedRetention {
         let TelemetryRecord::Operational(row) = &rows[2] else { unreachable!() };
         let culprit_core::ObservationBody::Engine(culprit_core::facts::EngineFact::Postgres(
-            culprit_core::facts::PostgresFact::Retention(holder),
+            culprit_postgres_knowledge::facts::PostgresFact::Retention(holder),
         )) = &row.body
         else {
             unreachable!()
@@ -427,7 +427,7 @@ fn retention(case: CleanupCase) -> (CollectionDescription, Vec<TelemetryRecord>)
         rows.push(TelemetryRecord::Operational(culprit_core::Observation::engine_sample(
             unknown.source.clone(),
             unknown.key().unwrap(),
-            culprit_core::facts::PostgresFact::Retention(Box::new(unknown)).into(),
+            culprit_postgres_knowledge::facts::PostgresFact::Retention(Box::new(unknown)).into(),
         )));
     }
     let SourceObservation::Snapshot { snapshot: native, .. } = &mut source.observation else { unreachable!() };
@@ -451,7 +451,7 @@ fn complete_retention_inventory(
 ) -> (CollectionDescription, Vec<TelemetryRecord>) {
     let TelemetryRecord::Operational(row) = &mut rows[0] else { unreachable!() };
     let culprit_core::ObservationBody::Engine(culprit_core::facts::EngineFact::Postgres(
-        culprit_core::facts::PostgresFact::RetentionCoverage(coverage),
+        culprit_postgres_knowledge::facts::PostgresFact::RetentionCoverage(coverage),
     )) = &mut row.body
     else {
         unreachable!()

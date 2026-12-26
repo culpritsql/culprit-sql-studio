@@ -60,7 +60,9 @@ fn frame(holders: Vec<RetentionObservation>, primary: bool) -> (CollectionDescri
     let mut rows = vec![TelemetryRecord::Operational(culprit_core::Observation::engine_sample(
         RetentionCoverage::SOURCE,
         coverage.key().unwrap(),
-        culprit_core::facts::EngineFact::Postgres(culprit_core::facts::PostgresFact::RetentionCoverage(coverage)),
+        culprit_core::facts::EngineFact::Postgres(culprit_postgres_knowledge::facts::PostgresFact::RetentionCoverage(
+            coverage,
+        )),
     ))];
     let mut sources = vec![StateSourceCoverage::collected(RetentionCoverage::SOURCE.into(), 1)];
     sources.extend(NATIVE.map(|name| {
@@ -70,7 +72,9 @@ fn frame(holders: Vec<RetentionObservation>, primary: bool) -> (CollectionDescri
         TelemetryRecord::Operational(culprit_core::Observation::engine_sample(
             h.source.clone(),
             h.key().unwrap(),
-            culprit_core::facts::EngineFact::Postgres(culprit_core::facts::PostgresFact::Retention(Box::new(h))),
+            culprit_core::facts::EngineFact::Postgres(culprit_postgres_knowledge::facts::PostgresFact::Retention(
+                Box::new(h),
+            )),
         ))
     }));
     (

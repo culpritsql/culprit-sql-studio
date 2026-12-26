@@ -140,7 +140,7 @@ async fn actual_readonly_native_owner_survives_both_endpoints_eof_and_final_guar
         TelemetryRecord::Operational(culprit_core::Observation {
             body:
                 culprit_core::ObservationBody::Engine(culprit_core::facts::EngineFact::Postgres(
-                    culprit_core::facts::PostgresFact::ReadableSecondaryRecovery(point),
+                    culprit_postgres_knowledge::facts::PostgresFact::ReadableSecondaryRecovery(point),
                 )),
             ..
         }),
@@ -174,7 +174,7 @@ async fn empty_startup_is_partial_unknown_and_never_a_healthy_or_culprit_verdict
     let TelemetryRecord::Operational(culprit_core::Observation {
         body:
             culprit_core::ObservationBody::Engine(culprit_core::facts::EngineFact::Postgres(
-                culprit_core::facts::PostgresFact::ReadableSecondaryRecovery(point),
+                culprit_postgres_knowledge::facts::PostgresFact::ReadableSecondaryRecovery(point),
             )),
         ..
     }) = &records[0]
@@ -291,7 +291,7 @@ async fn source_owned_builtin_verification_refuses_forged_policy_foreign_scope_a
         TelemetryRecord::Operational(culprit_core::Observation {
             body:
                 culprit_core::ObservationBody::Engine(culprit_core::facts::EngineFact::Postgres(
-                    culprit_core::facts::PostgresFact::ReadableSecondaryRecovery(point),
+                    culprit_postgres_knowledge::facts::PostgresFact::ReadableSecondaryRecovery(point),
                 )),
             ..
         }),

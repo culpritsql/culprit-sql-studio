@@ -385,7 +385,7 @@ async fn exact_operational_reads_keep_nested_request_sql_grant_unknowns_and_rete
                     }
                 }
                 culprit_core::ObservationBody::Engine(culprit_core::facts::EngineFact::Postgres(
-                    culprit_core::facts::PostgresFact::Retention(holder),
+                    culprit_postgres_knowledge::facts::PostgresFact::Retention(holder),
                 )) => {
                     assert_eq!(holder.scope, culprit_model::MeasurementScope::Server);
                     assert_eq!(holder.unresolved_session_id.as_deref(), Some("99"));
@@ -404,7 +404,7 @@ async fn exact_operational_reads_keep_nested_request_sql_grant_unknowns_and_rete
                     assert_eq!(native_source.records, 1);
                 }
                 culprit_core::ObservationBody::Engine(culprit_core::facts::EngineFact::Postgres(
-                    culprit_core::facts::PostgresFact::RetentionCoverage(coverage),
+                    culprit_postgres_knowledge::facts::PostgresFact::RetentionCoverage(coverage),
                 )) => {
                     assert!(!coverage.qualified_horizons.contains(&CleanupHorizon::SharedCatalog));
                     if !coverage.qualified_horizons.is_empty() {

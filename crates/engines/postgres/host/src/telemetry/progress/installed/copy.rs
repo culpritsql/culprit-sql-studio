@@ -32,7 +32,7 @@ async fn capture(io: &mut Reader, focus: &ActivityRequestFocus) -> Result<Curren
 
 fn copy_point(snapshot: &CurrentRequestWorkSnapshot) -> &PostgresCopyWorkObservation {
     let culprit_core::ObservationBody::Engine(culprit_core::facts::EngineFact::Postgres(
-        culprit_core::facts::PostgresFact::CurrentRequestWork(point),
+        culprit_postgres_knowledge::facts::PostgresFact::CurrentRequestWork(point),
     )) = &snapshot.observations[0].body
     else {
         panic!()

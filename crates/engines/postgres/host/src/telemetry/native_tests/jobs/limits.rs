@@ -20,7 +20,7 @@ async fn strict_row_cap_retains_partial_job_states_and_withholds_unread_run_hist
     assert!(matches!(
         read.observations[0].body,
         culprit_core::ObservationBody::Engine(culprit_core::facts::EngineFact::Postgres(
-            culprit_core::facts::PostgresFact::TimescaleJobState(_)
+            culprit_postgres_knowledge::facts::PostgresFact::TimescaleJobState(_)
         ))
     ));
     let states = coverage(read, TIMESCALE_JOBS_SOURCE);

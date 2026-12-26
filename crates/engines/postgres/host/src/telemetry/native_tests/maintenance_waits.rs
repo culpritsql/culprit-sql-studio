@@ -41,7 +41,7 @@ async fn concurrent_index_wait_is_generation_bound_and_the_reported_locker_remai
             assert_eq!(point.records.len(), 1);
             let TelemetryRecord::Operational(row) = &point.records[0].record else { panic!() };
             let culprit_core::ObservationBody::Engine(culprit_core::facts::EngineFact::Postgres(
-                culprit_core::facts::PostgresFact::MaintenanceProgress(native),
+                culprit_postgres_knowledge::facts::PostgresFact::MaintenanceProgress(native),
             )) = &row.body
             else {
                 panic!()

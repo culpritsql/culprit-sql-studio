@@ -3,9 +3,9 @@ use super::{
     FocusedRequestMembership, NativeActivityIdentity, PayloadUnavailable, SourcePartition, StateSourceCoverage, Unit,
     explain, metric, snapshot, t,
 };
-use crate::facts::PostgresFact;
 use culprit_model::Counter;
 use culprit_model::format;
+use culprit_postgres_knowledge::facts::PostgresFact;
 use culprit_postgres_knowledge::request_work::copy::PostgresCopyWorkObservation;
 use culprit_postgres_knowledge::request_work::{PostgresCopyCommand, PostgresCopyIo, PostgresCopyProgress};
 
@@ -53,7 +53,7 @@ fn copy() -> CurrentRequestWorkSnapshot {
     input.observations = vec![crate::Observation::engine_sample(
         input.source.as_str(),
         obs.key().unwrap(),
-        crate::facts::PostgresFact::CurrentRequestWork(Box::new(obs)).into(),
+        culprit_postgres_knowledge::facts::PostgresFact::CurrentRequestWork(Box::new(obs)).into(),
     )];
     input
 }

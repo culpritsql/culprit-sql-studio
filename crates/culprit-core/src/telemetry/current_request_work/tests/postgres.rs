@@ -13,7 +13,7 @@ use culprit_postgres_knowledge::request_work::{
 fn pg_row(input: &CurrentRequestWorkSnapshot) -> &PostgresCopyWorkObservation {
     match &input.observations[0].body {
         crate::ObservationBody::Engine(crate::facts::EngineFact::Postgres(
-            crate::facts::PostgresFact::CurrentRequestWork(point),
+            culprit_postgres_knowledge::facts::PostgresFact::CurrentRequestWork(point),
         )) => point,
         _ => panic!(),
     }
@@ -22,7 +22,7 @@ fn pg_row(input: &CurrentRequestWorkSnapshot) -> &PostgresCopyWorkObservation {
 fn edit_pg_row(input: &mut CurrentRequestWorkSnapshot, f: impl FnOnce(&mut PostgresCopyWorkObservation)) {
     let row = &mut input.observations[0];
     let crate::ObservationBody::Engine(crate::facts::EngineFact::Postgres(
-        crate::facts::PostgresFact::CurrentRequestWork(point),
+        culprit_postgres_knowledge::facts::PostgresFact::CurrentRequestWork(point),
     )) = &mut row.body
     else {
         panic!()
@@ -82,7 +82,7 @@ pub(in crate::telemetry) fn copy_snapshot() -> CurrentRequestWorkSnapshot {
     input.observations = vec![crate::Observation::engine_sample(
         input.source.as_str(),
         point.key().unwrap(),
-        crate::facts::PostgresFact::CurrentRequestWork(Box::new(point)).into(),
+        culprit_postgres_knowledge::facts::PostgresFact::CurrentRequestWork(Box::new(point)).into(),
     )];
     input
 }

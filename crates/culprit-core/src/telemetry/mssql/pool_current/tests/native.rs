@@ -273,7 +273,9 @@ fn operational_rows_require_the_exact_current_header_with_canonical_utc_bounds()
     record.clone().into_export(&original, profile).unwrap();
     // The same row and the same read. Only the scope is another one, of PostgreSQL and then of SQL Server.
     for scope in [
-        crate::facts::EngineFact::Postgres(crate::facts::PostgresFact::ReadableSecondaryRecoveryScope),
+        crate::facts::EngineFact::Postgres(
+            culprit_postgres_knowledge::facts::PostgresFact::ReadableSecondaryRecoveryScope,
+        ),
         crate::facts::EngineFact::Mssql(crate::facts::MssqlFact::ReadableSecondaryRecoveryScope),
     ] {
         let mut other = original.clone();

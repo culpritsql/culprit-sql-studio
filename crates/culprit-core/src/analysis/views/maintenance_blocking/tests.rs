@@ -4,7 +4,7 @@ use super::{
     StateSnapshotDescription, TelemetryRecord, explain,
 };
 use crate::analysis::views::focused_blocking::tests::evidence;
-use crate::facts::{EngineFact, PostgresFact};
+use crate::facts::EngineFact;
 use culprit_model::Counter;
 use culprit_model::{
     CaptureIdentity, CaptureRevision,
@@ -14,6 +14,7 @@ use culprit_model::{
     t,
     time::SourceContinuity,
 };
+use culprit_postgres_knowledge::facts::PostgresFact;
 use culprit_postgres_knowledge::{
     family::maintenance_command::MaintenanceCommand,
     maintenance_progress::{
@@ -95,7 +96,7 @@ impl Pair {
         let obs = crate::Observation::engine_sample(
             native.sources[0].source.as_str(),
             point.key().unwrap(),
-            crate::facts::PostgresFact::MaintenanceProgress(Box::new(point)).into(),
+            culprit_postgres_knowledge::facts::PostgresFact::MaintenanceProgress(Box::new(point)).into(),
         );
         let snapshot = MaintenanceProgressSnapshot {
             source: native.sources[0].source.clone(),

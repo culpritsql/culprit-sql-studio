@@ -14,9 +14,9 @@
 //!    `PostgresSlruChange::Observed` on `multixact_offset` / `multixact_member` with `view.transaction_metadata.multixact.{mechanism,action}`
 //!    and blames no statement, then resolves cleanly after actor retirement (`records == 0`).
 
-use culprit_core::facts::PostgresFact;
 use culprit_core::telemetry::{EngineSignal, IncidentJournal};
 use culprit_postgres_knowledge::diagnostic_signal::PostgresDiagnosticSignal;
+use culprit_postgres_knowledge::facts::PostgresFact;
 use culprit_postgres_knowledge::transaction_metadata::{
     PostgresAnswer, PostgresSlruChange, PostgresSlruKind, SlruOriginal, TransactionMetadataWait,
     report::{self, TransactionMetadataReport},
@@ -534,7 +534,7 @@ async fn evaluate_with_prior_slru(
     let TelemetryRecord::Operational(culprit_core::Observation {
         body:
             culprit_core::ObservationBody::Engine(culprit_core::facts::EngineFact::Postgres(
-                culprit_core::facts::PostgresFact::PostgresTransactionMetadata(after_point),
+                culprit_postgres_knowledge::facts::PostgresFact::PostgresTransactionMetadata(after_point),
             )),
         ..
     }) = &after.records()[0].row().record

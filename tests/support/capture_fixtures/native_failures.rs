@@ -121,13 +121,13 @@ fn postgres() -> (CollectionDescription, Vec<TelemetryRecord>) {
             (
                 allocation.key().unwrap(),
                 culprit_core::ObservationBody::Engine(culprit_core::facts::EngineFact::Postgres(
-                    culprit_core::facts::PostgresFact::PostgresLog(Box::new(allocation)),
+                    culprit_postgres_knowledge::facts::PostgresFact::PostgresLog(Box::new(allocation)),
                 )),
             ),
             (
                 deadlock.key().unwrap(),
                 culprit_core::ObservationBody::Engine(culprit_core::facts::EngineFact::Postgres(
-                    culprit_core::facts::PostgresFact::PostgresLog(Box::new(deadlock)),
+                    culprit_postgres_knowledge::facts::PostgresFact::PostgresLog(Box::new(deadlock)),
                 )),
             ),
         ],

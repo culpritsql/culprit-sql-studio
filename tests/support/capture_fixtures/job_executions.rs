@@ -94,9 +94,9 @@ pub fn job_execution_evidence(case: JobExecutionCase) -> (CollectionDescription,
                     culprit_core::facts::EngineFact::Mssql(culprit_core::facts::MssqlFact::MssqlAgentJobsScope {
                         ..
                     })
-                    | culprit_core::facts::EngineFact::Postgres(culprit_core::facts::PostgresFact::TimescaleJobsScope {
-                        ..
-                    })
+                    | culprit_core::facts::EngineFact::Postgres(
+                        culprit_postgres_knowledge::facts::PostgresFact::TimescaleJobsScope { .. },
+                    )
                     | culprit_core::facts::EngineFact::Mysql(culprit_core::facts::MysqlFact::MysqlEventsScope { .. }),
                 ),
             ..
@@ -180,7 +180,7 @@ fn duplicate_run(records: &mut Vec<TelemetryRecord>) {
                 row,
                 TelemetryRecord::Operational(culprit_core::Observation {
                     body: culprit_core::ObservationBody::Engine(culprit_core::facts::EngineFact::Postgres(
-                        culprit_core::facts::PostgresFact::TimescaleJobRun(_)
+                        culprit_postgres_knowledge::facts::PostgresFact::TimescaleJobRun(_)
                     )),
                     ..
                 })
@@ -190,7 +190,7 @@ fn duplicate_run(records: &mut Vec<TelemetryRecord>) {
         .clone();
     let TelemetryRecord::Operational(row) = &mut duplicate else { unreachable!() };
     let culprit_core::ObservationBody::Engine(culprit_core::facts::EngineFact::Postgres(
-        culprit_core::facts::PostgresFact::TimescaleJobRun(point),
+        culprit_postgres_knowledge::facts::PostgresFact::TimescaleJobRun(point),
     )) = &mut row.body
     else {
         unreachable!()
@@ -244,7 +244,7 @@ fn mutate_records(case: JobExecutionCase, records: &mut [TelemetryRecord]) {
             ) => point.run_status = 42,
             (
                 culprit_core::ObservationBody::Engine(culprit_core::facts::EngineFact::Postgres(
-                    culprit_core::facts::PostgresFact::TimescaleJobRun(point),
+                    culprit_postgres_knowledge::facts::PostgresFact::TimescaleJobRun(point),
                 )),
                 JobExecutionCase::TimescaleSucceeded,
             ) => point.succeeded = Some(true),
@@ -268,13 +268,13 @@ fn refresh_key(record: &mut TelemetryRecord) {
             culprit_core::facts::MssqlFact::MssqlAgentContext(point),
         )) => point.key(),
         culprit_core::ObservationBody::Engine(culprit_core::facts::EngineFact::Postgres(
-            culprit_core::facts::PostgresFact::TimescaleJobRun(point),
+            culprit_postgres_knowledge::facts::PostgresFact::TimescaleJobRun(point),
         )) => point.key(),
         culprit_core::ObservationBody::Engine(culprit_core::facts::EngineFact::Postgres(
-            culprit_core::facts::PostgresFact::TimescaleJobState(point),
+            culprit_postgres_knowledge::facts::PostgresFact::TimescaleJobState(point),
         )) => point.key(),
         culprit_core::ObservationBody::Engine(culprit_core::facts::EngineFact::Postgres(
-            culprit_core::facts::PostgresFact::TimescaleContinuousAggregate(point),
+            culprit_postgres_knowledge::facts::PostgresFact::TimescaleContinuousAggregate(point),
         )) => point.key(),
         culprit_core::ObservationBody::Engine(culprit_core::facts::EngineFact::Mysql(
             culprit_core::facts::MysqlFact::MysqlScheduledEvent(point),

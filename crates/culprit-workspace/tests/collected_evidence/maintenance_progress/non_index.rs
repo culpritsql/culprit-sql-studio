@@ -16,7 +16,7 @@ fn non_index(source: &CollectionDescription, rows: &[TelemetryRecord]) -> bool {
                 row,
                 TelemetryRecord::Operational(culprit_core::Observation {
                     body: culprit_core::ObservationBody::Engine(culprit_core::facts::EngineFact::Postgres(
-                        culprit_core::facts::PostgresFact::MaintenanceProgress(point)
+                        culprit_postgres_knowledge::facts::PostgresFact::MaintenanceProgress(point)
                     )),
                     ..
                 }) if matches!(
@@ -115,7 +115,7 @@ async fn non_index_row_loss_never_rewrites_native_membership_or_reports_command_
         let TelemetryRecord::Operational(culprit_core::Observation {
             body:
                 culprit_core::ObservationBody::Engine(culprit_core::facts::EngineFact::Postgres(
-                    culprit_core::facts::PostgresFact::MaintenanceProgress(point),
+                    culprit_postgres_knowledge::facts::PostgresFact::MaintenanceProgress(point),
                 )),
             ..
         }) = &rows[0]

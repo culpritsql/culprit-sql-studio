@@ -14,7 +14,7 @@ fn non_index_cases() -> impl Iterator<Item = (CollectionDescription, Vec<Telemet
                     row,
                     TelemetryRecord::Operational(culprit_core::Observation {
                         body: culprit_core::ObservationBody::Engine(culprit_core::facts::EngineFact::Postgres(
-                            culprit_core::facts::PostgresFact::MaintenanceProgress(point),
+                            culprit_postgres_knowledge::facts::PostgresFact::MaintenanceProgress(point),
                         )),
                         ..
                     }) if matches!(
@@ -37,7 +37,7 @@ pub async fn non_index_command_work_counter_and_original_request_tampering_fail_
         let TelemetryRecord::Operational(culprit_core::Observation {
             body:
                 culprit_core::ObservationBody::Engine(culprit_core::facts::EngineFact::Postgres(
-                    culprit_core::facts::PostgresFact::MaintenanceProgress(point),
+                    culprit_postgres_knowledge::facts::PostgresFact::MaintenanceProgress(point),
                 )),
             ..
         }) = &records[0]

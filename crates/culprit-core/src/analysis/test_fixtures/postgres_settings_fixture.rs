@@ -1,9 +1,8 @@
 //! Explicit controlled Settings facts shared by pure rule and wording tests.
-use crate::{
-    SnapshotDraft as Snapshot,
-    facts::{PostgresFact, postgres},
-};
+use crate::SnapshotDraft as Snapshot;
 use culprit_model::MeasurementScope;
+use culprit_postgres_knowledge::facts as postgres;
+use culprit_postgres_knowledge::facts::PostgresFact;
 use culprit_postgres_knowledge::{maintenance::FreezeAge, scan_sources::MULTIXACTS};
 use culprit_protocol::{
     own_scan::ScanFacts,
@@ -11,7 +10,7 @@ use culprit_protocol::{
 };
 
 pub(crate) fn set_multixacts(snapshot: &mut Snapshot, ages: Vec<FreezeAge>) {
-    snapshot.remove(&|fact: &PostgresFact| fact.multixact_age().is_some());
+    snapshot.remove(&|fact: &postgres::rows::FactIn<crate::Observation>| fact.multixact_age().is_some());
     for age in ages {
         snapshot.add(MULTIXACTS.name, MeasurementScope::Database, PostgresFact::MultixactFreezeAge(age));
     }

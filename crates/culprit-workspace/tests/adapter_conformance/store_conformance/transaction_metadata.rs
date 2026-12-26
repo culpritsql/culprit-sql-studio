@@ -37,7 +37,7 @@ pub async fn original_transaction_metadata_uses_the_same_canonical_decoder_for_n
             let TelemetryRecord::Operational(culprit_core::Observation {
                 body:
                     culprit_core::ObservationBody::Engine(culprit_core::facts::EngineFact::Postgres(
-                        culprit_core::facts::PostgresFact::PostgresTransactionMetadata(point),
+                        culprit_postgres_knowledge::facts::PostgresFact::PostgresTransactionMetadata(point),
                     )),
                 ..
             }) = &row.row().record
@@ -119,7 +119,7 @@ pub async fn retained_slru_pair_corpus_preserves_native_bigints_resets_independe
             let TelemetryRecord::Operational(culprit_core::Observation {
                 body:
                     culprit_core::ObservationBody::Engine(culprit_core::facts::EngineFact::Postgres(
-                        culprit_core::facts::PostgresFact::PostgresTransactionMetadata(point),
+                        culprit_postgres_knowledge::facts::PostgresFact::PostgresTransactionMetadata(point),
                     )),
                 ..
             }) = &capture.records()[0].row().record

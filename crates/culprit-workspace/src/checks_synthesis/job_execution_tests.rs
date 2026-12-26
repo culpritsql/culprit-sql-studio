@@ -416,7 +416,7 @@ async fn missing_retained_history_body_does_not_become_zero_jobs_or_complete_nat
                 row,
                 TelemetryRecord::Operational(culprit_core::Observation {
                     body: culprit_core::ObservationBody::Engine(culprit_core::facts::EngineFact::Postgres(
-                        culprit_core::facts::PostgresFact::TimescaleJobRun(_)
+                        culprit_postgres_knowledge::facts::PostgresFact::TimescaleJobRun(_)
                     )),
                     ..
                 })

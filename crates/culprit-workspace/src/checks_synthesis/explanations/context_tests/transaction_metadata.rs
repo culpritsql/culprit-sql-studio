@@ -468,7 +468,7 @@ async fn a_reused_retainer_pid_keeps_its_own_backend_generation_and_never_borrow
     let TelemetryRecord::Operational(culprit_core::Observation {
         body:
             culprit_core::ObservationBody::Engine(culprit_core::facts::EngineFact::Postgres(
-                culprit_core::facts::PostgresFact::PostgresTransactionMetadata(point),
+                culprit_postgres_knowledge::facts::PostgresFact::PostgresTransactionMetadata(point),
             )),
         ..
     }) = &result.records()[0].row().record
@@ -653,7 +653,7 @@ async fn competing_prepared_slot_and_xmin_session_retainers_select_the_actual_ol
             );
         let TelemetryRecord::Operational(op_row) = &mut res_rows[0] else { panic!() };
         let culprit_core::ObservationBody::Engine(culprit_core::facts::EngineFact::Postgres(
-            culprit_core::facts::PostgresFact::PostgresTransactionMetadata(point),
+            culprit_postgres_knowledge::facts::PostgresFact::PostgresTransactionMetadata(point),
         )) = &mut op_row.body
         else {
             panic!()

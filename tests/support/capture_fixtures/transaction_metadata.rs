@@ -337,7 +337,7 @@ pub fn transaction_metadata_result_at(
             TelemetryRecord::Operational(culprit_core::Observation {
                 body:
                     culprit_core::ObservationBody::Engine(culprit_core::facts::EngineFact::Postgres(
-                        culprit_core::facts::PostgresFact::Retention(holder),
+                        culprit_postgres_knowledge::facts::PostgresFact::Retention(holder),
                     )),
                 ..
             }) => Some(*holder),
@@ -396,7 +396,7 @@ pub fn transaction_metadata_result_at(
         POSTGRES_TRANSACTION_METADATA_SOURCE,
         point.key().unwrap(),
         culprit_core::ObservationBody::Engine(culprit_core::facts::EngineFact::Postgres(
-            culprit_core::facts::PostgresFact::PostgresTransactionMetadata(Box::new(point)),
+            culprit_postgres_knowledge::facts::PostgresFact::PostgresTransactionMetadata(Box::new(point)),
         )),
     ))];
     if matches!(case, Empty | Unavailable) {
@@ -490,7 +490,7 @@ pub fn transaction_metadata_answer(
         let TelemetryRecord::Operational(culprit_core::Observation {
             body:
                 culprit_core::ObservationBody::Engine(culprit_core::facts::EngineFact::Postgres(
-                    culprit_core::facts::PostgresFact::PostgresTransactionMetadata(point),
+                    culprit_postgres_knowledge::facts::PostgresFact::PostgresTransactionMetadata(point),
                 )),
             ..
         }) = &row.record
@@ -579,7 +579,7 @@ pub fn transaction_metadata_slru_pair(
     }
     let TelemetryRecord::Operational(row) = &mut rows[0] else { unreachable!() };
     let culprit_core::ObservationBody::Engine(culprit_core::facts::EngineFact::Postgres(
-        culprit_core::facts::PostgresFact::PostgresTransactionMetadata(point),
+        culprit_postgres_knowledge::facts::PostgresFact::PostgresTransactionMetadata(point),
     )) = &mut row.body
     else {
         unreachable!()
@@ -616,7 +616,7 @@ pub fn transaction_metadata_slru_pair(
     row.key = point.key().unwrap();
     assert!(rows.iter().all(TelemetryRecord::is_valid));
     assert!(
-        matches!(&rows[0],TelemetryRecord::Operational(culprit_core::Observation { body:culprit_core::ObservationBody::Engine(culprit_core::facts::EngineFact::Postgres(culprit_core::facts::PostgresFact::PostgresTransactionMetadata(point))), .. }) if point.answers(&earlier))
+        matches!(&rows[0],TelemetryRecord::Operational(culprit_core::Observation { body:culprit_core::ObservationBody::Engine(culprit_core::facts::EngineFact::Postgres(culprit_postgres_knowledge::facts::PostgresFact::PostgresTransactionMetadata(point))), .. }) if point.answers(&earlier))
     );
     [(earlier, rows), (later, current)]
 }

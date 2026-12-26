@@ -298,7 +298,7 @@ fn retained_rows(population: &RetentionSnapshot) -> Vec<crate::Observation> {
             crate::Observation::engine_sample(
                 holder.source.clone(),
                 holder.key().unwrap(),
-                crate::facts::PostgresFact::Retention(Box::new(holder.clone())).into(),
+                culprit_postgres_knowledge::facts::PostgresFact::Retention(Box::new(holder.clone())).into(),
             )
         })
         .collect()
@@ -336,7 +336,7 @@ fn missing_or_partial_retention_metadata_preserves_positive_holders_without_comp
     rows.push(crate::Observation::engine_sample(
         RetentionCoverage::SOURCE,
         population.coverage.key().unwrap(),
-        crate::facts::PostgresFact::RetentionCoverage(population.coverage.clone()).into(),
+        culprit_postgres_knowledge::facts::PostgresFact::RetentionCoverage(population.coverage.clone()).into(),
     ));
     for state in [SourceState::Partial, SourceState::Collected] {
         let report = native_report(
@@ -583,7 +583,7 @@ fn captured_cleanup_reports_keep_owner_references_and_coverage_on_readback() {
     captured.push(crate::Observation::engine_sample(
         RetentionCoverage::SOURCE,
         population.coverage.key().unwrap(),
-        crate::facts::PostgresFact::RetentionCoverage(population.coverage.clone()).into(),
+        culprit_postgres_knowledge::facts::PostgresFact::RetentionCoverage(population.coverage.clone()).into(),
     ));
     let saved: Vec<crate::Observation> = serde_json::from_slice(&serde_json::to_vec(&captured).unwrap()).unwrap();
     let rows = saved.iter().collect::<Vec<_>>();

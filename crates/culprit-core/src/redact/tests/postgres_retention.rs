@@ -1,9 +1,4 @@
-use crate::{
-    SnapshotDraft,
-    facts::{PostgresFact, postgres},
-    redact::redact_snapshot_in,
-    telemetry::WaitCounterSnapshot,
-};
+use crate::{SnapshotDraft, redact::redact_snapshot_in, telemetry::WaitCounterSnapshot};
 use culprit_model::Counter;
 use culprit_model::{
     CollectorNote,
@@ -14,6 +9,8 @@ use culprit_model::{
     MeasurementScope, NativeActivityIdentity, NativeIdentity, NativeQueryIdentity, SourceId,
     plan::{ActivityClient, PayloadUnavailable},
 };
+use culprit_postgres_knowledge::facts as postgres;
+use culprit_postgres_knowledge::facts::PostgresFact;
 use culprit_postgres_knowledge::retention::read::Kind as Reader;
 use culprit_postgres_knowledge::retention::{
     CleanupHorizon, RetentionCoverage, RetentionQueryContext, RetentionQueryRelationship, RetentionSourceCoverage,

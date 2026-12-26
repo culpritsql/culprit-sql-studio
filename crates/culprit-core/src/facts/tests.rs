@@ -2,10 +2,10 @@ use culprit_protocol::source_observation::ReadScope;
 use std::collections::BTreeSet;
 
 use super::{
-    EngineFact, IndexUsageScope, MssqlFact, ObservationBody, OperationalCounter, PostgresFact, SequenceCapacity,
-    SpaceUsage,
+    EngineFact, IndexUsageScope, MssqlFact, ObservationBody, OperationalCounter, SequenceCapacity, SpaceUsage,
 };
 use culprit_clickhouse_knowledge::evidence::ClickhouseFact;
+use culprit_postgres_knowledge::facts::PostgresFact;
 use culprit_sqlite_knowledge::evidence::SqliteFact;
 use culprit_yugabyte_knowledge::evidence::YugabyteFact;
 

@@ -194,7 +194,7 @@ async fn held_source_keeps_real_native_flag_and_separate_shared_counters_without
     };
     let [TelemetryRecord::Operational(row)] = records.as_slice() else { panic!() };
     let culprit_core::ObservationBody::Engine(culprit_core::facts::EngineFact::Postgres(
-        culprit_core::facts::PostgresFact::PostgresTransactionMetadata(point),
+        culprit_postgres_knowledge::facts::PostgresFact::PostgresTransactionMetadata(point),
     )) = &row.body
     else {
         panic!()
@@ -481,7 +481,7 @@ async fn continuation_uses_the_same_native_reader_query_envelope_and_completed_o
     let TelemetryRecord::Operational(culprit_core::Observation {
         body:
             culprit_core::ObservationBody::Engine(culprit_core::facts::EngineFact::Postgres(
-                culprit_core::facts::PostgresFact::PostgresTransactionMetadata(point),
+                culprit_postgres_knowledge::facts::PostgresFact::PostgresTransactionMetadata(point),
             )),
         ..
     }) = &records[0]

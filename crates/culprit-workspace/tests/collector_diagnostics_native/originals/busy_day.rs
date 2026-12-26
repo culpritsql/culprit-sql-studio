@@ -2,10 +2,11 @@
 //! nothing.
 use super::*;
 use culprit_core::ObservationBody;
-use culprit_core::facts::{EngineFact, MssqlFact, PostgresFact};
+use culprit_core::facts::{EngineFact, MssqlFact};
 use culprit_model::Counter;
 use culprit_mssql_portable::plan::MssqlExtendedEventKind;
 use culprit_mysql_knowledge::facts::MysqlFact;
+use culprit_postgres_knowledge::facts::PostgresFact;
 
 /// The rows of a fixture after a change, each still under the key that its content has now.
 fn changed(

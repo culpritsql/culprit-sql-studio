@@ -29,5 +29,5 @@ async fn retained_settings_keep_the_native_version_and_project_the_legacy_patch_
     let snapshot = &retained.report.snapshot;
     assert_eq!(snapshot.server.version, "9.6.24");
     assert_eq!(snapshot.server.product, "PostgreSQL 9.6.24");
-    assert_eq!(culprit_core::facts::postgres::scan::settings(snapshot).unwrap().settings_context.version, "90624");
+    assert_eq!(culprit_postgres_knowledge::facts::scan::settings(snapshot).unwrap().settings_context.version, "90624");
 }

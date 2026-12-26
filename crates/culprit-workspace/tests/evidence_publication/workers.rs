@@ -73,8 +73,9 @@ fn recovery_points_preserve_the_original_wire_order_and_require_two_settled_endp
     };
     use culprit_core::{
         ObservationBody,
-        facts::{EngineFact, MssqlFact, PostgresFact},
+        facts::{EngineFact, MssqlFact},
     };
+    use culprit_postgres_knowledge::facts::PostgresFact;
     use culprit_protocol::secondary_recovery::{RecoveryEndpoint, SecondaryRecoveryPoint};
     use serde::{Serialize, Serializer, ser::SerializeStruct};
 

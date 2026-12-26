@@ -85,7 +85,7 @@ fn evidence(
                 culprit_core::Observation::engine_sample(
                     "pg_stat_progress_create_index",
                     point.key().unwrap(),
-                    culprit_core::facts::PostgresFact::MaintenanceProgress(Box::new(point)).into(),
+                    culprit_postgres_knowledge::facts::PostgresFact::MaintenanceProgress(Box::new(point)).into(),
                 )
             }
             "yugabyte" => {

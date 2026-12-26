@@ -1,7 +1,7 @@
 use crate::SnapshotDraft as Snapshot;
 use crate::analysis::cleanup;
 use crate::analysis::waits::snapshot_with;
-use crate::{facts::postgres, source_id, telemetry::*};
+use crate::{source_id, telemetry::*};
 use culprit_model::Counter;
 use culprit_model::MeasurementScope;
 use culprit_model::SourceOutcome;
@@ -21,6 +21,7 @@ use culprit_mssql::operations::{
 };
 use culprit_portable_roster::engine_ids::{MSSQL, MYSQL, POSTGRES};
 use culprit_postgres_knowledge::cleanup_view;
+use culprit_postgres_knowledge::facts as postgres;
 use culprit_postgres_knowledge::retention::RetentionCoverage;
 use culprit_postgres_knowledge::retention::RetentionSnapshot;
 use culprit_postgres_knowledge::retention::{

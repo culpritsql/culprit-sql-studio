@@ -50,7 +50,7 @@ async fn native_vacuum_horizon() {
     let [point] = points.as_slice() else { panic!("only the confirmed slot should match") };
     let TelemetryRecord::Operational(row) = &point.record else { panic!("expected the native holder") };
     let culprit_core::ObservationBody::Engine(culprit_core::facts::EngineFact::Postgres(
-        culprit_core::facts::PostgresFact::Retention(holder),
+        culprit_postgres_knowledge::facts::PostgresFact::Retention(holder),
     )) = &row.body
     else {
         panic!("expected the native holder")

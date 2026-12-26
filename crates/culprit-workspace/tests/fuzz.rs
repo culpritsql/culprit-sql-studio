@@ -464,7 +464,7 @@ mod leak {
     use super::shared_report::LISTED;
     use culprit_core::{
         ChangeEvent, LiveState, Observation, ObservationBody, QueryProgress, SnapshotDraft,
-        facts::{EngineFact, MssqlFact, PostgresFact, postgres},
+        facts::{EngineFact, MssqlFact},
         telemetry::{
             CollectionDescription, TaskSpaceSnapshot, TelemetryRecord,
             fixture::cases::{
@@ -491,6 +491,8 @@ mod leak {
     };
     use culprit_mssql_portable::capture::MssqlChangeCaptureFamily;
     use culprit_portable_roster::engine_ids;
+    use culprit_postgres_knowledge::facts as postgres;
+    use culprit_postgres_knowledge::facts::PostgresFact;
     use culprit_postgres_knowledge::retention::{
         CleanupHorizon, RetentionCoverage, RetentionHorizon, RetentionObservation, RetentionSnapshot,
         RetentionSourceCoverage,

@@ -94,7 +94,7 @@ async fn wait_explanation_uses_the_unchanged_generation_guarded_read_and_no_extr
     assert_eq!(io.calls.iter().filter(|sql| sql.contains("FROM pg_catalog.pg_stat_progress_create_index")).count(), 1);
     assert_eq!(captured.result.binding, FocusedRequestBinding::UnverifiedOriginalScope);
     let culprit_core::ObservationBody::Engine(culprit_core::facts::EngineFact::Postgres(
-        culprit_core::facts::PostgresFact::MaintenanceProgress(point),
+        culprit_postgres_knowledge::facts::PostgresFact::MaintenanceProgress(point),
     )) = &captured.observations[0].body
     else {
         panic!()

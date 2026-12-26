@@ -251,7 +251,7 @@ async fn real_postgres_rotation_preserves_each_native_sqlstate_once_per_format()
                 let row: ExportedRecord = serde_json::from_str(record).unwrap();
                 let TelemetryRecord::Operational(point) = row.record else { panic!("native failure stream") };
                 let culprit_core::ObservationBody::Engine(culprit_core::facts::EngineFact::Postgres(
-                    culprit_core::facts::PostgresFact::PostgresLog(event),
+                    culprit_postgres_knowledge::facts::PostgresFact::PostgresLog(event),
                 )) = point.body
                 else {
                     panic!("native PostgreSQL event")

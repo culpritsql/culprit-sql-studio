@@ -145,7 +145,7 @@ fn exact_reset_counter_windows_keep_zero_large_values_and_every_comparability_ga
         }
         let mut foreign = point.clone();
         let culprit_core::ObservationBody::Engine(culprit_core::facts::EngineFact::Postgres(
-            culprit_core::facts::PostgresFact::ReadableSecondaryRecovery(inner),
+            culprit_postgres_knowledge::facts::PostgresFact::ReadableSecondaryRecovery(inner),
         )) = &mut foreign.body
         else {
             panic!()

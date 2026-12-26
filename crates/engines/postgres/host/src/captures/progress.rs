@@ -2,11 +2,11 @@
 
 use culprit_core::Observation;
 use culprit_core::adapter_capture::{current_work_frame, current_work_snapshot, request_frame};
-use culprit_core::facts::PostgresFact;
 use culprit_core::read_adapter::FrozenObservation;
 use culprit_core::telemetry::*;
 use culprit_model::error::Result;
 use culprit_model::error_detail::CollectionStop;
+use culprit_postgres_knowledge::facts::PostgresFact;
 use culprit_postgres_knowledge::{
     family::activity_point::BackendPoint,
     maintenance_progress::PostgresMaintenanceProgressObservation,

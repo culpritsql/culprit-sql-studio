@@ -1,4 +1,3 @@
-use crate::facts::postgres;
 use culprit_model::Counter;
 use culprit_model::plan::{ActivityClient, PayloadUnavailable};
 use culprit_model::{
@@ -7,6 +6,7 @@ use culprit_model::{
     resources::{CleanupHolder, TransactionActivity},
 };
 use culprit_model::{NativeActivityIdentity, NativeIdentity, NativeQueryIdentity};
+use culprit_postgres_knowledge::facts as postgres;
 use culprit_postgres_knowledge::retention::{
     CleanupHorizon, RetentionCoverage, RetentionHorizon, RetentionObservation, RetentionQueryContext,
     RetentionQueryRelationship, RetentionSnapshot, RetentionSourceCoverage,
@@ -162,12 +162,14 @@ fn empty_sources_preserve_database_qualification_without_claiming_shared_catalog
     let metadata = crate::Observation::engine_sample(
         RetentionCoverage::SOURCE,
         empty.coverage.key().unwrap(),
-        crate::facts::EngineFact::Postgres(crate::facts::PostgresFact::RetentionCoverage(empty.coverage.clone())),
+        crate::facts::EngineFact::Postgres(culprit_postgres_knowledge::facts::PostgresFact::RetentionCoverage(
+            empty.coverage.clone(),
+        )),
     );
     assert!(metadata.is_valid());
     let restored: crate::Observation = serde_json::from_str(&serde_json::to_string(&metadata).unwrap()).unwrap();
     let crate::ObservationBody::Engine(crate::facts::EngineFact::Postgres(
-        crate::facts::PostgresFact::RetentionCoverage(coverage),
+        culprit_postgres_knowledge::facts::PostgresFact::RetentionCoverage(coverage),
     )) = restored.body
     else {
         panic!()
@@ -192,13 +194,13 @@ fn a_retention_holder_keeps_its_client_and_no_wrapper_can_relabel_its_source() {
         host: Some("127.0.0.1".into()),
     });
     let mut fact = crate::ObservationBody::Engine(crate::facts::EngineFact::Postgres(
-        crate::facts::PostgresFact::Retention(Box::new(row.clone())),
+        culprit_postgres_knowledge::facts::PostgresFact::Retention(Box::new(row.clone())),
     ));
     let roster = culprit_portable_roster::builtin_subset(&[culprit_portable_roster::engine_ids::POSTGRES]).unwrap();
     fact.redact_sample(roster.require(&culprit_portable_roster::engine_ids::POSTGRES).unwrap().spec());
-    let crate::ObservationBody::Engine(crate::facts::EngineFact::Postgres(crate::facts::PostgresFact::Retention(
-        retained,
-    ))) = &fact
+    let crate::ObservationBody::Engine(crate::facts::EngineFact::Postgres(
+        culprit_postgres_knowledge::facts::PostgresFact::Retention(retained),
+    )) = &fact
     else {
         panic!()
     };

@@ -29,7 +29,7 @@ fn with_state(check: Option<TimescaleJobProcedure>) -> TimescaleJobsSnapshot<cra
         TIMESCALE_JOBS_SOURCE,
         point.key().unwrap(),
         crate::ObservationBody::Engine(crate::facts::EngineFact::Postgres(
-            crate::facts::PostgresFact::TimescaleJobState(Box::new(point)),
+            culprit_postgres_knowledge::facts::PostgresFact::TimescaleJobState(Box::new(point)),
         )),
     ));
     snapshot.sources[0] = StateSourceCoverage::collected(TIMESCALE_JOBS_SOURCE.into(), 1);
@@ -81,7 +81,7 @@ fn validation_registration_does_not_change_success_unfinished_or_failed_native_o
     ] {
         let mut snapshot = with_state(Some(check()));
         let crate::ObservationBody::Engine(crate::facts::EngineFact::Postgres(
-            crate::facts::PostgresFact::TimescaleJobRun(run),
+            culprit_postgres_knowledge::facts::PostgresFact::TimescaleJobRun(run),
         )) = &mut snapshot.observations[0].body
         else {
             panic!()
@@ -119,7 +119,7 @@ fn partial_statistics_and_read_coverage_retain_the_recorded_check_but_invalid_na
         match change {
             "clock" => {
                 let crate::ObservationBody::Engine(crate::facts::EngineFact::Postgres(
-                    crate::facts::PostgresFact::TimescaleJobState(point),
+                    culprit_postgres_knowledge::facts::PostgresFact::TimescaleJobState(point),
                 )) = &mut invalid.observations[1].body
                 else {
                     panic!()

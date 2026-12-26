@@ -16,7 +16,6 @@ pub use failures::NativeFailureRead;
 mod lock_reads;
 pub mod mssql;
 mod observation;
-pub mod postgres;
 mod request_work;
 pub(crate) use request_work::RequestWorkRules;
 mod singleton;
@@ -36,7 +35,6 @@ use culprit_protocol::redact::FactShareDisposition;
 use culprit_protocol::required_answers::RequiredAnswers;
 use culprit_protocol::{CollectionStop, SampleHistoryHeader};
 pub use mssql::MssqlFact;
-pub use postgres::PostgresFact;
 
 use serde::{Deserialize, Serialize};
 use ts_rs::TS;

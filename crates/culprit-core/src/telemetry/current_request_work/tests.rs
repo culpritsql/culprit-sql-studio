@@ -200,7 +200,7 @@ pub(in crate::telemetry) fn focus(
             crate::facts::MssqlFact::CurrentRequestWork(p),
         )) => (&p.actor, p.scope, &p.statement_identity, &p.statement),
         crate::ObservationBody::Engine(crate::facts::EngineFact::Postgres(
-            crate::facts::PostgresFact::CurrentRequestWork(p),
+            culprit_postgres_knowledge::facts::PostgresFact::CurrentRequestWork(p),
         )) => (&p.actor, p.scope, &p.statement_identity, &p.statement),
         _ => panic!(),
     };
@@ -525,10 +525,8 @@ fn the_database_request_focus_belongs_to_one_dataset_and_partition() {
 #[test]
 fn current_work_export_reports_source_admission_shape_and_foreign_points_separately() {
     let roster = culprit_portable_roster::builtin_roster();
-    use crate::{
-        Observation, ObservationBody,
-        facts::{EngineFact, PostgresFact},
-    };
+    use crate::{Observation, ObservationBody, facts::EngineFact};
+    use culprit_postgres_knowledge::facts::PostgresFact;
     let mut input = snapshot();
     let source = source(&input);
     let valid = TelemetryRecord::Operational(input.observations[0].clone());

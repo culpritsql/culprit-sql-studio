@@ -1,9 +1,10 @@
 //! Bind the selected original to the PostgreSQL closure and authenticate the full published frame.
 
-use culprit_core::{facts::PostgresFact, read_adapter::FrozenObservation, telemetry::*};
+use culprit_core::{read_adapter::FrozenObservation, telemetry::*};
 use culprit_model::error::Result;
 use culprit_model::error_detail::CollectionStop;
 use culprit_postgres_knowledge::backend_activity::{BLOCKING_SOURCE as SOURCE, BlockingRead};
+use culprit_postgres_knowledge::facts::PostgresFact;
 pub fn bind_postgres_blocking(read: BlockingRead, request: &CollectionRequest) -> Result<FrozenObservation> {
     let CollectionSelection::Activity { focus: Some(focus), chain } = &request.selection else {
         return Err(CollectionStop::InvalidPage.error());

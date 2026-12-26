@@ -33,7 +33,7 @@ async fn one_existing_progress_read_retains_exact_phase_counts_without_promoting
     assert_eq!(snapshot.result.membership, FocusedRequestMembership::Observed);
     assert!(!reader.calls[2].contains("current_sql"), "retained progress does not reread SQL bodies");
     let culprit_core::ObservationBody::Engine(culprit_core::facts::EngineFact::Postgres(
-        culprit_core::facts::PostgresFact::MaintenanceProgress(point),
+        culprit_postgres_knowledge::facts::PostgresFact::MaintenanceProgress(point),
     )) = &snapshot.observations[0].body
     else {
         panic!()
@@ -252,7 +252,7 @@ async fn postgres_11_live_capture_uses_one_compatible_clock_projection_and_only_
     assert!(snapshot.context.has_qualified_local_owner());
     assert_eq!(snapshot.source, reader::VACUUM);
     let culprit_core::ObservationBody::Engine(culprit_core::facts::EngineFact::Postgres(
-        culprit_core::facts::PostgresFact::MaintenanceProgress(point),
+        culprit_postgres_knowledge::facts::PostgresFact::MaintenanceProgress(point),
     )) = &snapshot.observations[0].body
     else {
         panic!()

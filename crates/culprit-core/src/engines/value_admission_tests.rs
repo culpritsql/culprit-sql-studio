@@ -200,10 +200,8 @@ mod fixtures {
 
     #[test]
     fn postgres_fact_refuses_on_its_own_and_in_sqlite_evidence() {
-        use crate::{
-            Observation, ObservationBody,
-            facts::{EngineFact, PostgresFact},
-        };
+        use crate::{Observation, ObservationBody, facts::EngineFact};
+        use culprit_postgres_knowledge::facts::PostgresFact;
         use culprit_postgres_knowledge::maintenance::FreezeAge;
 
         let observation = Observation::database(

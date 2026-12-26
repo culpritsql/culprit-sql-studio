@@ -99,7 +99,7 @@ mod tests {
         assert_eq!(records.len(), 1);
         let TelemetryRecord::Operational(point) = &records[0] else { panic!() };
         let culprit_core::ObservationBody::Engine(culprit_core::facts::EngineFact::Postgres(
-            culprit_core::facts::PostgresFact::CurrentRequestWork(point),
+            culprit_postgres_knowledge::facts::PostgresFact::CurrentRequestWork(point),
         )) = &point.body
         else {
             panic!()
@@ -192,7 +192,7 @@ mod tests {
             let TelemetryRecord::Operational(row) = &exported.record else { panic!() };
             assert_eq!(row.source, native_source);
             let culprit_core::ObservationBody::Engine(culprit_core::facts::EngineFact::Postgres(
-                culprit_core::facts::PostgresFact::MaintenanceProgress(point),
+                culprit_postgres_knowledge::facts::PostgresFact::MaintenanceProgress(point),
             )) = &row.body
             else {
                 panic!()

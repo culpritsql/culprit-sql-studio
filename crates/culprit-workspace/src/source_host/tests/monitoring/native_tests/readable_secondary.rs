@@ -196,7 +196,7 @@ async fn prove(fixture: &mut ReadableSecondaryFixture) {
                 observation @ culprit_core::Observation {
                     body:
                         culprit_core::ObservationBody::Engine(culprit_core::facts::EngineFact::Postgres(
-                            culprit_core::facts::PostgresFact::ReadableSecondaryRecovery(point),
+                            culprit_postgres_knowledge::facts::PostgresFact::ReadableSecondaryRecovery(point),
                         )),
                     ..
                 },
@@ -427,7 +427,7 @@ async fn ended_source(
             TelemetryRecord::Operational(culprit_core::Observation {
                 body:
                     culprit_core::ObservationBody::Engine(culprit_core::facts::EngineFact::Postgres(
-                        culprit_core::facts::PostgresFact::ReadableSecondaryRecovery(point),
+                        culprit_postgres_knowledge::facts::PostgresFact::ReadableSecondaryRecovery(point),
                     )),
                 ..
             }),

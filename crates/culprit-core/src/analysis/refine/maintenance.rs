@@ -18,9 +18,10 @@ mod tests {
         COMPILES, CatalogObjectRef, CleanupHolder, Evidence, Finding, FindingCause, FindingRole, Policy, RefineFixture,
         RefinementOutcome, Rule, Severity, SubjectKind, decide, key, retention_proofs, support,
     };
-    use crate::{SnapshotDraft as Snapshot, facts::postgres};
+    use crate::SnapshotDraft as Snapshot;
     use culprit_model::finding::Category;
     use culprit_model::resources::OpenTransaction;
+    use culprit_postgres_knowledge::facts as postgres;
     fn repair(finding: &Finding, snapshot: &Snapshot) -> Option<String> {
         let roster = culprit_portable_roster::builtin_roster();
         let profile = roster.require(&snapshot.server.engine).unwrap().spec();

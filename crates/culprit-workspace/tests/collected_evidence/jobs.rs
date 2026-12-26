@@ -210,7 +210,7 @@ async fn current_validation_function_survives_authenticated_readback_without_att
                 TelemetryRecord::Operational(culprit_core::Observation {
                     body:
                         culprit_core::ObservationBody::Engine(culprit_core::facts::EngineFact::Postgres(
-                            culprit_core::facts::PostgresFact::TimescaleJobState(point),
+                            culprit_postgres_knowledge::facts::PostgresFact::TimescaleJobState(point),
                         )),
                     ..
                 }) => Some(point),

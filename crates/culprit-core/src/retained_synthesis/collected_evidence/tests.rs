@@ -2132,7 +2132,7 @@ async fn session_settings_cannot_grant_catalog_coverage_or_an_interval_across_ca
         let changes = plan.change_evaluations().unwrap();
         let retained = settings::analyze_settings_original_in(&after, pipeline.as_ref(), &roster).unwrap();
         let snapshot = &retained.report.snapshot;
-        let observations = &crate::facts::postgres::scan::settings(snapshot).unwrap().observations;
+        let observations = &culprit_postgres_knowledge::facts::scan::settings(snapshot).unwrap().observations;
         assert_eq!(observations[0].scope, scope);
         assert_eq!(observations[0].value_in_use.as_deref(), Some("8192"));
         let server = scope == MeasurementScope::Server;

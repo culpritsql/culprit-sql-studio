@@ -310,7 +310,7 @@ async fn scan_shaped_and_retained_settings_use_one_role_policy_and_preserve_the_
         )
         .unwrap();
         let snapshot = &retained.report.snapshot;
-        let read = culprit_core::facts::postgres::scan::settings(snapshot).unwrap();
+        let read = culprit_postgres_knowledge::facts::scan::settings(snapshot).unwrap();
         assert_eq!(read.observations.len(), capture.records().len());
         assert_eq!(read.observations[0].value_in_use.as_deref(), Some("off"));
         let PostgresSettingsAcquisition::Completed { context } = &read.acquisition else { panic!() };
@@ -593,7 +593,7 @@ async fn mssql_and_managed_instance_settings_reach_config_check_with_row_lineage
         .report;
         let platform = (format == MssqlSettingsFormat::ManagedInstance).then_some(Platform::AzureSqlManagedInstance);
         assert_eq!(report.snapshot.server.platform(), platform);
-        assert!(culprit_core::facts::postgres::scan::settings(&report.snapshot).is_none());
+        assert!(culprit_postgres_knowledge::facts::scan::settings(&report.snapshot).is_none());
 
         let mut live_snapshot = report.evidence.as_ref().unwrap().input.as_ref().clone();
         let roster = crate::fixture_admission::fixture_roster();

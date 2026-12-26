@@ -2,13 +2,13 @@ use super::{
     ActivityRequestFocus, EngineFact, MssqlReadableSecondaryRecoveryPoint, SecondaryRecoveryPoint, SourceReadFocus,
     SourceReadQuestion, recovery_source_read,
 };
-use crate::facts::PostgresFact;
 use crate::telemetry::{
     CurrentRequestWorkSnapshot, SourceReadPrerequisite,
     current_request_work::tests::{focus, mssql, postgres},
     publication::project_record,
 };
 use culprit_model::identity::{BlockingRequestState, FocusedRequestBinding, FocusedRequestMembership};
+use culprit_postgres_knowledge::facts::PostgresFact;
 
 /// The reader left the replica before the endpoints could be read.
 fn departed_reader<Endpoint>(

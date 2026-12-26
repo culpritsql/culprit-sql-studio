@@ -242,7 +242,7 @@ fn native_progress(captured: &Captured) -> &PostgresMaintenanceProgressObservati
     let [row] = captured.rows.as_slice() else { panic!("one actual native progress record") };
     let TelemetryRecord::Operational(row) = &row.record else { panic!() };
     let culprit_core::ObservationBody::Engine(culprit_core::facts::EngineFact::Postgres(
-        culprit_core::facts::PostgresFact::MaintenanceProgress(point),
+        culprit_postgres_knowledge::facts::PostgresFact::MaintenanceProgress(point),
     )) = &row.body
     else {
         panic!()
@@ -392,7 +392,7 @@ async fn supplemental_progress_must_belong_to_the_selected_request_database_and_
         let SourceObservation::Activity {
             scope:
                 Some(culprit_core::facts::EngineFact::Postgres(
-                    culprit_core::facts::PostgresFact::BlockingMaintenanceProgress(point),
+                    culprit_postgres_knowledge::facts::PostgresFact::BlockingMaintenanceProgress(point),
                 )),
             ..
         } = &mut candidate
