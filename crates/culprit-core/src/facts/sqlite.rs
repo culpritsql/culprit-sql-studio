@@ -9,7 +9,7 @@ use culprit_protocol::{DefinitionFields, ObservedSourceId, redact::FactShareDisp
 use culprit_sqlite_knowledge::evidence::SqliteFact;
 use culprit_sqlite_knowledge::{file::SqliteFileHealth, foreign_keys::BrokenForeignKeys};
 
-pub mod selected;
+pub(crate) mod selected;
 
 impl EngineFact {
     pub fn as_file_health(&self) -> Option<&SqliteFileHealth> {
