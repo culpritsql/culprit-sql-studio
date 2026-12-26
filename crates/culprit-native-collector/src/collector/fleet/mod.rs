@@ -8,6 +8,7 @@ use culprit_protocol::{
 mod admission;
 mod between;
 use culprit_collector_host::fleet::{admission_state, scheduler};
+mod expiring;
 mod history;
 mod holds;
 mod investigations;
@@ -189,6 +190,7 @@ pub struct FleetRunner<'a> {
     investigations: investigations::Investigations,
     holds: holds::Holds,
     between: between::Between,
+    retention: expiring::Retention,
     /// By connection, what is wrong with it. Each is named once.
     unusable: BTreeMap<String, String>,
 }
@@ -227,6 +229,7 @@ impl<'a> FleetRunner<'a> {
             investigations: investigations::Investigations::new(inventory, shard),
             holds: holds::Holds::default(),
             between: between::Between::default(),
+            retention: expiring::Retention::default(),
             unusable: unusable.into_iter().map(|(connection, error)| (connection, error.message)).collect(),
         })
     }
@@ -289,6 +292,7 @@ impl<'a> FleetRunner<'a> {
                 self.scheduler.persisted(clock)?;
             }
         }
+        self.restore_retention().await?;
         self.holds.look_again(self.journal, &self.scheduler).await?;
         self.plan_room().await?;
         let owned =
@@ -405,6 +409,7 @@ impl<'a> FleetRunner<'a> {
             }
             self.save_completion().await?;
             result.event.times = times.until_now();
+            self.note_what_is_read(&job).await?;
             report(&result.event)?;
             self.look_again();
             let now = self.started.elapsed();

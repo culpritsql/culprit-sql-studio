@@ -48,6 +48,7 @@ fn settings_read() -> RecipeDescriptor {
         subjects: vec![RecipeSubject::Database],
         budget: CollectionBudget::upper_limits(),
         admission: RecipeAdmission::Unqualified,
+        keeps_seconds: None,
     }
 }
 

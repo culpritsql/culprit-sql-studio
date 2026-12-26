@@ -100,6 +100,7 @@ fn bind_descriptor(registration: &Registration) -> RecipeDescriptor {
         subjects: vec![registration.subject],
         budget: registration.limit.clone(),
         admission: RecipeAdmission::builtin(builtin_safety::policy(registration, selector)),
+        keeps_seconds: None,
     }
 }
 fn accepts(registration: &Registration, request: &CollectionRequest) -> bool {

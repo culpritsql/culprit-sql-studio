@@ -195,6 +195,7 @@ fn policies() -> DiagnosticPolicies {
                 subjects: vec![RecipeSubject::Database],
                 budget: CollectionBudget::default(),
                 admission: RecipeAdmission::Unqualified,
+                keeps_seconds: None,
             }],
         )
         .unwrap()

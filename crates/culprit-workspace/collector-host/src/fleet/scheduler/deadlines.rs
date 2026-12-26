@@ -36,6 +36,9 @@ fn longest_wait(every_seconds: u32) -> Duration {
 /// to the other reads from time to time. Costly polls leave no place at all, so what has looked for one long enough goes
 /// before them.
 ///
+/// What a server is about to drop is lost if nobody reads it in time. A read of that goes before everything but the polls
+/// and one first question, and the one that loses data first before the others.
+///
 /// Any other read is late after a while. A restart makes nearly all of them late, so they stay behind the costliest
 /// queries. The one that is late by the most of its own periods is the first, so that none waits for ever.
 #[derive(Clone, Copy, PartialEq, Eq, PartialOrd, Ord)]
@@ -44,6 +47,7 @@ pub(super) enum Rank {
     Late,
     TopQueries,
     Owed,
+    Expiring,
     Poll,
     Overdue,
 }
@@ -208,6 +212,8 @@ impl PeriodicDeadlines<'_> {
         let last = self.last_reads.get(pending.job.resource.as_str());
         if self.pools_turn_is_over_at(pending).is_some_and(|at| at <= now) {
             Rank::Overdue
+        } else if pending.is_expiring(now) {
+            Rank::Expiring
         } else if last.and_then(|last| last.owes_turn_at(&pending.job.schedule)).is_some_and(|at| at <= now) {
             Rank::Owed
         } else if pending.late_at().is_some_and(|at| at <= now) {
@@ -228,6 +234,7 @@ impl PeriodicDeadlines<'_> {
         rank.cmp(&self.rank(right, now))
             .then_with(|| match rank {
                 Rank::Poll => right.latest_start(right.due).cmp(&left.latest_start(left.due)),
+                Rank::Expiring => right.loses_at.cmp(&left.loses_at),
                 Rank::Owed | Rank::Overdue => right.in_line_since().cmp(&left.in_line_since()),
                 Rank::Late => left.periods_late(now).total_cmp(&right.periods_late(now)),
                 _ => left.priority(now).cmp(&right.priority(now)),
@@ -259,7 +266,7 @@ impl<N> ScheduledJob<N> {
 
     /// A refused read stays due, but the others that wait for the same load have their turn before its next one. Perhaps
     /// the source refuses only this one.
-    fn in_line_since(&self) -> Duration {
+    pub(super) fn in_line_since(&self) -> Duration {
         self.due.max(self.refused_at)
     }
 
@@ -446,8 +453,9 @@ impl<N: Clone + Eq> Scheduler<N> {
             return Some(at);
         }
         let reservation = native_reservation(&job.schedule.budget);
-        // A row of incidents doesn't hold back a read that its pool owes a turn, if they wait no longer than a poll may.
-        let is_owed = matches!(deadlines.rank(pending, at), Rank::Owed | Rank::Overdue);
+        // A row of incidents doesn't hold back a read that its pool owes a turn or that is about to lose data, if they
+        // wait no longer than a poll may.
+        let is_owed = matches!(deadlines.rank(pending, at), Rank::Owed | Rank::Expiring | Rank::Overdue);
         let holds_up = if is_owed { poll_gaps::HOLDS_UP } else { Duration::ZERO };
         if deadlines.leaves_followup(at, reservation, holds_up)
             && deadlines.incidents.permits(&job.resource, at, reservation)
@@ -457,12 +465,13 @@ impl<N: Clone + Eq> Scheduler<N> {
         let last = deadlines.last_reads.get(job.resource.as_str())?;
         let pools_turn = last.owes_turn_at(&job.schedule).filter(|_| ScheduleClass::short_batch(&job.schedule));
         let pools_turn = pools_turn.map(|turn| turn.max(at));
-        // The costliest queries of an hour don't have to be late first.
+        // The costliest queries of an hour don't have to be late first, and what is about to lose data doesn't either.
         let looks_from = if pending.rank() == Rank::TopQueries { Some(pending.due) } else { pending.late_at() };
+        let expires_from = pending.expires_from(at).map(|from| from.max(pending.due));
+        let looks_from = looks_from.map(|late| expires_from.map_or(late, |from| from.min(late)));
         let own_turn = looks_from.map(|turn| turn.max(at));
         let own_turn = own_turn.filter(|at| {
-            deadlines.leaves_followup(*at, reservation, Duration::ZERO)
-                && deadlines.leaves_resting_polls(*at, reservation)
+            deadlines.leaves_followup(*at, reservation, holds_up) && deadlines.leaves_resting_polls(*at, reservation)
         });
         let turn = pools_turn.into_iter().chain(own_turn).min()?;
         let takes = pending.expected();

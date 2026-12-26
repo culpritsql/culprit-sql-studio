@@ -169,6 +169,7 @@ fn scenario() -> Scenario {
         subjects: vec![RecipeSubject::Database],
         budget: CollectionBudget::default(),
         admission: RecipeAdmission::Measured(Box::new(receipt)),
+        keeps_seconds: None,
     };
     Scenario { episode, focus, recipe, component, cost_source, cost_row }
 }

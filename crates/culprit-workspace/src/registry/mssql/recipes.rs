@@ -21,7 +21,7 @@ impl Registration {
     fn new(read: &'static CaptureRead) -> Self {
         let selector = match read.selects {
             Selects::QueryHistory => RecipeSelector::Collection(TelemetryCollection::QueryHistory),
-            Selects::ResourceHistory => RecipeSelector::Collection(TelemetryCollection::ResourceHistory),
+            Selects::ResourceHistory { .. } => RecipeSelector::Collection(TelemetryCollection::ResourceHistory),
             Selects::DeadlockHistory { .. } => RecipeSelector::Collection(TelemetryCollection::DeadlockHistory),
             Selects::Dataset(dataset) => RecipeSelector::Collection(TelemetryCollection::Snapshot(installed(dataset))),
             Selects::Source(dataset, source) => {
@@ -46,6 +46,7 @@ impl Registration {
             subjects: self.read.subjects.to_vec(),
             admission: RecipeAdmission::builtin(builtin_safety::policy(self.read, self.selector.clone(), &budget)),
             budget,
+            keeps_seconds: self.read.selects.keeps_seconds(),
         }
     }
     fn accepts(&self, request: &CollectionRequest) -> bool {

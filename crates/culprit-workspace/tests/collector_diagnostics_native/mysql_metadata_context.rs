@@ -20,6 +20,7 @@ async fn sealed_native_mdl_original_enrolls_an_independent_cost_deferred_questio
         subjects: vec![RecipeSubject::Database],
         budget: CollectionBudget::default(),
         admission: RecipeAdmission::Unqualified,
+        keeps_seconds: None,
     };
     harness.policies =
         DiagnosticPolicies::for_activity("fixture", CollectionSubject::Database, ActivityPolicy::default())

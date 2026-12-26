@@ -47,6 +47,7 @@ pub(super) fn telemetry_recipes() -> Vec<RecipeDescriptor> {
                 subjects: vec![subject],
                 budget: declared.budget.clone(),
                 admission: RecipeAdmission::Unqualified,
+                keeps_seconds: None,
             };
             recipe.admission = RecipeAdmission::BuiltinSafety(Box::new(policy(&recipe, declared.templates_sha256)));
             recipe

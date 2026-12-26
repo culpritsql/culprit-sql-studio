@@ -97,11 +97,24 @@ pub enum Selects {
     Question(MssqlQuestion),
     /// What a server retained over a window.
     QueryHistory,
-    ResourceHistory,
-    /// Its events reach the source at most this long after they happened.
+    /// The view keeps its samples for this long, as its documentation says.
+    ResourceHistory {
+        keeps_seconds: u32,
+    },
+    /// Its events reach the source at most this long after they happened. No documentation says how long they stay.
     DeadlockHistory {
         late_by_seconds: u32,
     },
+}
+
+impl Selects {
+    /// None where the vendor names no time.
+    pub fn keeps_seconds(self) -> Option<u32> {
+        match self {
+            Self::ResourceHistory { keeps_seconds } => Some(keeps_seconds),
+            _ => None,
+        }
+    }
 }
 
 /// The native request that answers a recipe. Workspace opens each one, and recipes can share it.
@@ -203,7 +216,8 @@ pub const DECLARED: &[CaptureRead] = &[
         id: "mssql.resource-history",
         version: 4,
         purpose: RecipePurpose::Baseline,
-        selects: Selects::ResourceHistory,
+        // Approximately an hour, after a failover only what came since.
+        selects: Selects::ResourceHistory { keeps_seconds: 3_600 },
         subjects: &[RecipeSubject::Database],
         editions: &[platform::ENGINE_EDITION_AZURE_SQL_DATABASE],
         sources: &[read_sources::resources::RESOURCES.id, MSSQL_READABLE_RESOURCE_HISTORY_SOURCE],
@@ -221,7 +235,8 @@ pub const DECLARED: &[CaptureRead] = &[
         id: "mssql.managed-instance-resource-history",
         version: 2,
         purpose: RecipePurpose::Investigation,
-        selects: Selects::ResourceHistory,
+        // Approximately 14 days.
+        selects: Selects::ResourceHistory { keeps_seconds: 14 * 86_400 },
         subjects: &[RecipeSubject::Shared(SharedResourceKind::Instance)],
         editions: &[platform::ENGINE_EDITION_MANAGED_INSTANCE],
         sources: &[read_sources::resources::MANAGED_INSTANCE_RESOURCES.id],
@@ -239,7 +254,8 @@ pub const DECLARED: &[CaptureRead] = &[
         id: "mssql.pool-resource-history",
         version: 2,
         purpose: RecipePurpose::Baseline,
-        selects: Selects::ResourceHistory,
+        // Approximately 40 minutes.
+        selects: Selects::ResourceHistory { keeps_seconds: 40 * 60 },
         subjects: &[RecipeSubject::Shared(SharedResourceKind::Pool)],
         editions: &[platform::ENGINE_EDITION_AZURE_SQL_DATABASE],
         sources: &[read_sources::resources::POOL_RESOURCES.id],

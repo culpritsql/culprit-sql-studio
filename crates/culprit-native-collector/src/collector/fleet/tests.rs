@@ -5,6 +5,7 @@ use culprit_protocol::{CollectionStatus, FleetGap, FleetGapReason, FleetWork, So
 use tokio_util::sync::CancellationToken;
 mod completion;
 mod definitions;
+mod expiring;
 mod history_turns;
 mod readiness;
 mod remote_receipts;

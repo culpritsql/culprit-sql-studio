@@ -1611,6 +1611,11 @@ When a pool has read no query history for 8 minutes and some is due, the read th
 place that leaves the polls in time. After 10 minutes, and once it has been due for 2, it goes before the polls. So its
 turn comes after about ten minutes, plus the polls that are due. The other reads, such as tables, indexes or settings,
 have the same promise with a clock of their own. These clocks start again with the collector.
+Some views of a server keep their samples only for a while, for example an hour of resource usage for an Azure SQL
+database and 40 minutes for an elastic pool. Once the oldest samples that nobody has read would be gone within two of its
+periods, a read of them goes before everything but the polls and one first follow-up. The read that would lose samples
+first is the first of them. This also holds after a restart, because the collector saves up to when it has read. It
+changes only the order of the reads. What was lost during a longer outage hurries nobody and is recorded as a gap.
 A read with a time limit of more than 30 seconds always waits for an opening, because it could cost several polls.
 In simulated hours of five databases in three pools, with two polls of up to 2 seconds for each database, no poll
 started more than 75 seconds after its last one beside reads of up to 29 seconds. Only the first such read after a start

@@ -25,6 +25,7 @@ fn recipe(id: &str) -> RecipeDescriptor {
         subjects: vec![RecipeSubject::Database],
         budget: CollectionBudget::default(),
         admission: RecipeAdmission::Unqualified,
+        keeps_seconds: None,
     }
 }
 fn registration(

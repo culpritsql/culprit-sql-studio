@@ -44,6 +44,7 @@ async fn incident_beside(archive: Option<&Fence>) -> (Runtime, DiagnosticEvidenc
         subjects: vec![RecipeSubject::Database],
         budget: CollectionBudget::default(),
         admission: RecipeAdmission::Unqualified,
+        keeps_seconds: None,
     };
     let policy = BuiltinRecipeSafety {
         id: "fixture.recorded-policy".into(),

@@ -170,6 +170,7 @@ pub fn investigation_fixture() -> InvestigationFixture {
         subjects: vec![RecipeSubject::Database],
         budget: CollectionBudget::default(),
         admission: RecipeAdmission::Measured(Box::new(receipt)),
+        keeps_seconds: None,
     };
     let intent =
         DiagnosticInvestigationIntent::new(&episode, &recipe, focus, &component, &CollectionBudget::default()).unwrap();

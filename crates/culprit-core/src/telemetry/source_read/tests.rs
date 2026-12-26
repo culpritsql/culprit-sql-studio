@@ -624,6 +624,7 @@ fn recipe(original: &Original) -> (RecipeDescriptor, culprit_model::ComponentVer
             subjects: vec![RecipeSubject::Database],
             budget: CollectionBudget::default(),
             admission: RecipeAdmission::Measured(Box::new(receipt)),
+            keeps_seconds: None,
         },
         component,
     )

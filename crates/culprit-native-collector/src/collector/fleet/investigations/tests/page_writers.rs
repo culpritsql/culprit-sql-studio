@@ -291,6 +291,7 @@ async fn a_shared_page_question_keeps_its_native_limit_instead_of_acquiring_unqu
         subjects: vec![RecipeSubject::Shared(SharedResourceKind::Instance)],
         budget: CollectionBudget::default(),
         admission: RecipeAdmission::Unqualified,
+        keeps_seconds: None,
     });
     let mut runtime = Runtime::from_fixture(fixture).await;
     assert!(runtime.enroll().await);

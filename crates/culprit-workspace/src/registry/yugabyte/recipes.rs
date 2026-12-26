@@ -60,6 +60,7 @@ fn bind_descriptor(registration: &Registration) -> RecipeDescriptor {
         subjects: vec![RecipeSubject::Database],
         budget: registration.limit.clone(),
         admission: RecipeAdmission::Unqualified,
+        keeps_seconds: None,
     }
 }
 fn accepts(registration: &Registration, request: &CollectionRequest) -> bool {

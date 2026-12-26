@@ -16,6 +16,7 @@ mod catalog;
 mod checkpoint;
 mod deadlines;
 mod early_retry;
+mod expiring;
 mod focus;
 mod poll_gaps;
 mod pressure;
@@ -89,6 +90,8 @@ struct ScheduledJob<N> {
     /// How many of its last admissions in a row expired before it could start.
     expired: u32,
     has_load_check: bool,
+    /// When its source drops the oldest data that nobody has read yet, as far as that is known.
+    loses_at: Option<Duration>,
 }
 pub enum Outcome {
     Complete,
@@ -400,6 +403,7 @@ impl<N: Clone + Eq> Scheduler<N> {
                             is_measured: false,
                             expired: 0,
                             has_load_check,
+                            loses_at: None,
                         });
                     }
                 }
@@ -430,6 +434,10 @@ impl<N: Clone + Eq> Scheduler<N> {
     pub fn schedules(&self) -> impl Iterator<Item = &FleetSchedule<N>> {
         self.jobs.iter().map(|pending| &pending.job.schedule)
     }
+    /// Every read that comes back by itself.
+    pub fn periodic_jobs(&self) -> impl Iterator<Item = &Job<N>> {
+        self.jobs.iter().map(|pending| &pending.job)
+    }
     /// The resource that this connection's reads share with others, if this shard reads it.
     pub fn resource_of(&self, connection: &str) -> Option<&str> {
         self.routes.values().find(|route| route.connection == connection).map(|route| route.resource.as_str())
@@ -453,8 +461,7 @@ impl<N: Clone + Eq> Scheduler<N> {
     }
     /// The journal keys of everything that is scheduled for this target.
     pub fn keys_of(&self, target: &str) -> Vec<String> {
-        let jobs = self.jobs.iter().map(|pending| &pending.job);
-        jobs.filter(|job| job.target == target).map(|job| job.key.clone()).collect()
+        self.periodic_jobs().filter(|job| job.target == target).map(|job| job.key.clone()).collect()
     }
     #[cfg(any(test, feature = "test-support"))]
     pub fn take(&mut self, now: Duration) -> Result<Option<Work<N>>> {
@@ -484,7 +491,7 @@ impl<N: Clone + Eq> Scheduler<N> {
         // Only a poll goes before a question about an incident. But a full pool refuses one question after the other,
         // for hours. After each refusal, a read that the pool owes a turn goes before its next question.
         let goes_before_questions = |pending: &&ScheduledJob<N>| {
-            matches!(deadlines.rank(pending, now), Rank::Owed | Rank::Overdue)
+            matches!(deadlines.rank(pending, now), Rank::Owed | Rank::Expiring | Rank::Overdue)
                 && self.resources.get(&pending.job.resource).is_some_and(|pool| pool.refused_question)
                 && starts(pending)
         };
@@ -516,7 +523,9 @@ impl<N: Clone + Eq> Scheduler<N> {
             .filter(|(_, pending)| {
                 let goes_before = |question: &FocusedAdmission| {
                     let is_ahead = goes_before_polls(question) || follows_its_poll(question);
-                    (deadlines.rank(pending, now) == Rank::Poll && !is_ahead)
+                    let rank = deadlines.rank(pending, now);
+                    (rank == Rank::Poll && !is_ahead)
+                        || (rank == Rank::Expiring && !self.goes_before_expiring(question, pending))
                         || (pending.job.resource == question.job.resource && goes_before_questions(pending))
                 };
                 follow_up.is_none_or(|(_, question)| goes_before(question)) && starts(pending)

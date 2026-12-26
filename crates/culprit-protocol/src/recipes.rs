@@ -131,6 +131,11 @@ pub struct RecipeDescriptor<S, Scope, Work> {
     pub budget: CollectionBudget,
     /// An implementation declaration does not establish live product/version/permission availability.
     pub admission: RecipeAdmission<S, Scope, Work>,
+    /// How long the server keeps the samples that this reads. What nobody has read by then is lost. None if its
+    /// vendor names no time.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[ts(optional)]
+    pub keeps_seconds: Option<u32>,
 }
 
 impl<S: RecipeSelection> RecipeDescriptor<S, S::Scope, S::Work> {

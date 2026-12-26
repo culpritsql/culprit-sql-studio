@@ -53,6 +53,8 @@ pub(super) struct Backend {
     pub(super) sessions: Mutex<RecordedSessions>,
     /// The sessions with which a hold ended by time.
     pub(super) ended: Mutex<Vec<RecordedSessions>>,
+    /// How long the server keeps its samples, as its engine declares it.
+    pub(super) keeps_seconds: Mutex<Option<u32>>,
 }
 impl Backend {
     fn database_of(&self, connection: &str) -> DatabaseIdentity {
@@ -106,6 +108,7 @@ impl Backend {
             questions: Mutex::default(),
             sessions: Mutex::default(),
             ended: Mutex::default(),
+            keeps_seconds: Mutex::default(),
         }
     }
 }
@@ -119,6 +122,20 @@ impl FleetBackend<BuiltinCaptureFiles> for Backend {
             return Err(culprit_model::Error::invalid(format!("{connection} is wrong")));
         }
         Ok(())
+    }
+    fn telemetry_recipes(&self, _: &str) -> Result<Vec<RecipeDescriptor>> {
+        let keeps_seconds = *self.keeps_seconds.lock().unwrap();
+        let samples = keeps_seconds.map(|_| RecipeDescriptor {
+            id: "fixture.samples".into(),
+            version: 1,
+            purpose: culprit_protocol::RecipePurpose::Baseline,
+            selector: RecipeSelector::Collection(TelemetryCollection::ResourceHistory),
+            subjects: vec![culprit_protocol::recipes::RecipeSubject::Database],
+            budget: CollectionBudget::default(),
+            admission: RecipeAdmission::Unqualified,
+            keeps_seconds,
+        });
+        Ok(samples.into_iter().collect())
     }
     async fn unsettled_reads(&self, _: &[UnsettledCapture]) -> Result<UnsettledReads> {
         Ok(UnsettledReads { reads: self.unsettled.lock().unwrap().clone(), unreadable: vec![] })

@@ -26,6 +26,7 @@ impl ReadDeclaration {
             subjects: vec![self.kind.subject()],
             budget: self.budget(),
             admission: RecipeAdmission::Unqualified,
+            keeps_seconds: None,
         };
         if self.guarded
             && let Ok(digest) = fingerprint(self)
