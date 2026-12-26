@@ -5,7 +5,7 @@ use super::{
     *,
 };
 use crate::collector::counted_hours::{Servers, history, recorded, servers};
-use culprit_core::telemetry::DiagnosticEpisode;
+use culprit_core::telemetry::{DiagnosticEpisode, SnapshotDataset};
 use culprit_model::SharedResourceIdentity;
 use culprit_protocol::{AnalyzedHour, DiagnosticLifecycle, DiagnosticRecoveryProof, RecordedHour};
 
@@ -23,7 +23,10 @@ impl Synthesizer for Says {
         self.queue.rules_version()
     }
     fn synthesize(&self, input: &SynthesisInput) -> Result<Synthesis> {
-        let said = self.next.lock().unwrap().take();
+        // The capture of an earlier incident waits too, and it has its turn before the hour.
+        let read = TelemetryCollection::Snapshot(SnapshotDataset::StatementCounters);
+        let is_read = input.primary().source().observation.collection() == read;
+        let said = is_read.then(|| self.next.lock().unwrap().take()).flatten();
         let analyzed = said.map(|recorded| analyzed_as(input.primary(), recorded));
         let hours: Vec<AnalyzedHour> = analyzed.transpose()?.into_iter().collect();
         Ok(Synthesis { hours, ..self.queue.synthesize(input)? })
