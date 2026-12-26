@@ -10,8 +10,11 @@ use culprit_model::{
 use culprit_protocol::{
     DiagnosticEvidenceRef, EvidenceOrigin, NativeRecordIdentity, REPRESENTATION_VERSION, TelemetryStream, batch_id,
     blocking::SeenWait,
-    derived_diagnosis::participants::{
-        DerivedParticipant, DerivedParticipantStatement, DerivedParticipants, DerivedStatement, DerivedWhen,
+    derived_diagnosis::{
+        MAX_DERIVED_SQL_BYTES,
+        participants::{
+            DerivedParticipant, DerivedParticipantStatement, DerivedParticipants, DerivedStatement, DerivedWhen,
+        },
     },
 };
 
@@ -43,11 +46,13 @@ fn seen_in(capture: &DiagnosticCaptureRef) -> DiagnosticEvidenceRef {
     }
 }
 
-/// A wait for this row, and a statement with so many characters that took part in it.
+/// A wait for this row, and statements with so many characters together that took part in it.
 fn page(hour: u32, waited_for: Option<ObservedWaitResource>, longest: Option<u64>, text: usize) -> SeenWaits {
-    let sql = DefinitionPayload::from_redacted_text("x".repeat(text));
     let mut session = DerivedParticipant::new(None, DerivedWhen::Unknown, [DerivedParticipantRole::Affected]);
-    session.statements.push(DerivedParticipantStatement::Suffered { statement: DerivedStatement::new(sql) });
+    session.statements.extend((0..text).step_by(MAX_DERIVED_SQL_BYTES).map(|from| {
+        let sql = DefinitionPayload::from_redacted_text("x".repeat(MAX_DERIVED_SQL_BYTES.min(text - from)));
+        DerivedParticipantStatement::Suffered { statement: DerivedStatement::new(sql) }
+    }));
     let digest = Digest::json(&hour).unwrap().as_str().to_owned();
     let number = (hour + 1).to_string();
     let revision = CaptureRevision { outbox_id: digest.clone(), owner_epoch: "1".into(), sequence: number };
