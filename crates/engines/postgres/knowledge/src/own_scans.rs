@@ -183,3 +183,6 @@ fn coverage<'a, Own, Source: OperationalSource<Row>, Row>(
 fn invalid() -> Error {
     DeliveryProblem::Integrity.error()
 }
+
+#[cfg(test)]
+mod tests;

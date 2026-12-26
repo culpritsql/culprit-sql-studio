@@ -1,0 +1,102 @@
+use super::*;
+use culprit_model::{
+    DatabaseIdentity, MeasurementScope, NativeIdentity, SourceContinuity, SourceState,
+    catalog::Setting,
+    native_counters::{CounterUnit, NativeCounterSample, NativeCounterSet},
+    resources::SequenceCapacity,
+};
+use culprit_protocol::{
+    ObservedSample, ObservedSourceId, SourcePartition, StateSnapshotDescription, own_rows::test_support::SavedRead,
+};
+
+const AT: &str = "2026-01-02T03:04:00Z";
+
+/// What `pg_database` says about one database.
+struct Database(ObservedSourceId, NativeCounterSet);
+
+impl SavedRow for Database {
+    fn sample(&self) -> ObservedSample<'_> {
+        ObservedSample::plain(&self.0, &self.1.identity.id, self.1.scope)
+    }
+    fn counters(&self) -> Option<&NativeCounterSet> {
+        Some(&self.1)
+    }
+    fn sequence(&self) -> Option<&SequenceCapacity> {
+        None
+    }
+}
+
+fn database(name: &str, age: u64) -> Database {
+    let scope = MeasurementScope::Database;
+    let set = NativeCounterSet {
+        identity: NativeIdentity::new(name),
+        scope,
+        counters: vec![NativeCounterSample::gauge(
+            MULTIXACT_AGE,
+            age,
+            CounterUnit::Count,
+            scope,
+            DATABASE_AGE,
+            MULTIXACT_AGE,
+        )],
+        ratios: vec![],
+        ratio_gaps: vec![],
+        properties: [(crate::connection_outcomes::DATABASE.into(), name.into())].into(),
+    };
+    Database(ObservedSourceId::new(DATABASE_AGE), set)
+}
+
+/// The scan's part of a capture with these rows. It read another view first and then `pg_database`.
+fn scan(rows: &[Database]) -> Result<ScanParts<FreezeAge, PostgresParts>> {
+    let ages = StateSourceCoverage::collected(DATABASE_AGE.into(), rows.len() as u32);
+    let source = SavedRead {
+        target: DatabaseIdentity::server(crate::ID, "shop", "db.example.test", 5432, None).into(),
+        partition: SourcePartition::Target,
+        source: "fixture".into(),
+        snapshot: StateSnapshotDescription {
+            dataset: Operational,
+            observed_from: AT.into(),
+            observed_until: AT.into(),
+            records: rows.len() as u32,
+            sources: vec![StateSourceCoverage::not_applicable("pg_stat_io".into()), ages],
+        },
+        continuity: SourceContinuity::Unverified,
+        bare: true,
+    };
+    let limit = Setting {
+        name: MULTIXACT_FREEZE_MAX_AGE.into(),
+        value: "400000000".into(),
+        default_value: None,
+        scope: "server".into(),
+    };
+    let capture = SavedCapture {
+        source: &source,
+        scope: None,
+        settings: &[limit],
+        rows: rows.iter().enumerate().collect(),
+        complete: true,
+    };
+    operational::<_, SavedRead<PostgresDataset>, _>(&capture, |age| age)
+}
+
+fn states(parts: &ScanParts<FreezeAge, PostgresParts>) -> Vec<(&str, SourceState)> {
+    let ScanSources::Explained(sources) = &parts.sources else { panic!("PostgreSQL explains these reads") };
+    sources.iter().map(|read| (read.source.as_str(), read.state)).collect()
+}
+
+#[test]
+fn a_saved_capture_says_how_old_the_multixacts_of_its_one_database_are() {
+    let parts = scan(&[database("shop", 150_000_000)]).unwrap();
+    assert_eq!(states(&parts), [(MULTIXACTS.name, SourceState::Collected)]);
+    let age = FreezeAge { subject: "shop".into(), age: 150_000_000.0, freeze_max_age: Some(400_000_000.0) };
+    assert_eq!(parts.observed, [(MULTIXACTS.name, age)]);
+
+    let empty = scan(&[]).unwrap();
+    assert_eq!(states(&empty), [(MULTIXACTS.name, SourceState::Empty)]);
+    assert!(empty.observed.is_empty());
+}
+
+#[test]
+fn a_saved_capture_with_the_ages_of_two_databases_is_refused() {
+    assert!(scan(&[database("shop", 1), database("billing", 2)]).is_err());
+}
