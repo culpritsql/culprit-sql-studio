@@ -91,6 +91,7 @@ impl OperationalCapture {
                         part: None,
                         unread_texts: None,
                         other_members: None,
+                        unproven_right: None,
                     });
                 }
                 Err(error)

@@ -20,12 +20,46 @@ pub const ASKED_AGAIN_AFTER: Duration = Duration::from_secs(60 * 60);
 pub struct DeclaredRight {
     pub right: &'static str,
     pub on: &'static [&'static str],
+    /// The part of it without which the server doesn't refuse the read. It leaves out the rows that the login may not see
+    /// and says nothing, so a short or an empty answer proves nothing. `None` if the server refuses.
+    pub every_row: Option<&'static str>,
 }
 
 impl DeclaredRight {
     pub const fn everywhere(right: &'static str) -> Self {
-        Self { right, on: &[] }
+        Self::on_platforms(right, &[])
     }
+
+    pub const fn on_platforms(right: &'static str, platforms: &'static [&'static str]) -> Self {
+        Self { right, on: platforms, every_row: None }
+    }
+
+    /// The one of a server with these names, the most exact name first. `None` if nobody said which server it is, or if the
+    /// declaration has none for this one.
+    pub(crate) fn here<'a>(rights: &'a [Self], platforms: &[&str]) -> Option<&'a Self> {
+        platforms.iter().find_map(|platform| rights.iter().find(|declared| declared.on.contains(platform)))
+    }
+
+    /// Without `part` of this right the server leaves rows out, see [`DeclaredRight::every_row`].
+    pub const fn shows_every_row_with(self, part: &'static str) -> Self {
+        Self { every_row: Some(part), ..self }
+    }
+
+    /// A right without which the server leaves rows out.
+    pub const fn to_every_row(right: &'static str) -> Self {
+        Self::everywhere(right).shows_every_row_with(right)
+    }
+}
+
+/// What a server says about whether its login has a right.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Held {
+    Yes,
+    No,
+    /// It has this one. The rows stay away because it lacks another.
+    Lacks(&'static str),
+    /// The server doesn't say it, or its answer didn't come or can't be read.
+    NotKnown,
 }
 
 impl std::fmt::Display for DeclaredRight {

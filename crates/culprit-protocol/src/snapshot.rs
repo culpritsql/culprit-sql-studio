@@ -3,7 +3,7 @@ use std::collections::BTreeSet;
 
 use culprit_model::{
     ObservationBounds, Result, UtcInstant,
-    coverage::{OtherMembers, SourceFailure, SourcePart, SourceState, StateSourceCoverage, UnreadAnswer, UnreadCount},
+    coverage::{HiddenRows, OtherMembers, SourceFailure, SourcePart, SourceState, StateSourceCoverage, UnreadAnswer, UnreadCount},
     parse_utc_instant,
 };
 use serde::{Deserialize, Serialize};
@@ -42,6 +42,8 @@ pub enum SnapshotScope {
         unread_texts: Option<UnreadAnswer>,
         /// Set when each member of the cluster keeps the counts of these rows for itself.
         other_members: Option<OtherMembers>,
+        /// Set when the server may have left out rows, and nobody knows whether the login has the right to see them all.
+        unproven_right: Option<&'static str>,
     },
     NotApplicable {
         source: String,
@@ -61,7 +63,16 @@ impl SnapshotScope {
             part: None,
             unread_texts: None,
             other_members: None,
+            unproven_right: None,
         }
+    }
+    /// The server may have left out rows of this source and said nothing.
+    pub fn without_hidden(mut self, hidden: Option<HiddenRows>) -> Self {
+        if let (Self::Available { complete, failure, unproven_right, .. }, Some(hidden)) = (&mut self, hidden) {
+            (*complete, *unproven_right) = (false, hidden.unproven_right());
+            *failure = failure.take().or_else(|| hidden.failure());
+        }
+        self
     }
     pub fn source(&self) -> &str {
         match self {
@@ -323,6 +334,22 @@ mod tests {
                 StateSourceCoverage::observed("usage".into(), 0, false),
             ],
         }
+    }
+
+    #[test]
+    fn a_page_whose_server_may_have_left_out_rows_is_not_complete() {
+        let said = |scope: SnapshotScope| match scope {
+            SnapshotScope::Available { complete, failure, unproven_right, .. } => (complete, failure, unproven_right),
+            _ => panic!("the read has an answer"),
+        };
+        let lacks = Some(HiddenRows::Lacks("SEE NOTES"));
+        let right = SourceFailure::missing(&["SEE NOTES"]);
+        assert_eq!(said(SnapshotScope::complete("notes").without_hidden(None)), (true, None, None));
+        assert_eq!(said(SnapshotScope::complete("notes").without_hidden(lacks)), (false, Some(right), None));
+        let not_known = SnapshotScope::complete("notes").without_hidden(Some(HiddenRows::NotKnown("SEE NOTES")));
+        assert_eq!(said(not_known), (false, None, Some("SEE NOTES")));
+        let elsewhere = SnapshotScope::NotApplicable { source: "notes".into() }.without_hidden(lacks);
+        assert!(matches!(elsewhere, SnapshotScope::NotApplicable { .. }), "a server without the view hides nothing");
     }
 
     #[test]

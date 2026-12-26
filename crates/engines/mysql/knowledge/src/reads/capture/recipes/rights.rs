@@ -20,8 +20,8 @@ pub const SLOW_LOG: &[DeclaredRight] = &[DeclaredRight::everywhere("SELECT ON my
 pub const EVERY_SESSION: &[DeclaredRight] = &[DeclaredRight::everywhere("PROCESS + SELECT ON performance_schema.*")];
 pub const COUNTERS: &[DeclaredRight] = EVERY_SESSION;
 pub const REPLICATION: &[DeclaredRight] = &[
-    DeclaredRight { right: "REPLICATION CLIENT", on: &[MYSQL] },
-    DeclaredRight { right: "REPLICA MONITOR", on: &[MARIADB] },
+    DeclaredRight::on_platforms("REPLICATION CLIENT", &[MYSQL]),
+    DeclaredRight::on_platforms("REPLICA MONITOR", &[MARIADB]),
 ];
 pub const EVENTS: &[DeclaredRight] = &[DeclaredRight::everywhere("EVENT")];
 /// The objects of the database. The server leaves out those that the login may not use.

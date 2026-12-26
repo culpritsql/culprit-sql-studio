@@ -318,6 +318,7 @@ fn report_for(
             query_memory: None,
             unread_texts: None,
             other_members: None,
+            unproven_right: None,
             unknown_rest: false,
             server_started_at: None,
             all_rows: None,

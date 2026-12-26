@@ -47,6 +47,7 @@ impl SourceCount {
                 part,
                 unread_texts,
                 other_members,
+                unproven_right,
             } => {
                 let part = match part {
                     // More tables came and went than one list can have, also of those rows that fit.
@@ -60,7 +61,8 @@ impl SourceCount {
                     .with_part(part)
                     .with_failure(failure)
                     .with_unread_texts(unread_texts)
-                    .with_other_members(other_members))
+                    .with_other_members(other_members)
+                    .with_unproven_right(unproven_right))
             }
             SnapshotScope::Unavailable { .. } | SnapshotScope::NotApplicable { .. } => Err(invalid_source()),
         }

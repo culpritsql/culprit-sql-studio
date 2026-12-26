@@ -240,6 +240,7 @@ impl<D: CatalogRecipe> crate::session::StreamDeclaration for CatalogCapture<D> {
                 part,
                 unread_texts: None,
                 other_members: None,
+                unproven_right: None,
             }],
         })
     }

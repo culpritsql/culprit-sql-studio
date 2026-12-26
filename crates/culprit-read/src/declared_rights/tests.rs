@@ -5,8 +5,8 @@ use culprit_model::{
 };
 
 const STATE: &[DeclaredRight] = &[
-    DeclaredRight { right: "VIEW SERVER STATE", on: &["SQL Server", "Azure SQL Managed Instance"] },
-    DeclaredRight { right: "VIEW DATABASE STATE", on: &["Azure SQL Database"] },
+    DeclaredRight::on_platforms("VIEW SERVER STATE", &["SQL Server", "Azure SQL Managed Instance"]),
+    DeclaredRight::on_platforms("VIEW DATABASE STATE", &["Azure SQL Database"]),
 ];
 
 #[test]

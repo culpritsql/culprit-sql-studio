@@ -49,19 +49,19 @@ pub(crate) const POOLED: &[&str] = &[ELASTIC_POOL, BASIC, S0, S1];
 macro_rules! rights {
     ($([$($platform:ident)+] $beside:literal),+) => { &[$($(rights!(@ $platform $beside)),+),+] };
     (@ boxed_2022 $beside:literal) => {
-        DeclaredRight { right: concat!("VIEW SERVER PERFORMANCE STATE", $beside), on: &[SINCE_2022] }
+        DeclaredRight::on_platforms(concat!("VIEW SERVER PERFORMANCE STATE", $beside), &[SINCE_2022])
     };
     (@ boxed_older $beside:literal) => {
-        DeclaredRight { right: concat!("VIEW SERVER STATE", $beside), on: &[BEFORE_2022] }
+        DeclaredRight::on_platforms(concat!("VIEW SERVER STATE", $beside), &[BEFORE_2022])
     };
     (@ older_or_managed $beside:literal) => {
-        DeclaredRight { right: concat!("VIEW SERVER STATE", $beside), on: &[BEFORE_2022, MANAGED_INSTANCE] }
+        DeclaredRight::on_platforms(concat!("VIEW SERVER STATE", $beside), &[BEFORE_2022, MANAGED_INSTANCE])
     };
     (@ azure $beside:literal) => {
-        DeclaredRight { right: concat!("VIEW DATABASE STATE", $beside), on: &[AZURE] }
+        DeclaredRight::on_platforms(concat!("VIEW DATABASE STATE", $beside), &[AZURE])
     };
     (@ pooled $beside:literal) => {
-        DeclaredRight { right: concat!("##MS_ServerStateReader##", $beside), on: POOLED }
+        DeclaredRight::on_platforms(concat!("##MS_ServerStateReader##", $beside), POOLED)
     };
 }
 
@@ -71,7 +71,7 @@ pub const OPEN: &[DeclaredRight] = &[];
 pub const DEFINITION: &[DeclaredRight] = &[DeclaredRight::everywhere("VIEW DEFINITION")];
 /// The audits of the server and their specifications. Azure SQL Database keeps its setting outside the database.
 pub const AUDITS: &[DeclaredRight] =
-    &[DeclaredRight { right: "VIEW ANY DEFINITION", on: &[SINCE_2022, BEFORE_2022, MANAGED_INSTANCE] }];
+    &[DeclaredRight::on_platforms("VIEW ANY DEFINITION", &[SINCE_2022, BEFORE_2022, MANAGED_INSTANCE])];
 /// A login without this right isn't let into the database, whatever other rights it has.
 pub const DATABASE_ACCESS: &[DeclaredRight] = &[DeclaredRight::everywhere("CONNECT")];
 /// Sessions, requests and their locks, and what one database has used.
@@ -79,8 +79,8 @@ pub const STATE: &[DeclaredRight] = rights!([boxed_2022 older_or_managed azure] 
 /// What the views of one database say about it alone: its tables, its indexes and its Query Store. Here a right on the
 /// database is enough on every platform.
 pub const DATABASE_STATE: &[DeclaredRight] = &[
-    DeclaredRight { right: "VIEW DATABASE PERFORMANCE STATE", on: &[SINCE_2022] },
-    DeclaredRight { right: "VIEW DATABASE STATE", on: &[BEFORE_2022, MANAGED_INSTANCE, AZURE] },
+    DeclaredRight::on_platforms("VIEW DATABASE PERFORMANCE STATE", &[SINCE_2022]),
+    DeclaredRight::on_platforms("VIEW DATABASE STATE", &[BEFORE_2022, MANAGED_INSTANCE, AZURE]),
 ];
 /// Query Store with its hours, its statement texts and its plans.
 pub const QUERY_STORE: &[DeclaredRight] = STATE;
@@ -93,9 +93,9 @@ pub const STATE_AND_DEFINITION: &[DeclaredRight] = rights!([boxed_2022 older_or_
 /// What a page in memory belongs to. Microsoft's page for `sys.dm_db_page_info` names a right on the database everywhere,
 /// but SQL Server 2019 and 2022 refuse that one, even for a page of the login's own database.
 pub const PAGE_OWNER: &[DeclaredRight] = &[
-    DeclaredRight { right: "VIEW SERVER PERFORMANCE STATE", on: &[SINCE_2022] },
-    DeclaredRight { right: "VIEW SERVER STATE", on: &[BEFORE_2022] },
-    DeclaredRight { right: "VIEW DATABASE STATE", on: &[MANAGED_INSTANCE, AZURE] },
+    DeclaredRight::on_platforms("VIEW SERVER PERFORMANCE STATE", &[SINCE_2022]),
+    DeclaredRight::on_platforms("VIEW SERVER STATE", &[BEFORE_2022]),
+    DeclaredRight::on_platforms("VIEW DATABASE STATE", &[MANAGED_INSTANCE, AZURE]),
 ];
 
 /// A read of a server that Azure SQL Database doesn't have.
@@ -110,9 +110,9 @@ pub const AZURE_SERVER_STATE: &[DeclaredRight] = rights!([azure pooled] "");
 pub const POOL_STATE: &[DeclaredRight] = &[DeclaredRight::everywhere("##MS_ServerStateReader##")];
 
 pub const MEMORY_FAILURES: &[DeclaredRight] = &[
-    DeclaredRight { right: "VIEW SERVER PERFORMANCE STATE", on: &[MANAGED_INSTANCE] },
-    DeclaredRight { right: "VIEW DATABASE PERFORMANCE STATE", on: &[AZURE] },
-    DeclaredRight { right: "##MS_ServerPerformanceStateReader##", on: POOLED },
+    DeclaredRight::on_platforms("VIEW SERVER PERFORMANCE STATE", &[MANAGED_INSTANCE]),
+    DeclaredRight::on_platforms("VIEW DATABASE PERFORMANCE STATE", &[AZURE]),
+    DeclaredRight::on_platforms("##MS_ServerPerformanceStateReader##", POOLED),
 ];
 
 pub const SUSPECT_PAGES: &[DeclaredRight] = rights!([boxed_2022 boxed_older] " + SELECT ON msdb.dbo.suspect_pages");

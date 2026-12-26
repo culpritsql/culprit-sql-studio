@@ -1,9 +1,9 @@
 //! What a scan is without because its login lacks a right. A server refuses each read for itself, so one missing right
 //! can close twenty sources. A person wants to read that once.
-use super::{MissingRight, Source, same_source};
+use super::{Coverage, MissingRight, Source, SourceFailure, SourceState, same_source};
 use crate::{
     Error, LocalizedText, SourceId, catalog_key,
-    error::{DeclaredRight, SourceRefusal},
+    error::{DeclaredRight, Held, SourceRefusal},
     i18n::Message,
     message,
 };
@@ -95,6 +95,93 @@ impl RefusedRight {
             Self::Said(rights) => MissingRight::Named { rights: rights.clone() },
             Self::Declared(needs) => MissingRight::here(needs, platforms),
         }
+    }
+}
+
+/// `source`, if it was read and its server may have left out rows without a word.
+pub(super) fn unproven(source: &Source, state: SourceState) -> Option<Source> {
+    (was_read(state) && source.needs.iter().any(|need| need.every_row.is_some())).then_some(*source)
+}
+
+/// Why the rows of a read may not be all of them, although the server didn't refuse it.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum HiddenRows {
+    /// The login lacks this right.
+    Lacks(&'static str),
+    /// Nobody knows whether it has this right.
+    NotKnown(&'static str),
+}
+
+impl HiddenRows {
+    /// `None` if the login sees every row, or if a server on this platform refuses the read instead. `needs` is what the
+    /// read declares, `held` what the login has of a right.
+    pub fn of(needs: &[DeclaredRight], platforms: &[&str], held: impl Fn(&'static str) -> Held) -> Option<Self> {
+        let declared =
+            DeclaredRight::here(needs, platforms).or_else(|| needs.iter().find(|need| need.every_row.is_some()));
+        let right = declared?.every_row?;
+        match held(right) {
+            Held::Yes => None,
+            Held::No => Some(Self::Lacks(right)),
+            Held::Lacks(other) => Some(Self::Lacks(other)),
+            Held::NotKnown => Some(Self::NotKnown(right)),
+        }
+    }
+
+    /// What the server would have refused if it did.
+    pub fn failure(self) -> Option<SourceFailure> {
+        match self {
+            Self::Lacks(right) => Some(SourceFailure::missing(&[right])),
+            Self::NotKnown(_) => None,
+        }
+    }
+
+    pub fn unproven_right(self) -> Option<&'static str> {
+        match self {
+            Self::Lacks(_) => None,
+            Self::NotKnown(right) => Some(right),
+        }
+    }
+
+    pub fn message(self, source: &Source) -> Message {
+        let reads = source.reads_message();
+        match self {
+            Self::Lacks(right) => message!("model.source.no_right_to_read", right = right, reads = reads),
+            Self::NotKnown(right) => not_proven(right, reads),
+        }
+    }
+}
+
+pub(super) fn not_proven(right: &str, reads: Message) -> Message {
+    message!("model.source.rows_not_proven", right = right, reads = reads)
+}
+
+fn was_read(state: SourceState) -> bool {
+    matches!(state, SourceState::Collected | SourceState::Empty | SourceState::Partial)
+}
+
+impl Coverage {
+    /// Some servers leave out the rows that a login may not see and say nothing. `held` is what this login has of a right,
+    /// so one answer of the server serves every source of the scan. A source whose rows can be missing is partial.
+    pub fn seen_with(mut self, held: impl Fn(&'static str) -> Held) -> Self {
+        let mut seen: Vec<&str> = Vec::new();
+        for source in std::mem::take(&mut self.unproven) {
+            let read =
+                |state| self.sources.iter().any(|one| same_source(&one.source, source.name) && one.state == state);
+            if seen.contains(&source.name) || read(SourceState::Unavailable) {
+                continue;
+            }
+            seen.push(source.name);
+            match HiddenRows::of(source.needs, self.platforms, &held) {
+                None => {}
+                Some(HiddenRows::Lacks(right)) => {
+                    self.source_closed(&source, SourceState::Partial, RefusedRight::Said(vec![right.into()]));
+                }
+                Some(hidden @ HiddenRows::NotKnown(_)) => self.partial(&source, hidden.message(&source)),
+            }
+        }
+        // What this said about them is the last word.
+        self.unproven.clear();
+        self
     }
 }
 

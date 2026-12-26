@@ -349,6 +349,7 @@ impl PageCapture {
                 part: cut.then_some(SourcePart::FirstRows { of: self.all_rows }),
                 unread_texts: self.unread_texts.clone(),
                 other_members: self.others.clone(),
+                unproven_right: None,
             }],
         })
     }

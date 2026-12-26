@@ -6,14 +6,14 @@ use ts_rs::TS;
 
 use crate::{
     Capability, Error, ErrorCode, LocalizedText, MissingCapability, ServerInfo, UtcInstant,
-    error::{DeclaredRight, RefusedAnswer, SourceRefusal},
+    error::{DeclaredRight, Held, RefusedAnswer, SourceRefusal},
     error_detail::CollectionStop,
     ids::SourceId,
 };
 
 mod closed;
 pub(crate) use closed::forget as forget_closed;
-pub use closed::{ClosedSource, ClosedSources};
+pub use closed::{ClosedSource, ClosedSources, HiddenRows};
 use closed::{Refused, RefusedRight};
 mod query_memory;
 pub use query_memory::{QueryMemoryGap, UnlistedQueryMemory, UnlistedReservations};
@@ -261,6 +261,8 @@ pub struct Coverage {
     notes: Vec<CollectorNote>,
     sources: Vec<SourceOutcome>,
     refused: Vec<Refused>,
+    /// The sources that were read although their server may have left out rows without a word, see [`Self::seen_with`].
+    unproven: Vec<Source>,
     /// What the declarations of the rights call this server.
     platforms: &'static [&'static str],
 }
@@ -310,6 +312,7 @@ impl Coverage {
 
     /// Record a source outcome with its original message for later readers.
     pub fn recorded(&mut self, source: &Source, state: SourceState, reason: impl Into<Option<crate::i18n::Message>>) {
+        self.unproven.extend(closed::unproven(source, state));
         self.record_named(source.name, state, reason.into().map(crate::LocalizedText::from));
     }
 
@@ -388,7 +391,8 @@ impl Coverage {
         }
     }
 
-    /// Attach a later collector's evidence and capability changes without losing the main collector's account.
+    /// Attach a later collector's evidence and capability changes without losing the main collector's account. An owner
+    /// that didn't ask what its login may see gets the same words as one whose server didn't say it.
     pub fn apply_to(
         self,
         server: &mut ServerInfo,
@@ -396,8 +400,9 @@ impl Coverage {
         sources: &mut Vec<SourceOutcome>,
         closed: &mut Vec<ClosedSources>,
     ) {
-        closed::merge(closed, self.closed());
-        let (have, missing, added_notes, outcomes) = self.into_parts();
+        let seen = self.seen_with(|_| Held::NotKnown);
+        closed::merge(closed, seen.closed());
+        let (have, missing, added_notes, outcomes) = seen.into_parts();
         for outcome in outcomes {
             merge_outcome(sources, outcome);
         }
@@ -617,6 +622,7 @@ impl Coverage {
         }
         self.notes.extend(other.notes);
         self.refused.extend(other.refused);
+        self.unproven.extend(other.unproven);
         if self.platforms.is_empty() {
             self.platforms = other.platforms;
         }
@@ -1109,8 +1115,7 @@ impl MissingRight {
     /// What the right is called on a server with these names. All its names if nobody said which server it is, or if the
     /// declaration has none for this one.
     fn here(rights: &[DeclaredRight], platforms: &[&str]) -> Self {
-        let named_for = |platform: &&str| rights.iter().find(|declared| declared.on.contains(platform));
-        match platforms.iter().find_map(named_for) {
+        match DeclaredRight::here(rights, platforms) {
             Some(here) => Self::named(&[here.right]),
             None => Self::named(rights),
         }
@@ -1305,6 +1310,11 @@ pub struct StateSourceCoverage {
     #[serde(default, skip_serializing_if = "Option::is_none")]
     #[ts(optional)]
     pub unread_texts: Option<UnreadAnswer>,
+    /// Set when the server leaves out rows for a login without this right and says nothing, and nobody knows whether this
+    /// login has it.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[ts(optional)]
+    pub unproven_right: Option<String>,
     /// Set when the statement that read this source and others ended early, and nobody knows whether this one has more.
     #[serde(default, skip_serializing_if = "std::ops::Not::not")]
     #[ts(as = "Option<bool>", optional)]
@@ -1357,6 +1367,14 @@ impl StateSourceCoverage {
         self
     }
 
+    /// The server may have left out rows of this source and said nothing.
+    pub fn without_hidden(mut self, hidden: Option<HiddenRows>) -> Self {
+        let Some(hidden) = hidden.filter(|_| self.state != SourceState::Unavailable) else { return self };
+        (self.state, self.complete_scope) = (SourceState::Partial, false);
+        let told = self.with_unproven_right(hidden.unproven_right());
+        if told.error_code.is_none() { told.with_failure(hidden.failure()) } else { told }
+    }
+
     /// The rows are complete, only the SQL of some statements isn't there.
     pub fn with_unread_texts(mut self, unread: Option<UnreadAnswer>) -> Self {
         self.unread_texts = unread;
@@ -1366,6 +1384,12 @@ impl StateSourceCoverage {
     /// Every row is there, only what the other members counted isn't.
     pub fn with_other_members(self, other_members: Option<OtherMembers>) -> Self {
         Self { other_members, ..self }
+    }
+
+    /// See [`HiddenRows::unproven_right`].
+    pub fn with_unproven_right(mut self, right: Option<&str>) -> Self {
+        self.unproven_right = right.map(str::to_owned);
+        self
     }
 
     /// Every session is there, only the start of its wait isn't.
@@ -1491,10 +1515,13 @@ impl StateSourceCoverage {
         let placed = self.unplaced.as_ref().is_none_or(|answer| answer.right.is_none());
         // Rows of an unknown server already say which right would show it.
         let right = self.missing_right.as_ref().filter(|_| placed).and_then(MissingRight::message);
+        let unproven =
+            self.unproven_right.as_deref().map(|right| closed::not_proven(right, self.source.as_str().into()));
         let counts = self.unread_counts_message();
         let late = self.not_in_time_message();
         let of_sessions = [waits, blockers, transactions, memory, texts, unplaced];
-        let of_rows = [rest, costliest, failure_kinds, tables, without_entry, log, counts, refused, right, late];
+        let of_rows =
+            [rest, costliest, failure_kinds, tables, without_entry, log, counts, refused, right, unproven, late];
         let known = of_rows.into_iter().chain(of_sessions);
         let messages = known.flatten().collect::<Vec<_>>();
         (!messages.is_empty()).then(|| crate::i18n::Message::paragraph(messages))
@@ -1593,6 +1620,7 @@ impl StateSourceCoverage {
             unread_transactions: None,
             query_memory: None,
             unread_texts: None,
+            unproven_right: None,
             unknown_rest: false,
             server_started_at: None,
             all_rows: None,
@@ -1638,6 +1666,7 @@ impl StateSourceCoverage {
                 .missing_right
                 .as_ref()
                 .is_none_or(|right| self.error_code == Some(ErrorCode::PermissionDenied) && right.is_valid())
+            && self.unproven_right.as_ref().is_none_or(|right| self.state == SourceState::Partial && !right.is_empty())
             && self.time_limit_ms.is_none_or(|limit| {
                 limit > 0 && self.state == SourceState::Unavailable && self.error_code == Some(ErrorCode::Timeout)
             })

@@ -1200,6 +1200,12 @@ on each platform, and `Coverage::on_platforms` says which server it is. A refusa
 read in full without it, and not into a note for each source. The app, the CLI, the Markdown report and the tools for agents
 show that sentence. An error counts as such a refusal by its type (`Error::is_about_a_right`), never by its text.
 
+Some servers raise no error and leave out what the login may not see, so an empty list looks like a database without
+tables. For such a read, `DeclaredRight::every_row` declares the right that shows it everything. The engine asks its
+server once for each connection what the login may see and answers `Held` for a right. `HiddenRows::of` decides from both
+what the scan and the saved read say: nothing, which right is missing, or that nobody knows it. In the last two cases the
+source is partial.
+
 Each source either delivers a `Capability` or doesn't. A provider keeps that account in a `culprit_model::Coverage`,
 starting from what its probe found: `delivered`, `lacking` (with the reason and the fix), `lost` (the probe expected it,
 the source couldn't read it, with the source's own reason), `withdraw` (expected, but it held nothing), `failed` (a

@@ -6,13 +6,22 @@ use crate::{Capability, Coverage, Error, ErrorCode, ErrorDetail, Source, SourceS
 const NEW: &str = "Server 2";
 const OLD: &str = "Server 1";
 const STATE: &[DeclaredRight] =
-    &[DeclaredRight { right: "SEE STATE", on: &[NEW] }, DeclaredRight { right: "SEE ALL", on: &[OLD] }];
+    &[DeclaredRight::on_platforms("SEE STATE", &[NEW]), DeclaredRight::on_platforms("SEE ALL", &[OLD])];
 const CATALOG: &[DeclaredRight] = &[DeclaredRight::everywhere("SEE CATALOG")];
 
 const WAITS: Source = source("waits", STATE, &[Capability::WaitStats]);
 const FILES: Source = source("files", STATE, &[]);
 const TABLES: Source = source("tables", CATALOG, &[]);
 const OPEN: Source = source("open", &[], &[]);
+
+fn server() -> crate::ServerInfo {
+    let server = serde_json::json!({
+        "engine": "test", "product": "Test", "version": "1", "edition": null, "cloud": null, "platform": null,
+        "database": "shop", "database_size_bytes": null, "started_at": null, "read_only_session": true,
+        "capabilities": [], "missing": [],
+    });
+    serde_json::from_value(server).unwrap()
+}
 
 const fn source(name: &'static str, needs: &'static [DeclaredRight], delivers: &'static [Capability]) -> Source {
     // Any two texts do: a test compares the names.
@@ -187,4 +196,91 @@ fn a_view_of_one_moment_says_of_each_source_why_it_is_missing_and_nothing_twice(
             ("open", OPEN.description()),
         ]
     );
+}
+
+#[test]
+fn a_list_that_the_server_shortens_without_a_word_is_whole_only_if_the_login_sees_every_row() {
+    const HIDING: &[DeclaredRight] = &[
+        DeclaredRight::on_platforms("SEE NOTES + READ LISTS", &[NEW]).shows_every_row_with("SEE NOTES"),
+        DeclaredRight::on_platforms("SEE ALL", &[OLD]),
+    ];
+    const NOTES: Source = source("notes", HIDING, &[Capability::TableStats]);
+    let read = |rows: usize, platform| {
+        let mut part = Coverage::default();
+        part.read_rows(&NOTES, Ok(vec![(); rows]));
+        part.completed(&FILES, 0);
+        let mut whole = Coverage::default().on_platforms(platform);
+        whole.merge(part.clone());
+        whole.merge(part);
+        whole
+    };
+    let state = |coverage: &Coverage, source: &Source| {
+        coverage.outcomes().into_iter().find(|outcome| outcome.source.as_str() == source.name).unwrap().state
+    };
+
+    let asked = std::cell::RefCell::new(Vec::new());
+    let whole = read(0, &[NEW]).seen_with(|right| {
+        asked.borrow_mut().push(right);
+        Held::Yes
+    });
+    assert_eq!(asked.into_inner(), ["SEE NOTES"], "one question for each source, about the part that hides rows");
+    assert_eq!(state(&whole, &NOTES), SourceState::Empty);
+    assert!(whole.closed().is_empty());
+
+    for rows in [0, 2] {
+        let short = read(rows, &[NEW]).seen_with(|_| Held::No);
+        assert_eq!(state(&short, &NOTES), SourceState::Partial);
+        assert_eq!(state(&short, &FILES), SourceState::Empty, "without this right the server refuses that one");
+        assert_eq!(short.closed().iter().map(|one| one.right.clone()).collect::<Vec<_>>(), [named("SEE NOTES")]);
+        assert_eq!(names(&short.closed()[0]), ["notes"]);
+
+        let unknown = read(rows, &[NEW]).seen_with(|_| Held::NotKnown);
+        assert_eq!(state(&unknown, &NOTES), SourceState::Partial);
+        assert!(unknown.closed().is_empty(), "nobody knows that the login lacks it");
+        assert_eq!(unknown.finish().2.len(), 1);
+
+        let filtered = read(rows, &[NEW]).seen_with(|_| Held::Lacks("SEE PRIVATE NOTES"));
+        assert_eq!(filtered.closed()[0].right, named("SEE PRIVATE NOTES"), "the login has the one that is declared");
+    }
+    assert_eq!(state(&read(0, &[OLD]).seen_with(|_| Held::No), &NOTES), SourceState::Empty);
+
+    // An owner that asked nothing reports no whole list.
+    let mut report = (server(), vec![], vec![], vec![]);
+    read(0, &[NEW]).apply_to(&mut report.0, &mut report.1, &mut report.2, &mut report.3);
+    assert_eq!(report.2.iter().find(|outcome| outcome.source.as_str() == "notes").unwrap().state, SourceState::Partial);
+    assert_eq!((report.1.len(), report.3.len()), (1, 0));
+
+    // A source that failed too has said why.
+    let mut failed = read(1, &[NEW]);
+    failed.source_failed(&NOTES, &Error::new(ErrorCode::Timeout, "too slow"));
+    assert!(failed.seen_with(|_| Held::No).closed().is_empty());
+}
+
+/// A capture keeps one line for each source, so a list that can be short is said there and not in a note.
+#[test]
+fn the_line_of_one_source_says_too_that_its_list_can_be_short() {
+    let line = |hidden| crate::StateSourceCoverage::collected("notes".into(), 2).without_hidden(hidden);
+    let said = |line: &crate::StateSourceCoverage| {
+        assert!(line.is_valid());
+        (line.state, line.complete_scope, line.missing_right.clone())
+    };
+    assert_eq!(said(&line(None)), (SourceState::Collected, true, None));
+    assert_eq!(line(None).missing_rows_message(), None);
+    let lacks = line(Some(HiddenRows::Lacks("SEE NOTES")));
+    assert_eq!(said(&lacks), (SourceState::Partial, false, Some(named("SEE NOTES"))));
+    assert_eq!(lacks.records, 2, "what came stays");
+    let not_known = line(Some(HiddenRows::NotKnown("SEE NOTES")));
+    assert_eq!(said(&not_known), (SourceState::Partial, false, None));
+    let words = message!("model.source.rows_not_proven", right = "SEE NOTES", reads = Message::from("notes"));
+    assert_eq!(not_known.missing_rows_message(), Some(Message::paragraph(vec![words])));
+    let judged = crate::StateSourceCoverage { state: SourceState::Collected, complete_scope: true, ..not_known };
+    assert!(!judged.is_valid(), "a list of which nobody knows whether it's whole can't be complete");
+
+    let failure = SourceFailure::from(ErrorCode::Timeout);
+    let slow = crate::StateSourceCoverage::unavailable("notes".into(), failure.clone(), None);
+    let unread = slow.clone().without_hidden(Some(HiddenRows::Lacks("SEE NOTES")));
+    assert_eq!(unread, slow, "nothing came at all, and that has its own reason");
+    let half = crate::StateSourceCoverage::collected("notes".into(), 2).with_failure(Some(failure));
+    let half = half.without_hidden(Some(HiddenRows::Lacks("SEE NOTES")));
+    assert_eq!((half.error_code, half.missing_right), (Some(ErrorCode::Timeout), None));
 }

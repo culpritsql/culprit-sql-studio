@@ -465,6 +465,7 @@ impl PageObservation {
                                 part: part.clone(),
                                 unread_texts: None,
                                 other_members: None,
+                                unproven_right: None,
                             },
                             native::memory::Access::Restricted => {
                                 SnapshotScope::Unavailable { source, failure: SourceFailure::missing(ALL_STATS) }
@@ -486,6 +487,7 @@ impl PageObservation {
                         part: part.clone(),
                         unread_texts: self.unread_texts.clone(),
                         other_members: None,
+                        unproven_right: None,
                     }
                 })
                 .collect(),

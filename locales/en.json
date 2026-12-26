@@ -6490,6 +6490,7 @@
   "model.source.no_permission_to_read": "This login lacks the permission to read {reads}.",
   "model.source.no_right_to_read": "Reading {reads} in full needs {right}, which this login lacks.",
   "model.source.reading_failed": "Reading {reads} failed: {error}",
+  "model.source.rows_not_proven": "Culprit couldn't find out whether this login has {right}. Without it the server leaves rows out and says nothing, so {reads} may be incomplete.",
   "model.span.days": "{n, plural, one {{count} day} other {{count} days}}",
   "model.span.hours": "{n, plural, one {{count} hour} other {{count} hours}}",
   "model.span.minutes": "{n, plural, one {{count} minute} other {{count} minutes}}",

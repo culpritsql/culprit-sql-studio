@@ -136,6 +136,7 @@ impl JobExecutionAssessment {
                     unread_transactions: None,
                     query_memory: None,
                     unread_texts: None,
+                    unproven_right: None,
                     unknown_rest: false,
                     server_started_at: None,
                     all_rows: None,

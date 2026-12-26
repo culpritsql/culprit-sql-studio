@@ -52,8 +52,8 @@ fn a_missing_right_a_setting_and_a_read_only_server_rest_one_read_and_not_its_se
 #[test]
 fn a_right_with_another_name_on_each_platform_is_told_with_these_platforms() {
     let rights = [
-        DeclaredRight { right: "VIEW SERVER STATE", on: &["SQL Server", "Azure SQL Managed Instance"] },
-        DeclaredRight { right: "VIEW DATABASE STATE", on: &["Azure SQL Database"] },
+        DeclaredRight::on_platforms("VIEW SERVER STATE", &["SQL Server", "Azure SQL Managed Instance"]),
+        DeclaredRight::on_platforms("VIEW DATABASE STATE", &["Azure SQL Database"]),
     ];
     assert_eq!(
         SourceRefusal::missing_right(&rights).message().render(),

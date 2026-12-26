@@ -253,6 +253,7 @@ impl<D: CacheRecipe> crate::session::StreamDeclaration for CacheCapture<D> {
                 part: self.recipe.part(layout).map(SourcePart::Costliest),
                 unread_texts: None,
                 other_members: None,
+                unproven_right: None,
             },
         };
         Ok(SnapshotRecheck {
