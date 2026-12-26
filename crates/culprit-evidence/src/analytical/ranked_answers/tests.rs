@@ -251,3 +251,40 @@ fn an_hour_that_ended_when_the_window_begins_belongs_to_the_one_before() {
     ];
     assert_eq!(ids(&listed(found)), ["reaches in", "a moment", "the last one"]);
 }
+
+/// The analysis on this page saw all of them end at the same time. Another page saw the last one later.
+#[test]
+fn a_page_is_cut_only_after_the_other_pages_were_counted() {
+    let read: Vec<_> =
+        (0..=MOST_ANSWERS).map(|at| reading(Kind::Finding, &format!("{at:02}"), 90.0, [20, 21])).collect();
+    let last = format!("{MOST_ANSWERS:02}");
+    let answered: Vec<_> = read.iter().map(|Reading { answer, .. }| {
+        let seen_until = if answer.case_id == last { at(29) } else { answer.seen_until.clone() };
+        let (kind, case_id, seen_from) = (answer.kind, answer.case_id.clone(), answer.seen_from.clone());
+        (answer.analysis_id.clone(), CountedCase { kind, case_id, seen_from, seen_until, readings: 1 })
+    });
+    let answered: Vec<_> = answered.collect();
+    let page = CountedPage { cases: 51, answered: &answered };
+    let listed = of_the_window(unrelated(&read), read.clone(), &window(), page).unwrap();
+    assert_eq!((listed.cases, listed.worst.len()), (51, MOST_ANSWERS));
+    assert_eq!(listed.worst[0].case_id, last, "it was seen last");
+}
+
+#[test]
+fn an_incident_that_another_page_still_saw_in_the_window_is_listed() {
+    let mut ended = reading(Kind::Incident, "a", 90.0, [5, 9]);
+    ended.answer.is_open = false;
+    let page = |until| {
+        let seen = CountedCase {
+            kind: Kind::Incident,
+            case_id: "a".into(),
+            seen_from: at(5),
+            seen_until: at(until),
+            readings: 2,
+        };
+        let answered = [(ended.answer.analysis_id.clone(), seen)];
+        let page = CountedPage { cases: 1, answered: &answered };
+        of_the_window(unrelated(std::slice::from_ref(&ended)), [ended.clone()], &window(), page).unwrap().worst.len()
+    };
+    assert_eq!((page(9), page(12)), (0, 1));
+}

@@ -66,15 +66,49 @@ pub fn worst_first<'a>(
     readings: impl IntoIterator<Item = Reading>,
     window: &PublishedResourceWindow,
 ) -> Result<RankedAnswers> {
-    let instant = |at: &str| UtcInstant::parse(at).map_err(|_| DeliveryProblem::Integrity.error());
-    let (from, until) = (instant(&window.from)?, instant(&window.until)?);
-    let is_incident = |answer: &RankedAnswer| answer.kind == DerivedAnswerKind::Incident;
+    let window = Bounds::of(window)?;
+    Ok(window.worst(cases(analyses, readings, &window)?))
+}
+
+fn is_incident(answer: &RankedAnswer) -> bool {
+    answer.kind == DerivedAnswerKind::Incident
+}
+
+struct Bounds {
+    from: UtcInstant,
+    until: UtcInstant,
+}
+
+impl Bounds {
+    fn of(window: &PublishedResourceWindow) -> Result<Self> {
+        let instant = |at: &str| UtcInstant::parse(at).map_err(|_| DeliveryProblem::Integrity.error());
+        Ok(Self { from: instant(&window.from)?, until: instant(&window.until)? })
+    }
+
+    /// The last step, because it needs to know everything that was seen of a case: an incident that ended belongs to the
+    /// window if anybody still saw it there, and among equals the one that was seen last comes first.
+    fn worst(&self, cases: Vec<RankedAnswer>) -> RankedAnswers {
+        let belongs = |answer: &RankedAnswer| !is_incident(answer) || answer.is_open || answer.seen_until >= self.from;
+        let mut worst: Vec<_> = cases.into_iter().filter(belongs).collect();
+        worst.sort_by(RankedAnswer::compare);
+        let cases = u32::try_from(worst.len()).unwrap_or(u32::MAX);
+        worst.truncate(MOST_ANSWERS);
+        RankedAnswers { cases, worst }
+    }
+}
+
+/// Each case once, with its newest answer, in no order yet.
+fn cases<'a>(
+    analyses: impl IntoIterator<Item = JudgedAnalysis<'a>>,
+    readings: impl IntoIterator<Item = Reading>,
+    Bounds { from, until }: &Bounds,
+) -> Result<Vec<RankedAnswer>> {
     let mut cases: BTreeMap<(bool, String), Case<'_>> = BTreeMap::new();
     for (read, next) in Standing::of(analyses).counting(readings)? {
         let seen = &next.answer;
         let is_in_window = match is_incident(seen) {
-            true => seen.seen_from < until,
-            false => is_in_window([&seen.seen_from, &seen.seen_until], [&from, &until]),
+            true => seen.seen_from < *until,
+            false => is_in_window([&seen.seen_from, &seen.seen_until], [from, until]),
         };
         if !is_in_window {
             continue;
@@ -86,12 +120,7 @@ pub fn worst_first<'a>(
             Entry::Occupied(mut slot) => slot.get_mut().add(next, read),
         }
     }
-    let belongs = |answer: &RankedAnswer| !is_incident(answer) || answer.is_open || answer.seen_until >= from;
-    let mut worst: Vec<_> = cases.into_values().map(Case::listed).filter(belongs).collect();
-    worst.sort_by(RankedAnswer::compare);
-    let cases = u32::try_from(worst.len()).unwrap_or(u32::MAX);
-    worst.truncate(MOST_ANSWERS);
-    Ok(RankedAnswers { cases, worst })
+    Ok(cases.into_values().map(Case::listed).collect())
 }
 
 /// All readings of one case. What they saw together stays apart from the answer that counts, because the next reading is
@@ -166,16 +195,16 @@ pub fn of_the_window<'a>(
         (Some(_), Basis::Revision(_)) => true,
         (None, _) => false,
     };
-    let mut answers = worst_first(analyses, readings.into_iter().filter(is_answered), window)?;
-    for answer in &mut answers.worst {
+    let window = Bounds::of(window)?;
+    let mut answers = cases(analyses, readings.into_iter().filter(is_answered), &window)?;
+    for answer in &mut answers {
         if let Some((_, case)) = counted(answer) {
             answer.seen_from = answer.seen_from.clone().min(case.seen_from.clone());
             answer.seen_until = answer.seen_until.clone().max(case.seen_until.clone());
             answer.readings = answer.readings.max(case.readings);
         }
     }
-    answers.worst.sort_by(RankedAnswer::compare);
-    Ok(RankedAnswers { cases: page.cases, ..answers })
+    Ok(RankedAnswers { cases: page.cases, ..window.worst(answers) })
 }
 
 /// The next answer about an incident corrects the one before. Of a finding the worst reading counts. The greatest is the
