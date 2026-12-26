@@ -25,7 +25,7 @@ This version is about one question: something is wrong with a database, so who i
 
 ### Early warnings
 
-- **Before it hurts.** Culprit warns when a sequence of SQL Server will be full within 90 days, or one of its files or a disk of ClickHouse within a month. It also warns when a statement needs more time from week to week, when statements wait for each other for a quarter of a day, and when many sessions keep waiting for the same page.
+- **Before it hurts.** Culprit warns when a sequence of SQL Server will be full within 90 days, or one of its files or a disk of ClickHouse within a month. It warns up to a week before a table of ClickHouse has so many parts that the server refuses inserts. It also warns when a statement needs more time from week to week, when statements wait for each other for a quarter of a day, and when many sessions keep waiting for the same page.
 - **More findings from the collector.** It reports slower plans together with the plan that was faster, statements that spill to disk again and again, damaged pages, readable copies that stay behind, deadlocks that PostgreSQL keeps counting, and deadlocks that a SQL Server instance recorded itself. Catalogs, settings and indexes that it had only saved until now are judged as well, so expect findings that you haven't seen before.
 - **One list.** `culprit window --warnings`, the archive page and the tool for agents list the early warnings of several days. A warning never opens an incident and sends no notification.
 - **PostgreSQL's transaction IDs.** If VACUUM no longer gets through the oldest table, Culprit says up to 30 days before when the transaction IDs or the MultiXact IDs run out. Until now, it only spoke up when the age was already high.

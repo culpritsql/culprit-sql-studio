@@ -21,6 +21,7 @@ pub mod own_policies;
 pub mod own_rows;
 pub mod own_scans;
 pub mod own_scopes;
+pub mod part_limit;
 mod questions;
 pub mod reads;
 mod request_policy;

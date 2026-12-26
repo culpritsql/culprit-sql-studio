@@ -371,6 +371,7 @@ const ENGINES_OF_EACH_CHECK: &str = "
     temp-spill                 mssql postgres yugabyte mysql sqlite clickhouse
     clickhouse-health          clickhouse
     disk-space                 clickhouse
+    part-limit                 clickhouse
     stale-stats                mssql postgres
     heap-table                 mssql
     dead-rows                  postgres

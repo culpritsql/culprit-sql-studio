@@ -28,6 +28,7 @@
   "provider.clickhouse.source.mutations": "table mutation status (system.mutations)",
   "provider.clickhouse.source.node_minutes": "node resource measurements by minute (system.asynchronous_metric_log)",
   "provider.clickhouse.source.part_history": "data part event history (system.part_log)",
+  "provider.clickhouse.source.part_limits": "partitions with many active parts, and how many they can have (system.parts)",
   "provider.clickhouse.source.part_minutes": "data part creation and merges by minute (system.part_log)",
   "provider.clickhouse.source.part_retention": "removal status of inactive data parts (system.parts)",
   "provider.clickhouse.source.parts": "active data parts by partition (system.parts)",

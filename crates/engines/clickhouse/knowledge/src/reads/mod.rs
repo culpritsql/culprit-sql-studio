@@ -288,6 +288,10 @@ reads! {
     Parts: CLICKHOUSE_PARTS, catalog_key!("provider.clickhouse.source.parts"), [],
     "parts",
     ClickHouseParts => ClickHouseParts, Database, Operational(5), 128, Observation, [include_str!("sql/active_parts.sql")];
+    PartLimits: CLICKHOUSE_PART_LIMITS, catalog_key!("provider.clickhouse.source.part_limits"), [],
+    "merge_tree_settings + parts + replicated_merge_tree_settings + tables",
+    ClickHousePartLimit => ClickHousePartLimit, Database, Operational(16), 128, Observation,
+    [include_str!("sql/part_limits.sql")];
     Merges: CLICKHOUSE_MERGES, catalog_key!("provider.clickhouse.source.merges"), [],
     "merges",
     ClickHouseMerge => ClickHouseMerge, Database, Operational(6), 128, Observation, [include_str!("sql/merges.sql")];

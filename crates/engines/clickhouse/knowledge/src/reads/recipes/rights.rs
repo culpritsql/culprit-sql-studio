@@ -5,8 +5,8 @@ use culprit_model::error::DeclaredRight;
 /// The health of the server and of its tables.
 pub const HEALTH: &[DeclaredRight] = &[DeclaredRight::everywhere(
     "SELECT ON system.asynchronous_insert_log + asynchronous_metric_log + databases + disks + distribution_queue + \
-     merges + metric_log + mutations + part_log + parts + query_log + query_views_log + replicas + \
-     replication_queue + tables",
+     merge_tree_settings + merges + metric_log + mutations + part_log + parts + query_log + query_views_log + \
+     replicas + replicated_merge_tree_settings + replication_queue + tables",
 )];
 /// One execution that the query log has kept.
 pub const RECORDED_EXECUTION: &[DeclaredRight] = &[DeclaredRight::everywhere(

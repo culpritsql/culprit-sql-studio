@@ -10,6 +10,7 @@ pub const CLICKHOUSE_WORKER_EXECUTIONS: &str = "system.query_log.workers";
 pub const CLICKHOUSE_DISTRIBUTED_REGRESSIONS: &str = "system.query_log.distributed-regressions";
 pub const CLICKHOUSE_FAILURES: &str = "system.query_log.exceptions";
 pub const CLICKHOUSE_PARTS: &str = "system.parts";
+pub const CLICKHOUSE_PART_LIMITS: &str = "system.parts.limits";
 pub const CLICKHOUSE_MERGES: &str = "system.merges";
 pub const CLICKHOUSE_MUTATIONS: &str = "system.mutations";
 pub const CLICKHOUSE_REPLICAS: &str = "system.replicas";

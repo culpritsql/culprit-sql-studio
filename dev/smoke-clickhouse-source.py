@@ -614,7 +614,7 @@ def verify(image, provider_test, question_test, cli):
         assert family["examples"] and all(sample[-1] is None for sample in family["examples"])
         labeled = next(row for row in db.observe("workload", endpoint_labels="checkout") if "SELECT sum(n)" in row["sample_sql"])
         assert all(sample[-1] == "checkout" for sample in labeled["examples"])
-        for name in ["node_minutes", "activity_minutes", "part_minutes", "disk_space"]:
+        for name in ["node_minutes", "activity_minutes", "part_minutes", "part_limits", "disk_space"]:
             db.observe(name)
         failed = db.observe("failures")
         rejection = next(row for row in failed if row["query_id"] == "refused")

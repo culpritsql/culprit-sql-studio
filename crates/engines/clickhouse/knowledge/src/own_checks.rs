@@ -4,6 +4,7 @@ use crate::{
     disk_space,
     evidence::{ClickHouseObservation, ClickHouseQueryResources, ClickhouseFact},
     health::{check, operational_dashboard},
+    part_limit::{self, LoggedStatement},
 };
 use culprit_check_kit::{
     Check, SharedCheck,
@@ -43,6 +44,18 @@ impl OwnChecks for ClickhouseFact {
             place: CheckPlace::After(SharedCheck::TempSpill),
             observed: Some(has_observations),
             bind: |evidence| Ok(Box::new(disk_space::bind(evidence.origin(), observations(&evidence.facts())))),
+        },
+        OwnCheck {
+            declaration: &part_limit::DECLARATION,
+            place: CheckPlace::After(SharedCheck::TempSpill),
+            observed: Some(has_observations),
+            bind: |evidence| {
+                let logged = evidence.scan().application_queries().filter_map(|(position, query)| {
+                    let resources = evidence.measured(position)?;
+                    Some(LoggedStatement { id: &query.id, executions: query.executions, resources })
+                });
+                Ok(Box::new(part_limit::bind(evidence.origin(), observations(&evidence.facts()), logged)))
+            },
         },
     ];
     const BESIDE: &'static [BesideShared<Self>] = &[];

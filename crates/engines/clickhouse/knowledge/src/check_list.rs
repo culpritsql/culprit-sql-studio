@@ -3,5 +3,6 @@ culprit_check_kit::check_list! {
     pub enum ClickhouseCheck {
         ClickhouseHealth = "clickhouse-health",
         DiskSpace = "disk-space",
+        PartLimit = "part-limit",
     }
 }

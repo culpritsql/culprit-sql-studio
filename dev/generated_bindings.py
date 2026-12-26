@@ -449,7 +449,7 @@ def binding_owners():
             ClickHouseDiskSpace ClickHouseDistributedQueue ClickHouseDistributedRegression
             ClickHouseExecution ClickHouseExecutionPressure ClickHouseFailure ClickHouseIncident
             ClickHouseInvestigation ClickHouseMerge ClickHouseMutation ClickHouseNodeMinute
-            ClickHouseNodePressure ClickHouseObservation ClickHousePartEvent ClickHousePartRetention
+            ClickHouseNodePressure ClickHouseObservation ClickHousePartEvent ClickHousePartLimit ClickHousePartRetention
             ClickHouseParts ClickHousePartsMinute ClickHousePlanComparison ClickHousePopulation
             ClickHousePostponement ClickHousePressureEvent ClickHousePressureMetric
             ClickHouseProcessInterval ClickHouseQueryFamily ClickHouseQueryResources ClickHouseQuerySample

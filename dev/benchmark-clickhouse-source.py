@@ -9,7 +9,7 @@ import subprocess
 smoke = runpy.run_path(str(Path(__file__).with_name("smoke-clickhouse-source.py")))
 SQL = smoke["SQL"]
 COMMON = ["failures", "active_parts", "merges", "mutations", "replicas", "replication_queue", "distribution_queue", "async_inserts", "workload"]
-OPTIONAL_READS = ["node_minutes", "activity_minutes", "disk_space", "part_minutes", "view_events",
+OPTIONAL_READS = ["node_minutes", "activity_minutes", "disk_space", "part_minutes", "part_limits", "view_events",
                   "worker_executions", "distributed_regressions", "execution_pressure"]
 PRESSURE_MINIMA = {
     "ExternalSortCompressedBytes": 64 << 20,

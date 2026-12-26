@@ -33,6 +33,7 @@ fn export_engine_declarations() {
     crate::evidence::ClickHouseNodePressure::export(&config).unwrap();
     crate::evidence::ClickHouseObservation::export(&config).unwrap();
     crate::evidence::ClickHousePartEvent::export(&config).unwrap();
+    crate::evidence::ClickHousePartLimit::export(&config).unwrap();
     crate::evidence::ClickHousePartRetention::export(&config).unwrap();
     crate::evidence::ClickHouseParts::export(&config).unwrap();
     crate::evidence::ClickHousePartsMinute::export(&config).unwrap();

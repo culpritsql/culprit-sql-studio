@@ -51,6 +51,8 @@ clickhouse-health  ClickHouse operational failures
                   ClickHouse · Initial query exceptions, failed mutations, replica faults and rejected asynchronous inserts recorded by the observed node.
 disk-space        Free disk space
                   ClickHouse · Reports local disks that are at least 80% full, and earlier ones that the last days show filling up. From 95% on somebody has to act.
+part-limit        Too many parts
+                  ClickHouse · Reports tables with so many active parts in one partition that inserts wait or soon fail. If the last days show that a table gets there within a week, it's reported earlier.
 stale-stats       Stale statistics
                   SQL Server, PostgreSQL · Tables whose optimizer statistics are far behind their data, which leads to bad row estimates and plans.
 heap-table        Large tables without a clustered index

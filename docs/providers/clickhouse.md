@@ -39,6 +39,8 @@ GRANT SELECT ON system.query_log TO culprit_reader;
 -- Live requests and MergeTree / cluster operational health
 GRANT SELECT ON system.processes TO culprit_reader;
 GRANT SELECT ON system.parts TO culprit_reader;
+GRANT SELECT ON system.merge_tree_settings TO culprit_reader;
+GRANT SELECT ON system.replicated_merge_tree_settings TO culprit_reader;
 GRANT SELECT ON system.merges TO culprit_reader;
 GRANT SELECT ON system.mutations TO culprit_reader;
 GRANT SELECT ON system.replicas TO culprit_reader;
@@ -90,6 +92,7 @@ Schema inspection reads `system.databases`, `system.tables` and `system.columns`
 |---|---|
 | `system.query_log` | Recorded execution failures on the observed node—distinguishing memory limits, concurrency caps, timeouts, disk-space errors, Keeper errors and `TOO_MANY_PARTS` from benign cancellations |
 | `system.parts` & `system.merges` | Active part counts per partition and in-flight background merges to contextualize insert/merge write pressure |
+| `system.parts`, `system.tables`, `system.merge_tree_settings` & `system.replicated_merge_tree_settings` | Tables with so many active parts in one partition that ClickHouse makes inserts wait (`parts_to_delay_insert`) or soon refuses them (`parts_to_throw_insert`), with the limits of the table itself. With saved days before it, also a table that gets there within a week. The statements that write to the table most often are named |
 | `system.mutations` | Unfinished `ALTER TABLE ... UPDATE / DELETE` mutations with a recorded failed part and failure timestamp |
 | `system.replicas` & `system.replication_queue` | Read-only replicas and replicas whose Keeper/ZooKeeper session expired, queues delayed `>= 5` minutes, and tasks failing with retry exceptions |
 | `system.distribution_queue` | Blocked `Distributed` table send queues with pending on-disk batch files (exported with an opaque queue identity) |

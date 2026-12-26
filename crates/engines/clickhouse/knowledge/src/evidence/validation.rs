@@ -90,6 +90,12 @@ impl ClickHouseObservation {
                 .qualified("database", &row.database)
                 .qualified("table", &row.table)
                 .qualified("partition_id", &row.partition_id),
+            Self::PartLimit(row) => NativeIdentity::new("clickhouse-part-limit-v1")
+                .qualified("node", &row.node)
+                .qualified("database", &row.database)
+                .qualified("table", &row.table)
+                .qualified("partition_id", &row.partition_id)
+                .qualified("at", row.observed_us.to_string()),
             Self::Merge(row) => NativeIdentity::new("clickhouse-merge-v1")
                 .qualified("node", &row.node)
                 .qualified("database", &row.database)
@@ -212,6 +218,7 @@ impl ClickHouseObservation {
                 }
                 Self::AsyncInsert(row) => valid_key(&row.status) && row.queued_us > 0,
                 Self::Parts(row) => row.active_parts > 0,
+                Self::PartLimit(row) => row.observed_us > 0 && row.active_parts > 0 && row.refuses_from > 0,
                 Self::Mutation(row) => row.created_seconds > 0,
             }
     }

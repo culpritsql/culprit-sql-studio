@@ -47,7 +47,9 @@ mod performance;
 mod plan_comparison;
 use health::closed_minute;
 pub(crate) use health::minute_precedes_capture;
-pub use health::{ClickHouseActivityMinute, ClickHouseDiskSpace, ClickHouseNodeMinute, ClickHousePartsMinute};
+pub use health::{
+    ClickHouseActivityMinute, ClickHouseDiskSpace, ClickHouseNodeMinute, ClickHousePartLimit, ClickHousePartsMinute,
+};
 pub use performance::{ClickHouseQueryResources, valid_clickhouse_endpoint};
 pub use plan_comparison::{
     CLICKHOUSE_MAX_PLAN_NODES, CLICKHOUSE_PLAN_COMPARISON_SOURCE, ClickHouseOperatorShape, ClickHousePlanComparison,
@@ -103,6 +105,7 @@ pub enum ClickHouseObservation {
     PlanComparison(ClickHousePlanComparison),
     QueryFamily(ClickHouseQueryFamily),
     Parts(ClickHouseParts),
+    PartLimit(ClickHousePartLimit),
     Merge(ClickHouseMerge),
     Mutation(ClickHouseMutation),
     Replica(ClickHouseReplica),
@@ -310,6 +313,7 @@ observation_sources! {
     ExecutionPressure => CLICKHOUSE_PRESSURE_SOURCE,
     WorkerExecution => source_id::CLICKHOUSE_WORKER_EXECUTIONS,
     Parts => source_id::CLICKHOUSE_PARTS,
+    PartLimit => source_id::CLICKHOUSE_PART_LIMITS,
     Merge => source_id::CLICKHOUSE_MERGES,
     Mutation => source_id::CLICKHOUSE_MUTATIONS,
     Replica => source_id::CLICKHOUSE_REPLICAS,

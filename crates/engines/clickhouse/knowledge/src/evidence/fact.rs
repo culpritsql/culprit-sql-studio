@@ -124,6 +124,7 @@ impl ClickhouseFact {
                 ClickHouseObservation::PartEvent(_)
                 | ClickHouseObservation::PartRetention(_)
                 | ClickHouseObservation::Parts(_)
+                | ClickHouseObservation::PartLimit(_)
                 | ClickHouseObservation::Merge(_)
                 | ClickHouseObservation::Mutation(_) => {}
             },

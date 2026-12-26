@@ -40,6 +40,24 @@ pub struct ClickHouseDiskSpace {
     pub available_bytes: u64,
     pub total_bytes: u64,
 }
+/// A partition with many active parts, and from how many on ClickHouse acts.
+#[derive(Serialize, Deserialize, TS, Clone, Debug, PartialEq, culprit_model::EngineOwners)]
+#[engine_owners(api = culprit_model, id = culprit_model::EngineId, fixed = culprit_clickhouse_portable::ID)]
+pub struct ClickHousePartLimit {
+    pub node: String,
+    pub database: String,
+    pub observed_us: i64,
+    pub table: String,
+    pub partition_id: String,
+    pub active_parts: u64,
+    pub bytes_on_disk: u64,
+    /// With this many parts each insert waits. 0 if none ever does.
+    pub slows_from: u64,
+    /// With this many parts an insert fails.
+    pub refuses_from: u64,
+    /// If the average part is larger, ClickHouse allows any number. 0 if the size doesn't matter.
+    pub largest_average_bytes: u64,
+}
 #[derive(Serialize, Deserialize, TS, Clone, Debug, PartialEq, culprit_model::EngineOwners)]
 #[engine_owners(api = culprit_model, id = culprit_model::EngineId, fixed = culprit_clickhouse_portable::ID)]
 pub struct ClickHousePartsMinute {

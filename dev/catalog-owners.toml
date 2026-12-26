@@ -10,6 +10,7 @@ prefixes = [
   "provider.clickhouse.disk.",
   "provider.clickhouse.execution_pressure.",
   "provider.clickhouse.incident.",
+  "provider.clickhouse.parts.",
   "provider.clickhouse.postpone.",
   "provider.clickhouse.pressure.",
   "provider.clickhouse.replication.",

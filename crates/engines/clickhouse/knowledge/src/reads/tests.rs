@@ -136,11 +136,11 @@ fn a_question_about_one_query_fits_between_two_polls() {
 #[test]
 fn inventory_and_recipes_are_derived_from_the_same_reads() {
     let all: Vec<_> = SOURCES.iter().map(|source| source.name).collect();
-    assert_eq!(all.len(), 28);
+    assert_eq!(all.len(), 29);
     assert_eq!(all.iter().collect::<BTreeSet<_>>().len(), all.len());
     assert_eq!(&all[..4], ["tables", "columns", "workload", "system.query_log.timeline"]);
     assert_eq!(all.last(), Some(&"system.query_log.families"));
-    assert_eq!(OBSERVATION_SOURCES.len(), 24);
+    assert_eq!(OBSERVATION_SOURCES.len(), 25);
     assert!(OBSERVATION_SOURCES.iter().all(|(_, source)| all.contains(source)));
     assert!(READS.iter().all(|read| read.source_id().is_ok() && read.budget().validate().is_ok()));
     let recipes: Vec<_> = recipes().collect();
@@ -152,7 +152,7 @@ fn inventory_and_recipes_are_derived_from_the_same_reads() {
     assert_eq!(
         recipes.iter().map(|recipe| (recipe.id, recipe.version, recipe.budget.max_snapshot_rows)).collect::<Vec<_>>(),
         [
-            ("clickhouse.operational", 5, 2048),
+            ("clickhouse.operational", 5, 2176),
             ("clickhouse.recorded-execution", 5, 273),
             ("clickhouse.activity", 1, 128),
             ("clickhouse.current-request-work", 1, 1),
@@ -160,8 +160,8 @@ fn inventory_and_recipes_are_derived_from_the_same_reads() {
         ]
     );
     let ordered: Vec<_> = recipes[0].reads().map(|read| read.source.name).collect();
-    assert_eq!(ordered.len(), 17);
-    assert_eq!(ordered[..16], scan_health_reads().map(|read| read.source.name).collect::<Vec<_>>());
+    assert_eq!(ordered.len(), 18);
+    assert_eq!(ordered[..17], scan_health_reads().map(|read| read.source.name).collect::<Vec<_>>());
     assert_eq!(
         &ordered[..5],
         [

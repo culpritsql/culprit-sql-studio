@@ -397,6 +397,7 @@ impl NativeRow for ClickHouseObservation {
             (ReadScope::Database, Self::ActivityMinute(row)) => minute_precedes(row.minute, from),
             (ReadScope::Database, Self::PartsMinute(row)) => minute_precedes(row.minute, from),
             (ReadScope::Database, Self::DiskSpace(row)) => instant_in_bounds(row.observed_us, from, until),
+            (ReadScope::Database, Self::PartLimit(row)) => instant_in_bounds(row.observed_us, from, until),
             (
                 ReadScope::Database,
                 Self::Parts(_)
@@ -479,6 +480,7 @@ observation_rows! {
     ClickHouseExecutionPressure => ExecutionPressure,
     ClickHouseFailure => Failure,
     ClickHouseParts => Parts,
+    ClickHousePartLimit => PartLimit,
     ClickHouseMerge => Merge,
     ClickHouseMutation => Mutation,
     ClickHouseReplica => Replica,
