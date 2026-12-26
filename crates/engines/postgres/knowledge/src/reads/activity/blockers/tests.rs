@@ -345,10 +345,11 @@ fn a_question_without_a_usable_answer_leaves_the_poll_as_it_was_and_says_so() {
         assert_eq!(frame.rows, before.rows, "{reason:?}");
         assert_eq!(frame.snapshot.observed_until, before.snapshot.observed_until);
         assert!(frame.snapshot.coverage.fully_observed(), "every session is there");
-        assert_eq!(frame.snapshot.coverage.unread_blockers, Some(reason));
+        assert_eq!(frame.snapshot.coverage.unread_blockers, Some(UnreadBlockers::Stopped(reason)));
         let said = frame.snapshot.coverage.missing_rows_message().unwrap().render();
         assert!(
-            said.starts_with("Some sessions wait for a lock") && said.ends_with(&reason.message().render()),
+            said.starts_with("If a session waits for a lock, it isn't known for whom")
+                && said.ends_with(&reason.message().render()),
             "{said}"
         );
     }

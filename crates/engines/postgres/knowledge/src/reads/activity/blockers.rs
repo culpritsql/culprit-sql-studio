@@ -20,7 +20,7 @@ use crate::{
     },
 };
 use culprit_check_kit::incident_limit::WaitLimit;
-use culprit_model::{Result, SourceState, UtcInstant, time::canonical_time};
+use culprit_model::{Result, SourceState, UtcInstant, coverage::UnreadBlockers, time::canonical_time};
 use culprit_postgres_portable::PROFILE;
 use culprit_protocol::{
     ActivityWaitOwner, CollectionStop, TransactionWaitOwner,
@@ -68,7 +68,7 @@ impl Polled {
                 Ok(Some(answer)) => self.attach(&asked, answer),
                 // Nobody of them waits any more.
                 Ok(None) => (),
-                Err(error) => self.frame.snapshot.coverage.unread_blockers = Some(CollectionStop::from_error(&error)),
+                Err(error) => self.frame.snapshot.coverage.unread_blockers = Some(UnreadBlockers::because_of(&error)),
             }
         }
         self.frame

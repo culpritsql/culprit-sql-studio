@@ -881,6 +881,32 @@ impl From<ErrorCode> for SourceFailure {
     }
 }
 
+/// Why nobody knows whom the sessions of a read wait for. The question for it is an extra one, so the rest of the read
+/// is complete.
+#[derive(Serialize, Deserialize, TS, Clone, Debug, PartialEq, Eq, crate::EngineOwners)]
+#[serde(rename_all = "kebab-case")]
+#[engine_owners(api = crate)]
+pub enum UnreadBlockers {
+    Stopped(CollectionStop),
+    /// The server is healthy and doesn't answer this question, for example because the login lacks a right.
+    Refused(SourceRefusal),
+}
+
+impl UnreadBlockers {
+    pub fn because_of(error: &Error) -> Self {
+        let refusal = error.diagnostic().and_then(|diagnostic| diagnostic.refusal.clone());
+        refusal.map_or_else(|| Self::Stopped(CollectionStop::from_error(error)), Self::Refused)
+    }
+
+    fn message(&self) -> crate::i18n::Message {
+        let reason = match self {
+            Self::Stopped(stopped) => stopped.message(),
+            Self::Refused(refusal) => refusal.message(),
+        };
+        crate::i18n::Message::paragraph(vec![crate::message!("collection.unread_blockers"), reason])
+    }
+}
+
 #[derive(Serialize, Deserialize, TS, Clone, Debug, PartialEq, Eq, crate::EngineOwners)]
 #[engine_owners(api = crate)]
 pub struct StateSourceCoverage {
@@ -924,7 +950,7 @@ pub struct StateSourceCoverage {
     /// Set when sessions wait for a lock and the read that asks for whom ended early. The other rows are complete.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     #[ts(optional)]
-    pub unread_blockers: Option<CollectionStop>,
+    pub unread_blockers: Option<UnreadBlockers>,
 }
 impl StateSourceCoverage {
     /// What the source did deliver stays.
@@ -945,8 +971,8 @@ impl StateSourceCoverage {
     }
 
     /// Every session is there, only whom those that wait for a lock wait for isn't.
-    pub fn with_unread_blockers(mut self, stopped: Option<CollectionStop>) -> Self {
-        self.unread_blockers = stopped;
+    pub fn with_unread_blockers(mut self, unread: Option<UnreadBlockers>) -> Self {
+        self.unread_blockers = unread;
         self
     }
 
@@ -1006,9 +1032,7 @@ impl StateSourceCoverage {
         let log = self.unread_log.as_ref().map(|log| log.message(&self.source));
         let refused = self.refused.as_ref().map(RefusedAnswer::message);
         let waits = self.unread_lock_waits.as_ref().map(UnreadLockWaits::message);
-        let blockers = self.unread_blockers.map(|stopped| {
-            crate::i18n::Message::paragraph(vec![crate::message!("collection.unread_blockers"), stopped.message()])
-        });
+        let blockers = self.unread_blockers.as_ref().map(UnreadBlockers::message);
         let unplaced = self.unplaced.as_ref().map(UnplacedAnswer::message);
         let placed = self.unplaced.as_ref().is_none_or(|answer| answer.right.is_none());
         // Rows of an unknown server already say which right would show it.
@@ -1462,14 +1486,19 @@ mod tests {
     #[test]
     fn sessions_stay_complete_when_only_their_blockers_were_not_read() {
         let poll = StateSourceCoverage::collected("sessions".into(), 3);
-        let unread = poll.clone().with_unread_blockers(Some(CollectionStop::TimedOut));
+        let late = UnreadBlockers::because_of(&CollectionStop::TimedOut.error());
+        let unread = poll.clone().with_unread_blockers(Some(late.clone()));
         assert!(unread.is_valid() && unread.fully_observed());
         let outcome = read_outcome(&unread, 3, true).unwrap();
         assert_eq!(outcome.state, SourceState::Collected);
-        let words = "Some sessions wait for a lock, and whom they wait for wasn't read.";
+        let words = "If a session waits for a lock, it isn't known for whom, because that wasn't read.";
         assert_eq!(outcome.reason_text().unwrap(), format!("{words} {}", CollectionStop::TimedOut.message().render()));
+        let right = crate::error::DeclaredRight::everywhere("SEE LOCKS");
+        let refused = UnreadBlockers::because_of(&SourceRefusal::missing_right(&[right]).into_error());
+        let named = poll.clone().with_unread_blockers(Some(refused)).missing_rows_message().unwrap().render();
+        assert!(named.starts_with(words) && named.contains("the right SEE LOCKS"), "{named}");
         let nobody = StateSourceCoverage::collected("sessions".into(), 0);
-        assert!(!nobody.with_unread_blockers(Some(CollectionStop::TimedOut)).is_valid(), "nobody was there to wait");
+        assert!(!nobody.with_unread_blockers(Some(late)).is_valid(), "nobody was there to wait");
         assert!(serde_json::to_value(poll).unwrap().get("unread_blockers").is_none());
     }
 

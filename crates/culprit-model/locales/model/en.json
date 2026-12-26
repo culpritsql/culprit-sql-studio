@@ -29,7 +29,7 @@
   "collection.unplaced.product": "On {product}, the server didn't return a usable {missing}.",
   "collection.unplaced.product_permission": "On {product}, the server didn't return a usable {missing}. A login with {permission} can see it.",
   "collection.unplaced.value": "The server didn't return a usable {missing}.",
-  "collection.unread_blockers": "Some sessions wait for a lock, and whom they wait for wasn't read.",
+  "collection.unread_blockers": "If a session waits for a lock, it isn't known for whom, because that wasn't read.",
   "collection.unread_count": "{rows, plural, one {# row of {source} had a number in {column} that can't be a count, so it's shown without it.} other {# rows of {source} had a number in {column} that can't be a count, so they're shown without it.}}",
   "collection.unread_lock_waits": "The start of the lock waits wasn't read. This server can hold {possible} locks, and one read may go through at most {limit} of them, so that it doesn't hold up other sessions.",
   "collection.unread_log.before": "{source} was read back to {time}. Older entries were left out.",
