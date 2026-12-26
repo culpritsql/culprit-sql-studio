@@ -106,7 +106,7 @@ async fn original_gold_incident_replays_through_existing_manifest_proof_and_whol
         assert_eq!(header.input_read_complete, !partial);
         let TelemetryRecord::DerivedIncident(row) = &capture.records()[0].row().record else { panic!() };
         assert_eq!(row.case.status, DerivedAttributionStatus::Unestablished);
-        assert!(row.claimed().is_empty());
+        assert!(row.case.claims.is_empty());
         assert_eq!(capture.metrics().recovery_objects, 0, "retained Gold DTOs do not read substitute native payloads");
         assert!(!serde_json::to_string(&capture.records()[0].row()).unwrap().contains("private-gold-canary"));
         let mut request = request();
