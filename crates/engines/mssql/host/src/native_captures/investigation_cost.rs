@@ -4,7 +4,7 @@
 
 use super::*;
 use culprit_core::{
-    facts::{EngineFact, MssqlFact, mssql as binding},
+    facts::{EngineFact, mssql as binding},
     telemetry::MssqlDiagnosticFocus,
 };
 use culprit_model::{
