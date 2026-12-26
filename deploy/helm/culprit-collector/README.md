@@ -13,9 +13,9 @@ docker run --rm ghcr.io/culpritsql/culprit-collector:v0.7.3 \
   collect schema --store adx --format json > adx-schema.json
 ```
 
-Apply the generated table and helper DDL to an ADX or ClickHouse database that has no Culprit tables yet. If a collector
-older than 0.7.2 already writes to it, two tables need a new column first. See
-[Move a collector to 0.7.2](../../../docs/collector.md#move-a-collector-to-072).
+Apply the generated table and helper DDL to an ADX or ClickHouse database that has no Culprit tables yet. If an older
+collector already writes to it, let it deliver everything and then change its tables. See
+[Move a collector to 0.7.4](../../../docs/collector.md#move-a-collector-to-074).
 
 ### 2. Create `values.yaml` (Azure AKS Workload Identity + ADX example)
 

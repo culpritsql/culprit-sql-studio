@@ -1,5 +1,5 @@
 use super::{DeploymentAssets, TableLayout};
-use crate::catalog::SchemaCatalog;
+use crate::{catalog::SchemaCatalog, schema::Schema};
 
 #[path = "../../../../../tests/support/telemetry_store/deployment.rs"]
 mod shared;
@@ -46,4 +46,32 @@ fn physical_storage_and_canonical_views_share_one_complete_contract() {
             .script()
             .contains("ENGINE = ReplicatedMergeTree")
     );
+}
+
+/// An operator runs these lines by hand. The collector sends nothing while a column is missing or has another type.
+#[test]
+fn the_guide_changes_the_tables_to_what_they_declare() {
+    const TITLE: &str = "\n### Move a collector to 0.7.4\n";
+    let guide = include_str!("../../../../../docs/collector.md");
+    assert_eq!(guide.matches(TITLE).count(), 1, "two sections can contradict each other");
+    let (_, section) = guide.split_once(TITLE).unwrap();
+    let (section, _) = section.split_once("\n### ").unwrap();
+    let catalog = SchemaCatalog::new().unwrap();
+    let statements: Vec<_> = section.split("ALTER TABLE ").skip(1).collect();
+    assert!(!statements.is_empty());
+    for statement in statements {
+        let (statement, _) = statement.split_once(';').unwrap();
+        let (table, changes) = statement.split_once(char::is_whitespace).unwrap();
+        let declared = catalog.tables().find(|schema| schema.table() == table).expect(table).columns();
+        let find = |name: &&str| declared.iter().find(|column| column.name == **name);
+        for change in changes.split(',') {
+            match change.split_whitespace().collect::<Vec<_>>().as_slice() {
+                ["ADD", "COLUMN", "IF", "NOT", "EXISTS", name, kind] | ["MODIFY", "COLUMN", name, kind] => {
+                    assert_eq!(find(name).map(Schema::column_type).as_deref(), Some(*kind), "{table}.{name}");
+                }
+                ["DROP", "COLUMN", "IF", "EXISTS", name] => assert!(find(name).is_none(), "{table}.{name} is in use"),
+                _ => panic!("{change}"),
+            }
+        }
+    }
 }

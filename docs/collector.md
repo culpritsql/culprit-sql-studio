@@ -3962,7 +3962,8 @@ directory ends with an error that names the file, its format and this page, and 
    `culprit_collector_outbox_pending_captures` and `culprit_collector_undelivered_ranges`. Quarantined captures and
    ranges are never sent by themselves. `culprit collect outbox status` lists the captures with their reason.
 2. **Stop it,** and verify that none of its reads still runs on a database server.
-3. **Update the functions of the warehouse** with the commands below. No table has changed since 0.7.2.
+3. **Update the warehouse** as described below. Four tables have changed. Do it only when every collector that writes to
+   this warehouse has drained its delivery, because the old version can't deliver any more after it.
 4. **Choose an unused `persistence.generation` and an unused recovery prefix.** Keep the old ones for now: they may be
    the only copy of what wasn't delivered.
 5. **Start 0.7.4** in the two steps of the [chart setup instructions](../deploy/helm/culprit-collector/README.md). Keep
@@ -3972,14 +3973,27 @@ directory ends with an error that names the file, its format and this page, and 
 
 **What is lost if you don't drain:** the new version reads neither the old state directory nor the old prefix. So
 captures that only the old directory has never reach the archive, and those that only the old archive has never reach the
-warehouse. As long as both still exist, the old version can deliver them later: start it with `--delivery-only` on the
-old values, after you have stopped the new one.
+warehouse. The old version can still deliver them as long as both exist and the warehouse isn't updated yet. After the
+update it can't: in ClickHouse it finds a column of another type and sends nothing. In ADX its incidents and findings
+arrive without the columns that 0.7.4 no longer writes, so they never match the archive and are quarantined.
 
 With or without draining, the new version doesn't know which incidents were open. One that still goes on starts as a new
 incident.
 
-The functions show the results of one rules version, the one of the version that printed them. Until you replace them,
-they show nothing of 0.7.4 as current. In ADX, run the result as a database admin:
+#### Update the warehouse for 0.7.4
+
+`CulpritIncidentsV1` and `CulpritFindingsV1` have new columns: who took part, who is responsible, how sure that is and
+what it cost. `CulpritQueryRuntimeV1` has a new one that says whether somebody forced the plan. In `CulpritQueryWaitsV1`
+the total can now be missing, and ClickHouse needs another column type for that. The collector never changes the
+warehouse. Until everything is there it sends nothing, and `/ready` names what is missing as `columns-missing`. Delivery
+goes on by itself once it is there.
+
+The printed functions and views change as well. They return only rows that were written with the tables of the version
+that printed them. Until you replace them, they show nothing of 0.7.4. Afterwards they show nothing older, so read older
+rows from the tables themselves.
+
+In ADX, turn the printed commands into an upgrade, and run the result as a database admin. It adds the columns, and
+replaces the ingestion mappings and the functions:
 
 ```sh
 docker run --rm ghcr.io/culpritsql/culprit-collector:v0.7.4 collect schema --store adx --format json |
@@ -3988,64 +4002,7 @@ docker run --rm ghcr.io/culpritsql/culprit-collector:v0.7.4 collect schema --sto
     | sub("^\\.create "; ".create-or-alter ")] | join("\n\n"))' > adx-upgrade.kql
 ```
 
-In ClickHouse, replace the views:
-
-```sh
-docker run --rm ghcr.io/culpritsql/culprit-collector:v0.7.4 collect schema --store clickhouse --format json |
-  jq -r '.commands[] | sub("^CREATE VIEW IF NOT EXISTS"; "CREATE OR REPLACE VIEW") + ";\n"' > clickhouse-upgrade.sql
-```
-
-From a version before 0.7.2, add the two columns of the next section as well.
-
-### Move a collector to 0.7.2
-
-Version 0.7.2 can't open the outbox, the journals or the recovery prefix of 0.7.1. Drain delivery, stop the old
-collector and verify that its source work has stopped. Then follow the
-[chart setup instructions](../deploy/helm/culprit-collector/README.md) with an unused `persistence.generation` and a
-fresh recovery prefix. Keep both values unchanged on later restarts.
-
-**Update the warehouse before the first start.** Two tables have a new column: `Purpose` in
-`CulpritCollectorConnectionsV1` and `DatabaseIdentified` in `CulpritPublishedRangesV1`. The collector never changes the
-warehouse. Without them it sends nothing, and `/ready` names them as `columns-missing`. Delivery goes on by itself once
-they are there.
-
-`collect schema --store adx` prints commands for an empty database. For an existing one, turn them into commands that add
-what is missing, and run the result as a database admin:
-
-```sh
-docker run --rm ghcr.io/culpritsql/culprit-collector:v0.7.3 collect schema --store adx --format json |
-  jq -r '".execute database script with (ContinueOnErrors=false) <|\n" + ([.commands[]
-    | sub("^\\.create table (?<name>\\w+) \\("; ".create-merge table \(.name) (")
-    | sub("^\\.create "; ".create-or-alter ")] | join("\n\n"))' > adx-upgrade.kql
-```
-
-Existing rows stay, and the new columns are empty in them. The ingestion mappings belong to the change, and the collector
-can't see whether they are up to date: a row that ADX accepts without its new column never matches the archive, so its
-range is quarantined. The generated functions
-return only rows that were written with the current tables. Read older rows from the tables themselves.
-
-ClickHouse needs both columns too. The printed `CREATE TABLE IF NOT EXISTS` leaves an existing table as it is, so add them
-yourself, and replace the views:
-
-```sh
-echo 'ALTER TABLE CulpritCollectorConnectionsV1 ADD COLUMN IF NOT EXISTS Purpose String;
-ALTER TABLE CulpritPublishedRangesV1 ADD COLUMN IF NOT EXISTS DatabaseIdentified Nullable(Bool);' > clickhouse-upgrade.sql
-docker run --rm ghcr.io/culpritsql/culprit-collector:v0.7.3 collect schema --store clickhouse --format json |
-  jq -r '.commands[] | sub("^CREATE VIEW IF NOT EXISTS"; "CREATE OR REPLACE VIEW") + ";\n"' >> clickhouse-upgrade.sql
-```
-
-### Move a collector to 0.7.4
-
-Drain delivery and set up the collector again as for 0.7.2, with an unused `persistence.generation` and a fresh recovery
-prefix.
-
-**Update the warehouse before the first start.** `CulpritIncidentsV1` and `CulpritFindingsV1` have new columns: who took
-part, who is responsible, how sure that is and what it cost. `CulpritQueryRuntimeV1` has a new one that says whether
-somebody forced the plan. Without them the collector sends nothing, and `/ready` names them as `columns-missing`.
-
-For ADX, turn the printed commands into an upgrade as described for 0.7.2.
-
-For ClickHouse, add the columns and replace the views:
+In ClickHouse, change the tables and replace the views:
 
 ```sh
 cat > clickhouse-upgrade.sql <<'SQL'
@@ -4090,31 +4047,36 @@ ALTER TABLE CulpritFindingsV1
     ADD COLUMN IF NOT EXISTS ResponsibleParts String;
 ALTER TABLE CulpritQueryRuntimeV1
     ADD COLUMN IF NOT EXISTS IsForced Nullable(Bool);
+ALTER TABLE CulpritQueryWaitsV1
+    MODIFY COLUMN TotalWait Nullable(String);
 SQL
 docker run --rm ghcr.io/culpritsql/culprit-collector:v0.7.4 collect schema --store clickhouse --format json |
   jq -r '.commands[] | sub("^CREATE VIEW IF NOT EXISTS"; "CREATE OR REPLACE VIEW") + ";\n"' >> clickhouse-upgrade.sql
 ```
 
-Then generate the [query helpers](warehouse-queries.md) again and install them: `PilotAnswers` is new, and the others
-return the new columns. `PilotNewIncidents` and `PilotRecordedIncidentAlertsDuring` also return `SeenFrom`, so an alert
-can say since when an incident goes on.
+From a version before 0.7.2, ClickHouse also needs the two columns of the next section. In ADX the commands above add them.
 
-To see that everything is there, ask for the new columns. In ADX:
+To see that every table has changed, ask for one column of each. In ADX, this returns three rows:
 
 ```kusto
-CulpritIncidentsV1 | getschema | where ColumnName in ("CaseId", "Participants", "ResponsibleParts", "Sql", "Claims")
-CulpritFindingsV1 | getschema | where ColumnName in ("CaseId", "Participants", "ResponsibleParts", "Sql", "Claims")
+union (CulpritIncidentsV1 | getschema | extend Table="CulpritIncidentsV1"),
+      (CulpritFindingsV1 | getschema | extend Table="CulpritFindingsV1"),
+      (CulpritQueryRuntimeV1 | getschema | extend Table="CulpritQueryRuntimeV1")
+| where ColumnName in ("ResponsibleParts", "IsForced")
+| project Table, ColumnName, ColumnType
 ```
 
-In ClickHouse:
+In ClickHouse, this returns four rows, and the type of `TotalWait` is `Nullable(String)`:
 
 ```sql
 SELECT table, name, type FROM system.columns
-WHERE database=currentDatabase() AND table IN ('CulpritIncidentsV1','CulpritFindingsV1')
-    AND name IN ('CaseId','Participants','ResponsibleParts','Sql','Claims');
+WHERE database=currentDatabase() AND (table, name) IN (('CulpritIncidentsV1','ResponsibleParts'),
+    ('CulpritFindingsV1','ResponsibleParts'), ('CulpritQueryRuntimeV1','IsForced'), ('CulpritQueryWaitsV1','TotalWait'));
 ```
 
-Each table has to return five names.
+Then generate the [query helpers](warehouse-queries.md) again and install them: `PilotAnswers` is new, and the others
+return the new columns. `PilotNewIncidents` and `PilotRecordedIncidentAlertsDuring` also return `SeenFrom`, so an alert
+can say since when an incident goes on.
 
 To see that the new query helpers are installed, ask for the new column of an alert. The label can be any text. In ADX,
 this returns one row:
@@ -4146,6 +4108,43 @@ In ClickHouse:
 ALTER TABLE CulpritIncidentsV1 DROP COLUMN IF EXISTS AffectedQueries, DROP COLUMN IF EXISTS CulpritQueries,
     DROP COLUMN IF EXISTS CandidateQueries, DROP COLUMN IF EXISTS Mechanism, DROP COLUMN IF EXISTS Caller;
 ALTER TABLE CulpritFindingsV1 DROP COLUMN IF EXISTS OriginalQuery, DROP COLUMN IF EXISTS EstablishedCause;
+```
+
+### Move a collector to 0.7.2
+
+Version 0.7.2 can't open the outbox, the journals or the recovery prefix of 0.7.1. Drain delivery, stop the old
+collector and verify that its source work has stopped. Then follow the
+[chart setup instructions](../deploy/helm/culprit-collector/README.md) with an unused `persistence.generation` and a
+fresh recovery prefix. Keep both values unchanged on later restarts.
+
+**Update the warehouse before the first start.** Two tables have a new column: `Purpose` in
+`CulpritCollectorConnectionsV1` and `DatabaseIdentified` in `CulpritPublishedRangesV1`. The collector never changes the
+warehouse. Without them it sends nothing, and `/ready` names them as `columns-missing`. Delivery goes on by itself once
+they are there.
+
+`collect schema --store adx` prints commands for an empty database. For an existing one, turn them into commands that add
+what is missing, and run the result as a database admin:
+
+```sh
+docker run --rm ghcr.io/culpritsql/culprit-collector:v0.7.3 collect schema --store adx --format json |
+  jq -r '".execute database script with (ContinueOnErrors=false) <|\n" + ([.commands[]
+    | sub("^\\.create table (?<name>\\w+) \\("; ".create-merge table \(.name) (")
+    | sub("^\\.create "; ".create-or-alter ")] | join("\n\n"))' > adx-upgrade.kql
+```
+
+Existing rows stay, and the new columns are empty in them. The ingestion mappings belong to the change, and the collector
+can't see whether they are up to date: a row that ADX accepts without its new column never matches the archive, so its
+range is quarantined. The generated functions
+return only rows that were written with the current tables. Read older rows from the tables themselves.
+
+ClickHouse needs both columns too. The printed `CREATE TABLE IF NOT EXISTS` leaves an existing table as it is, so add them
+yourself, and replace the views:
+
+```sh
+echo 'ALTER TABLE CulpritCollectorConnectionsV1 ADD COLUMN IF NOT EXISTS Purpose String;
+ALTER TABLE CulpritPublishedRangesV1 ADD COLUMN IF NOT EXISTS DatabaseIdentified Nullable(Bool);' > clickhouse-upgrade.sql
+docker run --rm ghcr.io/culpritsql/culprit-collector:v0.7.3 collect schema --store clickhouse --format json |
+  jq -r '.commands[] | sub("^CREATE VIEW IF NOT EXISTS"; "CREATE OR REPLACE VIEW") + ";\n"' >> clickhouse-upgrade.sql
 ```
 
 ### Check the image and the chart

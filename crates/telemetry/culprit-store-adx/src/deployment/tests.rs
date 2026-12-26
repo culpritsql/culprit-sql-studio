@@ -57,3 +57,18 @@ fn empty_set_heads_and_revision_rules_are_deliberate_per_family_and_never_use_ar
     assert!(!script.contains("arg_max"));
     // These are contract structure checks. Functional Kusto execution is a separate emulator integration gate.
 }
+
+#[test]
+fn the_guide_drops_only_columns_that_no_table_declares() {
+    let guide = include_str!("../../../../../docs/collector.md");
+    let catalog = SchemaCatalog::new().unwrap();
+    let commands: Vec<_> = guide.lines().filter_map(|line| line.strip_prefix(".drop table ")).collect();
+    assert!(!commands.is_empty());
+    for command in commands {
+        let (table, columns) = command.split_once(" columns (").unwrap();
+        let declared = catalog.tables().find(|schema| schema.table() == table).expect(table).columns();
+        for name in columns.trim_end_matches(')').split(", ") {
+            assert!(declared.iter().all(|column| column.name != name), "{table}.{name} is in use");
+        }
+    }
+}
