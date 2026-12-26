@@ -163,6 +163,7 @@ impl Synthesizer for JobChangeAnalysis {
             replay_captures_in(input.primary(), &context, SynthesisCapture::verified_original, |originals| {
                 let request = SynthesisRequest {
                     originals,
+                    refused: input.refused(),
                     recorded_at: input.recorded_at(),
                     display: input.display(),
                     context_issues: input.derived_context_issues(),
