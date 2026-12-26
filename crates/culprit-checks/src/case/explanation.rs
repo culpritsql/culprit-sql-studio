@@ -13,6 +13,8 @@ pub struct CaseExplanation {
     pub(super) case: Case,
     /// The words of the answer before this one, if nobody can read a part of what it had any more.
     pub(super) earlier: Option<IncidentExplanation>,
+    /// What it said about its beginning, if that was a later poll.
+    pub(super) began_later: Option<Message>,
 }
 
 /// The finished answer. An engine can't make one, so none can claim how much is known.
@@ -86,7 +88,7 @@ impl CaseExplanation {
 
     /// `rule` is what the signal of this incident declared.
     pub fn judge(self, rule: Responsibility) -> JudgedExplanation {
-        let Self { words: mut explanation, case, earlier } = self;
+        let Self { words: mut explanation, case, earlier, began_later: _ } = self;
         let JudgedCase { participants, verdict, limitations, confirmed_by } = case.judge(rule);
         let doubts = std::mem::take(&mut explanation.doubts);
         doubts::settle(&mut explanation, &doubts, &confirmed_by);

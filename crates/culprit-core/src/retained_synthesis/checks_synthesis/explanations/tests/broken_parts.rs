@@ -1,19 +1,21 @@
 //! One capture of an incident can't be used, and all the others can.
 use super::{
     super::{
-        super::incidents::tests::{hour, text, versions},
+        super::incidents::tests::{answered, hour, later, saved, text, versions},
         IncidentExplanations,
     },
     blocking::{activity, idle_transaction, opened, poll_at},
 };
+use crate::evidence::NativeProjection;
 use crate::retained_synthesis::EarlierAnalyses;
 use crate::telemetry::{DiagnosticEpisode, DiagnosticOriginalCondition, DiagnosticReport, DiagnosticSignal};
-use culprit_checks::case::CasePart;
+use culprit_checks::case::{CasePart, JudgedExplanation};
 use culprit_model::{
-    derived_diagnosis::DerivedParticipantRole, error_detail::DeliveryProblem, ledger::EarlierPages, message,
+    derived_diagnosis::DerivedParticipantRole, error_detail::DeliveryProblem, i18n::MessageValue, ledger::EarlierPages,
+    message,
 };
 use culprit_protocol::{
-    ActivityCondition, DiagnosticEvidenceRef, DiagnosticRecoveryProof,
+    ActivityBlockingStatus, ActivityCondition, DiagnosticEvidenceRef, DiagnosticRecoveryProof,
     derived_diagnosis::participants::DerivedParticipant, diagnostic_revision::KeptAnswer,
 };
 
@@ -109,6 +111,66 @@ async fn a_capture_that_can_not_be_used_costs_only_the_part_that_rests_on_it() {
         seen += 1;
     }
     assert_eq!(seen, 8);
+}
+
+const FIVE_MINUTES_LATER: &str = "2020-01-01T12:05:00.000100000Z";
+
+/// Whoever is at the end of the wait, and whether the answer says that it begins with the poll five minutes later.
+fn heads_and_a_later_beginning(answer: &JudgedExplanation) -> (Vec<&str>, bool) {
+    let heads = answer.explanation.participants.entries.iter();
+    let heads = heads.filter(|one| one.is(DerivedParticipantRole::HeadBlocker)).map(DerivedParticipant::id);
+    let at = MessageValue::Timestamp(FIVE_MINUTES_LATER.into());
+    (heads.collect(), answer.explanation.limitations.contains(&message!("view.case.limit.begins_later", at = at)))
+}
+
+/// Whether the first poll can be used decides with which one an answer begins, and never whom it names. Whoever holds up
+/// the request five minutes later needn't be the one who did it first.
+#[tokio::test]
+async fn an_answer_begins_with_a_later_poll_only_if_nobody_can_use_the_first_one() {
+    let first = poll_at(None, false, |row| {
+        if let Some(wait) = &mut row.wait {
+            wait.owners.clear();
+            row.blocking_status = ActivityBlockingStatus::Unknown;
+        }
+    });
+    let second = poll_at(Some((2, FIVE_MINUTES_LATER)), false, |_| {});
+    let third = poll_at(Some((3, "2020-01-01T12:20:00.000100000Z")), false, |_| {});
+    let polls = [first.await, second.await, third.await];
+    let [first, second, third] = polls.each_ref().map(|poll| poll.verified_original().unwrap());
+    let mut episode = opened(&first, 0, activity(ActivityCondition::Blocked));
+    episode.latest = second.reference(0).unwrap();
+    let roster = culprit_portable_roster::builtin_roster();
+    let is_from = |answer: &JudgedExplanation, poll: &NativeProjection<'_>| {
+        answer.explanation.participants.evidence().all(|seen| seen.capture == *poll.capture())
+    };
+
+    // It was read, and it says only who waited. That stands, and the later poll says how long the wait went on.
+    let (both, only_later) = ([&first, &second], [&second]);
+    let (whole, refused) = IncidentExplanations::new(&both).from_what_is_usable(&episode, &roster).unwrap();
+    assert!(refused.is_empty(), "{refused:?}");
+    assert_eq!(heads_and_a_later_beginning(&whole), (vec![], false));
+    assert!(!whole.explanation.participants.entries.is_empty() && is_from(&whole, &first));
+
+    // It is damaged, or nobody has it.
+    let damaged = [(first.capture().clone(), DeliveryProblem::Integrity.error())].into();
+    let damaged = IncidentExplanations::new(&both).refusing(damaged);
+    for (explanations, reasons) in [(damaged, 1), (IncidentExplanations::new(&only_later), 0)] {
+        let (said, refused) = explanations.from_what_is_usable(&episode, &roster).unwrap();
+        assert_eq!(refused.len(), reasons);
+        assert_eq!(heads_and_a_later_beginning(&said), (vec!["64"], true));
+        assert!(refused.iter().all(|why| said.explanation.limitations.contains(&CasePart::Opening.missing(why))));
+        assert!(is_from(&said, &second));
+    }
+
+    // The next version of the incident has only its last poll. It begins like the answer before it.
+    let begun_later = answered(&[&second], &episode, &Default::default());
+    let mut next = later(&episode);
+    next.latest = third.reference(0).unwrap();
+    for (before, expected, poll) in [(whole, (vec![], false), &first), (begun_later, (vec!["64"], true), &second)] {
+        let answer = answered(&[&third], &next, &saved(before, &episode));
+        assert_eq!(heads_and_a_later_beginning(&answer), expected);
+        assert!(is_from(&answer, poll));
+    }
 }
 
 /// The incident is found by the hour that showed it last. Without that one it has none, and everything else stays.

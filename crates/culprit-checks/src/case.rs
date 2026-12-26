@@ -25,6 +25,7 @@ use culprit_protocol::{
 };
 
 mod attribution;
+mod beginning;
 mod disputes;
 mod doubts;
 mod earlier;

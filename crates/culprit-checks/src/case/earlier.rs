@@ -1,5 +1,5 @@
 //! What an incident's answer takes over from the one before it. An original that the earlier one read can be gone by now.
-use super::{Before, CaseExplanation};
+use super::{Before, CaseExplanation, beginning};
 use culprit_model::{CaptureIdentity, Result, i18n::Message, message};
 use culprit_protocol::derived_diagnosis::{
     DerivedImpact, explanation::IncidentExplanation, participants::DerivedParticipants,
@@ -20,6 +20,7 @@ impl CaseExplanation {
             next.case.merge(refused.iter().fold(participants, DerivedParticipants::without_capture))?;
             return Ok(next);
         }
+        next.began_later = beginning::said_later(&earlier);
         next.case.before = Some(Before {
             omitted_entries: std::mem::take(&mut participants.omitted_entries),
             omitted_edges: std::mem::take(&mut participants.omitted_edges),

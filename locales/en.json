@@ -11470,6 +11470,7 @@
   "view.case.impact.share": "From {from} until {until}, the statement had {share} {of} ({own} of {whole}).",
   "view.case.impact.unread": "{n, plural, one {One row has} other {{count} rows have}} no usable number for this. So the whole is at least this much, and the share can be smaller.",
   "view.case.impact.waited": "At {at}, {least, select, yes {at least } other {}}{n, plural, one {{count} request} other {{count} requests}} waited.",
+  "view.case.limit.begins_later": "This answer begins with what was seen at {at}, because nobody can use what was seen when the incident began. Whoever was responsible then can be somebody else.",
   "view.case.limit.deadlock_unseen": "The server ended this statement to resolve a deadlock. Neither its log nor another incident from the minute before the last failure shows who else was in it.",
   "view.case.limit.failed_without_error": "The query history only counts the runs that failed. It doesn't have their errors, so nobody can tell from it whether they waited too long for a lock that somebody else held.",
   "view.case.limit.lock_holder_unseen": "The server says that this statement didn't get a lock in time. Culprit has no incident from the minute before the last failure that shows who held that lock.",

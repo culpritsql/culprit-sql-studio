@@ -344,9 +344,17 @@ impl<'a> IncidentExplanations<'a> {
         let texts = answer.part(CasePart::ChainAnswer, texts)?.flatten();
         let mut hit_most_often = None;
         let opening = self.opening(episode, roster, (&answers, texts));
-        if let Some((opening, sentence)) = answer.part(CasePart::Opening, opening)? {
-            answer.add(CasePart::Opening, Ok(Some(opening)))?;
-            hit_most_often = sentence;
+        let mut begins_with = episode.opened_in();
+        match answer.part(CasePart::Opening, opening)?.unwrap_or(Opening::Gone) {
+            Opening::Read(said, sentence) => {
+                answer.add(CasePart::Opening, Ok(Some(*said)))?;
+                hit_most_often = sentence;
+            }
+            Opening::Gone => {
+                if let Some((poll, sentence)) = self.begin_later(episode, roster, &answers, &mut answer)? {
+                    (begins_with, hit_most_often) = (poll, sentence);
+                }
+            }
         }
         let definitions = episode.report.as_ref().map(|report| self.definitions(report)).transpose();
         let definitions = answer.part(CasePart::StatementText, definitions)?.flatten().flatten();
@@ -417,7 +425,7 @@ impl<'a> IncidentExplanations<'a> {
         if let Some(history) = &history {
             answer.case.improve(|participants| history.improve(participants));
         }
-        for poll in episode.peak.iter().chain([&episode.latest]).filter(|poll| *poll != episode.opened_in()) {
+        for poll in later_polls(episode).filter(|poll| *poll != begins_with) {
             let seen = answer.part(CasePart::SeenLater, self.seen_later(episode, poll, roster))?.flatten();
             seen.iter().for_each(|seen| answer.case.seen_later(seen));
         }
@@ -459,36 +467,65 @@ impl<'a> IncidentExplanations<'a> {
     }
 
     /// What was there when the incident opened, also if every later question found nothing: everybody whom the poll saw,
-    /// or the statement that was measured. The sentence says whom a wait for the same thing hit most often.
-    fn opening(
-        &self,
-        episode: &DiagnosticEpisode,
-        roster: &Roster,
-        texts: Texts<'_, '_>,
-    ) -> Result<(Explanation, Option<Message>)> {
-        let mut opening = Explanation::default();
-        let mut hit_most_often = None;
-        if let Some(poll) = self.taking_part(episode, episode.opened_in(), roster, texts)? {
-            opening.participants = poll.participants;
-            poll.lacks.into_iter().for_each(|sentence| opening.add_limitation(sentence));
-            hit_most_often = poll.hit_most_often;
-        } else if episode.signal.heavy_statement().is_none()
+    /// or the statement that was measured.
+    fn opening(&self, episode: &DiagnosticEpisode, roster: &Roster, texts: Texts<'_, '_>) -> Result<Opening> {
+        let otherwise = match self.taking_part(episode, episode.opened_in(), roster, texts)? {
+            PollSaid::Saw(poll) => {
+                let (said, sentence) = poll.into_explanation();
+                return Ok(Opening::Read(said, sentence));
+            }
+            PollSaid::NoRequest => Opening::Read(Box::default(), None),
+            PollSaid::Gone => Opening::Gone,
+        };
+        if episode.signal.heavy_statement().is_none()
             // Its report has the whole hour, and names it with all its queries.
             && let Some(measured) = queries::of_incident(&self.originals, episode)?
         {
+            let mut opening = Box::<Explanation>::default();
             opening.participants.add(measured)?;
+            return Ok(Opening::Read(opening, None));
         }
-        Ok((opening, hit_most_often))
+        Ok(otherwise)
     }
 
-    /// Everybody whom a later poll of the incident saw. `None` if it is gone, or if it is about another request.
+    /// Nobody can use the poll that opened this incident. If the answer before this one doesn't have its beginning either,
+    /// the first later poll that can be used takes that place, and the answer says so. That poll comes back, with the
+    /// sentence about whom a wait for the same thing hit most often.
+    fn begin_later<'e>(
+        &self,
+        episode: &'e DiagnosticEpisode,
+        roster: &Roster,
+        answers: &[ChainRead<'_, ActivityObservation>],
+        answer: &mut Answer,
+    ) -> Result<Option<(&'e DiagnosticEvidenceRef, Option<Message>)>> {
+        if answer.case.begins_as_before(&episode.opened_in().capture_ref()) {
+            return Ok(None);
+        }
+        for poll in later_polls(episode) {
+            let texts = or_nothing(self.chain_read(episode.earlier_texts.as_ref()))?;
+            let seen = self.taking_part(episode, poll, roster, (answers, texts));
+            let Some(PollSaid::Saw(seen)) = answer.part(CasePart::SeenLater, seen)? else { continue };
+            let at = seen.at.clone();
+            let (said, sentence) = seen.into_explanation();
+            if answer.add(CasePart::SeenLater, Ok(Some(*said)))? {
+                answer.case.begins_later(&at);
+                return Ok(Some((poll, sentence)));
+            }
+        }
+        Ok(None)
+    }
+
+    /// Everybody whom a later poll of the incident saw. `None` if it is gone, or if it isn't about a request.
     fn seen_later(
         &self,
         episode: &DiagnosticEpisode,
         poll: &DiagnosticEvidenceRef,
         roster: &Roster,
     ) -> Result<Option<DerivedParticipants>> {
-        Ok(self.taking_part(episode, poll, roster, Texts::default())?.map(|poll| poll.participants))
+        Ok(match self.taking_part(episode, poll, roster, Texts::default())? {
+            PollSaid::Saw(seen) => Some(seen.participants),
+            PollSaid::Gone | PollSaid::NoRequest => None,
+        })
     }
 
     /// Everybody whom this poll saw. No other request can stand in for the one of the incident.
@@ -498,9 +535,11 @@ impl<'a> IncidentExplanations<'a> {
         seen_in: &DiagnosticEvidenceRef,
         roster: &Roster,
         (answers, earlier): Texts<'_, '_>,
-    ) -> Result<Option<SeenInPoll>> {
-        let Some((poll, position)) = self.originals.resolve(seen_in)? else { return Ok(None) };
-        let TelemetryRecord::Activity(actor) = &poll.records()[position].row().record else { return Ok(None) };
+    ) -> Result<PollSaid> {
+        let Some((poll, position)) = self.originals.resolve(seen_in)? else { return Ok(PollSaid::Gone) };
+        let TelemetryRecord::Activity(actor) = &poll.records()[position].row().record else {
+            return Ok(PollSaid::NoRequest);
+        };
         if episode.signal.activity_key() != Some(&actor.key) {
             return Err(locate_error!(invalid()));
         }
@@ -514,11 +553,12 @@ impl<'a> IncidentExplanations<'a> {
         let participants = culprit_checks::blocking::taking_part(&seen, &actor.key, contended, owner.spec())?;
         let of_sessions = culprit_checks::blocking::about_poll(&participants, &frame.native().coverage);
         let of_memory = culprit_checks::blocking::about_query_memory(&seen, &actor.key);
-        Ok(Some(SeenInPoll {
+        Ok(PollSaid::Saw(Box::new(SeenInPoll {
+            at: frame.native().at.clone(),
             lacks: of_sessions.into_iter().chain(of_memory).collect(),
             hit_most_often: contended.and_then(|contended| culprit_checks::blocking::hit_most_often(&seen, contended)),
             participants,
-        }))
+        })))
     }
 
     /// What this capture brought back about the sessions that a poll had named.
@@ -543,13 +583,45 @@ pub(super) fn or_nothing<T>(read: Result<Option<T>>) -> Result<Option<T>> {
     Ok(usable(read)?.unwrap_or_default())
 }
 
+/// The poll with the longest wait and the last one, if the incident didn't open with them.
+fn later_polls(episode: &DiagnosticEpisode) -> impl Iterator<Item = &DiagnosticEvidenceRef> {
+    episode.peak.iter().chain([&episode.latest]).filter(move |poll| *poll != episode.opened_in())
+}
+
+/// How an incident's answer begins. Whether that poll can be used decides it, and not whom it names.
+enum Opening {
+    /// It was read. This stands, also if it names nobody who held up the request.
+    Read(Box<Explanation>, Option<Message>),
+    /// Nobody has it any more.
+    Gone,
+}
+
+/// What became of one poll of an incident.
+enum PollSaid {
+    Saw(Box<SeenInPoll>),
+    /// It can be read, and the row isn't about a request. A measured statement for example.
+    NoRequest,
+    /// Nobody has its row any more.
+    Gone,
+}
+
 /// What one poll says about an incident.
 struct SeenInPoll {
+    at: String,
     participants: DerivedParticipants,
     /// What the server didn't show about them.
     lacks: Vec<Message>,
     /// Whom a wait for the same thing hit most often.
     hit_most_often: Option<Message>,
+}
+
+impl SeenInPoll {
+    /// What an answer that begins with this poll says, with the sentence about whom the wait hit most often.
+    fn into_explanation(self) -> (Box<Explanation>, Option<Message>) {
+        let mut said = Box::new(Explanation { participants: self.participants, ..Explanation::default() });
+        self.lacks.into_iter().for_each(|sentence| said.add_limitation(sentence));
+        (said, self.hit_most_often)
+    }
 }
 
 /// The trouble may still be there, so the answer keeps what to do about it. But nobody has seen how it went on.
