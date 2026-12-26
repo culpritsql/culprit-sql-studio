@@ -206,7 +206,7 @@ pub(super) fn answered() -> DiagnosticEpisode {
 fn the_question_about_plans_starts_from_the_answer_that_names_their_statements() {
     let handle = |byte: &str| format!("0x{}", byte.repeat(32));
     let mut waiting = memory_actor();
-    waiting.statement_identity = mssql_request_statement_identity(&handle("02"), 0, -1, 7);
+    waiting.statement_identity = mssql_request_statement_identity(&"02".repeat(32), 0, -1, 7);
     let poll = memory_frame(1, vec![waiting], true);
     let observed = observe(&poll, None);
     let (source, input, rows) = captured(focus(&observed), RequestMemoryMembership::Observed);

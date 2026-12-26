@@ -55,7 +55,7 @@ pub(in crate::collector::fleet::investigations) fn frame(
 async fn fixture() -> Harness {
     let mut fixture = super::super::request_memory::fixture().await;
     let TelemetryRecord::Activity(row) = &mut fixture.backend.activity.records[0] else { panic!() };
-    row.statement_identity = mssql_request_statement_identity(&format!("0x{}", "02".repeat(32)), 0, -1, 7);
+    row.statement_identity = mssql_request_statement_identity(&"02".repeat(32), 0, -1, 7);
     let mut plans = fixture.backend.recipe.clone();
     plans.id = "fixture.statement-definitions".into();
     plans.selector = QUESTION.selector();
