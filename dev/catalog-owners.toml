@@ -837,7 +837,6 @@ prefixes = [
   "check.config.wal_buffers.",
   "check.dead_rows.",
   "check.hot_updates.",
-  "check.invalid_index.",
   "check.jit_overhead.",
   "check.large_rows.json.",
   "check.multixact_age.",
@@ -887,13 +886,6 @@ keys = [
   "check.worker_pressure.fix.postgres",
   "check.worker_pressure.summary.idle_postgres",
   "common.bring_back.postgres",
-  "common.bring_back.postgres_incomplete",
-  "common.bring_back.postgres_incomplete_awaited",
-  "common.bring_back.postgres_incomplete_constraint",
-  "common.bring_back.postgres_incomplete_first",
-  "common.bring_back.postgres_incomplete_foreign",
-  "common.bring_back.postgres_incomplete_unnoticed",
-  "common.bring_back.postgres_incomplete_untold",
   "common.bring_back.postgres_not_concurrently",
   "common.bring_back.postgres_unseen",
   "common.new_index.postgres_partitioned",
@@ -1192,6 +1184,7 @@ prefixes = [
 ]
 keys = [
   "common.bring_back.yugabyte",
+  "common.new_index.yugabyte_partitioned",
   "common.new_index.ysql_cost",
   "common.widen_index.yugabyte",
   "engine.connection.iam_not_yugabyte",
@@ -1243,6 +1236,7 @@ keys = [
   "core.engines.yugabyte.change_setting",
   "core.engines.yugabyte.database_setting",
   "core.engines.yugabyte.deadlocks",
+  "core.engines.yugabyte.drop_index",
   "core.engines.yugabyte.limitation.generic_plans",
   "core.engines.yugabyte.limitation.nodes",
   "core.engines.yugabyte.limitation.sharding",
@@ -1329,11 +1323,20 @@ keys = [
 [owners."family.postgres-ysql"]
 fragment = "crates/engines/families/postgres-ysql/locales"
 prefixes = [
+  "check.invalid_index.",
   "view.replication.postgres.",
   "view.sql_lint.concurrent_in_tx.",
 ]
 keys = [
   "check.chatty_query.sequence.postgres",
+  "common.bring_back.incomplete",
+  "common.bring_back.incomplete_awaited",
+  "common.bring_back.incomplete_constraint",
+  "common.bring_back.incomplete_first",
+  "common.bring_back.incomplete_foreign",
+  "common.bring_back.incomplete_lost",
+  "common.bring_back.incomplete_unnoticed",
+  "common.bring_back.incomplete_untold",
   "core.blocking.advice.prevent.postgres",
   "core.engines.pg_stat_statements.missing_costs_note",
   "core.engines.postgres.session_reset",

@@ -21,8 +21,8 @@ use culprit_postgres_family_portable::{
 pub struct PartsAdvice {
     pub profile: &'static Profile,
     pub table: &'static Partitioned,
-    /// Build an index again that a failed build left behind, on a server of this version.
-    pub rebuild: fn(index: &[&str; 2], server_version: &str) -> AdviceSql,
+    /// Build an index again that a failed build left behind, on a server of this version. `None` if no version can.
+    pub rebuild: Option<fn(index: &[&str; 2], server_version: &str) -> AdviceSql>,
 }
 
 /// The column of the read, and the property of a saved index, with the missing parts.
@@ -118,8 +118,30 @@ impl PartsAdvice {
     pub fn complete(&self, change: &ExistingIndexChange<'_>) -> Option<ExistingIndexAdvice> {
         let index = Some(change.index).filter(|index| index.state == Some(IndexState::Incomplete))?;
         let missing = index.missing_parts.as_ref();
+        if let Some(lost) = missing.and_then(|missing| self.lost(index, missing)) {
+            return Some(change.restore(None, lost));
+        }
         let sql = missing.and_then(|missing| self.finish(index, missing, &change.server().version));
         Some(change.restore(sql.map(Into::into), how_to_finish(index, missing)))
+    }
+
+    /// The server drops no part of an index on its own. So one that it can't build again either takes the whole index
+    /// with it.
+    fn lost(&self, index: &IndexStat, missing: &MissingIndexParts) -> Option<String> {
+        if self.rebuild.is_some() {
+            return None;
+        }
+        let failed = missing.listed.iter().filter_map(|part| part.present.as_ref());
+        let failed: Vec<_> = failed.filter(|part| part.attached && !part.valid).map(|part| part.name.clone()).collect();
+        let sentence = || {
+            t!(
+                "common.bring_back.incomplete_lost",
+                n = failed.len(),
+                parts = format::list(&failed),
+                index = &index.name
+            )
+        };
+        (!failed.is_empty()).then(sentence)
     }
 
     /// Build the parts that the read named, and attach each of them. Writes go on meanwhile. `None` if the server would
@@ -140,7 +162,7 @@ impl PartsAdvice {
                 None => create(&mut script, part, &own.name, index.is_unique, definition),
                 Some(_) if part.awaited().is_some() => continue,
                 Some(present) if present.attached && !present.valid => {
-                    script.patiently((self.rebuild)(&full_name(own), server_version));
+                    script.patiently(self.rebuild?(&full_name(own), server_version));
                 }
                 Some(_) => {}
             }
@@ -158,42 +180,36 @@ impl PartsAdvice {
 /// what is missing, the index can be in use all the same.
 fn how_to_finish(index: &IndexStat, missing: Option<&MissingIndexParts>) -> String {
     let (name, columns) = (&index.name, format::list(&index.columns));
-    let untold = || t!("common.bring_back.postgres_incomplete_untold", index = name, columns = &columns);
+    let untold = || t!("common.bring_back.incomplete_untold", index = name, columns = &columns);
     let Some(missing) = missing else { return untold() };
     let (n, tables) = (missing.count, partitions(missing, &index.schema));
     let mut sentences = Vec::new();
     if missing.count > 0 && missing.of_a_constraint {
         sentences.push(t!(
-            "common.bring_back.postgres_incomplete_constraint",
+            "common.bring_back.incomplete_constraint",
             index = name,
             columns = columns,
             n = n,
             tables = tables
         ));
     } else if missing.count > 0 {
-        sentences.push(t!(
-            "common.bring_back.postgres_incomplete",
-            index = name,
-            columns = columns,
-            n = n,
-            tables = tables
-        ));
+        sentences.push(t!("common.bring_back.incomplete", index = name, columns = columns, n = n, tables = tables));
     } else if missing.attach_again.is_some() {
-        sentences.push(t!("common.bring_back.postgres_incomplete_unnoticed", index = name, columns = columns));
+        sentences.push(t!("common.bring_back.incomplete_unnoticed", index = name, columns = columns));
     } else if missing.foreign.is_none() {
         sentences.push(untold());
     }
     let awaited: Vec<String> = missing.listed.iter().filter_map(|part| Some(part.awaited()?.name.clone())).collect();
     if !awaited.is_empty() {
         let (n, indexes) = (awaited.len(), format::list(&awaited));
-        sentences.push(t!("common.bring_back.postgres_incomplete_awaited", n = n, indexes = indexes));
+        sentences.push(t!("common.bring_back.incomplete_awaited", n = n, indexes = indexes));
     }
     if let Some(listed) = u32::try_from(missing.listed.len()).ok().filter(|listed| *listed < missing.count) {
-        sentences.push(t!("common.bring_back.postgres_incomplete_first", n = listed));
+        sentences.push(t!("common.bring_back.incomplete_first", n = listed));
     }
     if let Some(foreign) = &missing.foreign {
         sentences.push(t!(
-            "common.bring_back.postgres_incomplete_foreign",
+            "common.bring_back.incomplete_foreign",
             table = format!("{}.{}", foreign.schema, foreign.name),
             index = name
         ));

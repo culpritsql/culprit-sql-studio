@@ -10,7 +10,8 @@ pub static PARTITIONED: Partitioned = Partitioned {
     syntax: &sql::ADVICE_SYNTAX,
     build: sql::INDEX_CONCURRENTLY,
     orders_every_key: false,
-    drop_warning: culprit_model::catalog_key!("core.engines.postgres.drop_index.partitioned"),
+    before_attaching: None,
+    drop_stops_others: Some(culprit_model::catalog_key!("core.engines.postgres.drop_index.partitioned")),
 };
 
 #[cfg(test)]

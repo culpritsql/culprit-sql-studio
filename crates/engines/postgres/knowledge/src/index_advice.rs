@@ -20,7 +20,7 @@ fn concurrent_create() -> String {
 /// What to know before somebody runs the statements that build the index of a partitioned table.
 pub const PARTITIONED_INDEX: CatalogKey<'static> = culprit_model::catalog_key!("common.new_index.postgres_partitioned");
 
-const PARTS: PartsAdvice = PartsAdvice { profile: &PROFILE, table: &PARTITIONED, rebuild };
+const PARTS: PartsAdvice = PartsAdvice { profile: &PROFILE, table: &PARTITIONED, rebuild: Some(rebuild) };
 
 pub fn modify_existing_index(change: &ExistingIndexChange<'_>) -> ExistingIndexAdvice {
     if !change.index.is_disabled {

@@ -193,7 +193,7 @@ pub(crate) static PLAN: PlanProfile = PlanProfile {
     deadlock_retry_detail: Some(family::DEADLOCK_RETRY_DETAIL),
     dialect: &Yugabyte,
     parent_advice_kinds: &[],
-    table_dialects: &[],
+    table_dialects: &[(family::PARTITIONED_TABLE_KIND, &crate::partitioned::PARTITIONED)],
     native_plan_extension: None,
     native_plan_save_label: key!("ui.plans.share.save_native"),
     native_plan_save_hint: key!("ui.plans.share.save_native_hint"),

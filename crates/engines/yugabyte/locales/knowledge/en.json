@@ -27,6 +27,7 @@
   "check.terminated_queries.unknown": "A query without an ID",
   "common.bring_back.yugabyte": "{index} has these keys, but the DocDB index is not valid yet; check backfill progress on every node before repairing a failed build, and let an active backfill finish; if it was set aside because nothing read it, the queries below now would.",
   "common.new_index.ysql_cost": "Standalone ordered YSQL indexes may start on one range tablet. Review tablet splitting, colocation and write hotspots before deploying the index.",
+  "common.new_index.yugabyte_partitioned": "The table is partitioned, so each partition gets its own part, which is then attached to the whole index. Run the statements one after the other, outside a transaction, so that others can write meanwhile. One statement for the whole index fails as soon as somebody writes to the table. Don't change the schema elsewhere in the database until all are done, because that can make a build fail, too. Review tablet splitting, colocation and write hotspots first.",
   "common.widen_index.yugabyte": "YSQL cannot add included columns to {index} in place; build a separate covering index and verify its distributed cost.",
   "engine.connection.iam_not_yugabyte": "AWS RDS IAM authentication does not apply to YugabyteDB",
   "engine.connection.yugabyte_not_azure": "YugabyteDB is not an Azure flexible-server engine",

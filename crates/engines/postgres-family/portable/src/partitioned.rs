@@ -33,8 +33,11 @@ pub struct Partitioned {
     pub build: AdviceFragment,
     /// The first key without an order would be a hash.
     pub orders_every_key: bool,
-    /// Who waits for a drop, in the words of the engine.
-    pub drop_warning: CatalogKey<'static>,
+    /// A comment before the first part is attached.
+    pub before_attaching: Option<AdviceFragment>,
+    /// What to say before a drop, where everybody who uses the table waits for it. Then no statement here waits long for
+    /// its own lock. `None` if the server lets others go on. Then a drop is the same as on any other table.
+    pub drop_stops_others: Option<CatalogKey<'static>>,
 }
 
 /// Statements to run one after the other, each in a transaction of its own.
@@ -46,11 +49,12 @@ pub struct Script<'a> {
     sql: AdviceSqlBuilder,
     begun: bool,
     gives_up: bool,
+    attaches: bool,
 }
 
 impl<'a> Script<'a> {
     pub fn new(table: &'a Partitioned) -> Self {
-        Self { table, sql: AdviceSqlBuilder::default(), begun: false, gives_up: false }
+        Self { table, sql: AdviceSqlBuilder::default(), begun: false, gives_up: false, attaches: false }
     }
 
     /// `define` writes the rest of the definition. A part can only be attached if it has the same one.
@@ -74,6 +78,11 @@ impl<'a> Script<'a> {
 
     /// Make an index a part of the one above it. Both are named with their schemas.
     pub fn attach(&mut self, above: [&str; 2], part: [&str; 2]) {
+        if !std::mem::replace(&mut self.attaches, true)
+            && let Some(comment) = self.table.before_attaching
+        {
+            self.next(true).fragment(comment);
+        }
         let syntax = self.table.syntax;
         self.next(true)
             .fragment(sql::ALTER_INDEX)
@@ -95,6 +104,7 @@ impl<'a> Script<'a> {
     }
 
     fn next(&mut self, locks: bool) -> &mut AdviceSqlBuilder {
+        let locks = locks && self.table.drop_stops_others.is_some();
         if std::mem::replace(&mut self.begun, true) {
             self.sql.fragment(sql::NEWLINE);
         }
@@ -120,10 +130,13 @@ impl Dialect for Partitioned {
 
     fn create_index_with_keys(&self, index: &NewIndex) -> Option<String> {
         let name = self.quote(index.name).ok()?;
-        let create =
-            format!("CREATE INDEX {name}{}{} ({});", sql::ON_ONLY.as_str(), index.target, index.keys.join(", "));
+        let order = if self.orders_every_key { " ASC" } else { "" };
+        let keys = index.keys.iter().map(|key| format!("{key}{order}")).collect::<Vec<_>>().join(", ");
+        let create = format!("CREATE INDEX {name}{}{} ({keys});", sql::ON_ONLY.as_str(), index.target);
         let [soon, again, rest] = [sql::GIVE_UP_SOON, sql::WAIT_AGAIN, sql::OTHER_PARTS].map(AdviceFragment::as_str);
-        Some([soon, &create, again, rest].join("\n"))
+        let lines =
+            if self.drop_stops_others.is_some() { vec![soon, &create, again, rest] } else { vec![&*create, rest] };
+        Some(lines.join("\n"))
     }
 
     fn create_index_advice(&self, index: &NewIndexSpec<'_>) -> Option<AdviceSql> {
@@ -163,7 +176,10 @@ impl Dialect for Partitioned {
         Some(incomplete.build())
     }
 
-    fn drop_index_advice(&self, schema: &str, _table: &str, index: &str) -> Option<AdviceSql> {
+    fn drop_index_advice(&self, schema: &str, table: &str, index: &str) -> Option<AdviceSql> {
+        if self.drop_stops_others.is_none() {
+            return self.ordinary.drop_index_advice(schema, table, index);
+        }
         let mut script = Script::new(self);
         script.drop([schema, index]);
         let mut drop = AdviceSql::builder();
@@ -172,7 +188,7 @@ impl Dialect for Partitioned {
     }
 
     fn drop_index_warning(&self) -> Option<CatalogKey<'static>> {
-        Some(self.drop_warning)
+        self.drop_stops_others.or_else(|| self.ordinary.drop_index_warning())
     }
 
     fn refresh_statistics_advice(&self, target: AdviceRelation<'_>) -> Option<AdviceSql> {

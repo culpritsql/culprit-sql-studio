@@ -1,6 +1,7 @@
 //! Portable YugabyteDB profile and dialect.
 
 pub mod advice_fragments;
+pub mod partitioned;
 pub mod plan;
 #[cfg(not(target_arch = "wasm32"))]
 pub mod reports;

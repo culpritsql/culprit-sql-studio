@@ -13,6 +13,7 @@ culprit_model::declare_advice_fragments! {
         FALSE => "false",
         SPLIT_INTO => " SPLIT INTO ",
         TABLETS => " TABLETS",
+        ATTACH_ONLY_VALID => "-- Attach a part only if its build ended without an error. An attached part can't be dropped or built again on its own.",
         TERMINATE_SESSION_PREFIX => "SELECT pg_catalog.pg_terminate_backend(a.pid) FROM pg_catalog.pg_stat_activity a\nWHERE a.pid = ",
         TERMINATE_SESSION_MID => " AND a.datname = pg_catalog.current_database()\n  AND a.backend_type = 'client backend' AND a.pid <> pg_catalog.pg_backend_pid()\n  AND COALESCE(a.application_name, '') <> 'culprit' AND a.backend_start = ",
         TERMINATE_SESSION_NODE => "::timestamptz\n  AND pg_catalog.replace(pg_catalog.yb_get_local_tserver_uuid()::text, '-', '') = ",

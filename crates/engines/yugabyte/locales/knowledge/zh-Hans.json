@@ -3,6 +3,7 @@
     "source_hashes": {
       "common.bring_back.yugabyte": "22012dbc84a70f8b778e640318b00a09cf59495829f04af566def02c02f4bd89",
       "common.new_index.ysql_cost": "c434f8a779cf1ddbf71ae6f8f4fedf6eb1e82b255cb5b8f3c5f5d7fe5ecb67fb",
+      "common.new_index.yugabyte_partitioned": "ba425b1e14ab35f0825021b66c381b3affe39ae0db47a29d05c7a1beab061c1e",
       "common.widen_index.yugabyte": "00d76605dc7f3e0ebf9ae2405d80fed3ab0278c65b153b8b432b90495ca8d66c",
       "ui.schema_model.docdb_missing": "421e1a1a782b476fceff6b30b7d30bf4ff9781cf960836e79ad9a0179d7c814c",
       "ui.schema_model.generated_missing": "a838220b92a68b5fa9057797e0e23325b80d1de241442893b8b76438c64e0560",
@@ -46,6 +47,7 @@
   },
   "common.bring_back.yugabyte": "{index} 已包含这些键列，但该 DocDB 索引尚未生效；在修复失败的构建前，请先检查所有节点上的回填（backfill）进度，若回填仍在进行中请等待其完成；如果此前是因为无查询读取而将其搁置，那么下方的查询现在将会用到它。",
   "common.new_index.ysql_cost": "独立的有序 YSQL 索引最初可能位于单个范围分片（range tablet）上。部署该索引前，请先评估分片分裂（tablet splitting）、共置（colocation）及写入热点问题。",
+  "common.new_index.yugabyte_partitioned": "该表已分区，因此每个分区都有自己的部分，随后附加到整个索引。请在事务之外依次逐条执行这些语句，这样其他人在此期间仍可写入。如果用一条语句创建整个索引，只要有人写入该表就会失败。在全部完成之前，不要对数据库的架构做其他更改，因为这也可能导致构建失败。请先评估分片分裂（tablet splitting）、共置（colocation）及写入热点问题。",
   "common.widen_index.yugabyte": "YSQL 无法原地向 {index} 添加包含列；请单独构建覆盖索引并验证其分布式开销。",
   "ui.schema_model.docdb_missing": "原生 DocDB 分片元数据不可用。重建此表前，请先导出其 YSQL 结构。",
   "ui.schema_model.generated_missing": "未采集完整的原生生成列/标识列定义。重建此表前，请先导出其 YSQL 结构。",

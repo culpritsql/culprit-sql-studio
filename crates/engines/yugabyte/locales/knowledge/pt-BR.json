@@ -3,6 +3,7 @@
     "source_hashes": {
       "common.bring_back.yugabyte": "22012dbc84a70f8b778e640318b00a09cf59495829f04af566def02c02f4bd89",
       "common.new_index.ysql_cost": "c434f8a779cf1ddbf71ae6f8f4fedf6eb1e82b255cb5b8f3c5f5d7fe5ecb67fb",
+      "common.new_index.yugabyte_partitioned": "ba425b1e14ab35f0825021b66c381b3affe39ae0db47a29d05c7a1beab061c1e",
       "common.widen_index.yugabyte": "00d76605dc7f3e0ebf9ae2405d80fed3ab0278c65b153b8b432b90495ca8d66c",
       "ui.schema_model.docdb_missing": "421e1a1a782b476fceff6b30b7d30bf4ff9781cf960836e79ad9a0179d7c814c",
       "ui.schema_model.generated_missing": "a838220b92a68b5fa9057797e0e23325b80d1de241442893b8b76438c64e0560",
@@ -46,6 +47,7 @@
   },
   "common.bring_back.yugabyte": "{index} possui essas chaves, mas o índice DocDB ainda não é válido; verifique o progresso do backfill em cada nó antes de reparar uma construção com falha e deixe um backfill ativo terminar; se ele foi deixado de lado porque nada o lia, as consultas abaixo agora o leriam.",
   "common.new_index.ysql_cost": "Índices YSQL ordenados independentes podem começar em um único tablet de intervalo. Revise a divisão de tablets, a colocação (colocation) e os pontos quentes de gravação antes de implantar o índice.",
+  "common.new_index.yugabyte_partitioned": "A tabela é particionada, então cada partição recebe sua própria parte, que depois é anexada ao índice completo. Execute as instruções uma após a outra, fora de uma transação, para que os outros possam gravar enquanto isso. Uma única instrução para o índice inteiro falha assim que alguém grava na tabela. Não altere mais nada no esquema do banco de dados até que todas terminem, porque isso também pode fazer uma criação falhar. Revise antes a divisão de tablets, a colocação (colocation) e os pontos quentes de gravação.",
   "common.widen_index.yugabyte": "O YSQL não pode adicionar colunas incluídas a {index} diretamente; crie um índice de cobertura separado e verifique seu custo distribuído.",
   "ui.schema_model.docdb_missing": "Os metadados nativos de particionamento (sharding) do DocDB não estavam disponíveis. Exporte o esquema YSQL desta tabela antes de recriá-la.",
   "ui.schema_model.generated_missing": "As definições nativas completas de colunas geradas/identidade não foram coletadas. Exporte o esquema YSQL desta tabela antes de recriá-la.",

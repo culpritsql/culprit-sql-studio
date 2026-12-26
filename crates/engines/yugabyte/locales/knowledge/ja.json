@@ -3,6 +3,7 @@
     "source_hashes": {
       "common.bring_back.yugabyte": "22012dbc84a70f8b778e640318b00a09cf59495829f04af566def02c02f4bd89",
       "common.new_index.ysql_cost": "c434f8a779cf1ddbf71ae6f8f4fedf6eb1e82b255cb5b8f3c5f5d7fe5ecb67fb",
+      "common.new_index.yugabyte_partitioned": "ba425b1e14ab35f0825021b66c381b3affe39ae0db47a29d05c7a1beab061c1e",
       "common.widen_index.yugabyte": "00d76605dc7f3e0ebf9ae2405d80fed3ab0278c65b153b8b432b90495ca8d66c",
       "ui.schema_model.docdb_missing": "421e1a1a782b476fceff6b30b7d30bf4ff9781cf960836e79ad9a0179d7c814c",
       "ui.schema_model.generated_missing": "a838220b92a68b5fa9057797e0e23325b80d1de241442893b8b76438c64e0560",
@@ -46,6 +47,7 @@
   },
   "common.bring_back.yugabyte": "{index} にはこれらのキーがありますが、DocDB インデックスがまだ有効ではありません。失敗したビルドを修復する前にすべてのノードでバックフィルの進行状況を確認し、実行中のバックフィルがあれば完了させてください。読み取られていなかったために見送られていたとしても、以下のクエリが現在それを使用するはずです。",
   "common.new_index.ysql_cost": "スタンドアロンの順序付き YSQL インデックスは単一のレンジタブレットから開始される場合があります。インデックスをデプロイする前に、タブレット分割、コロケーション、書き込みホットスポットを確認してください。",
+  "common.new_index.yugabyte_partitioned": "テーブルはパーティション化されているため、各パーティションに専用の部分を作成し、それをインデックス全体にアタッチします。その間も他のユーザーが書き込めるよう、文はトランザクションの外で 1 つずつ順に実行してください。インデックス全体を 1 つの文で作成すると、誰かがテーブルに書き込んだ時点で失敗します。すべて終わるまで、データベースのスキーマをほかに変更しないでください。それでも作成が失敗することがあります。先に、タブレット分割、コロケーション、書き込みホットスポットを確認してください。",
   "common.widen_index.yugabyte": "YSQL では既存の {index} にその場で付加列を追加できません。別のカバリングインデックスを作成し、分散環境でのコストを確認してください。",
   "ui.schema_model.docdb_missing": "ネイティブの DocDB シャーディングメタデータを取得できませんでした。再作成する前に、このテーブルの YSQL スキーマをエクスポートしてください。",
   "ui.schema_model.generated_missing": "完全なネイティブ生成列・識別列の定義は収集されませんでした。再作成する前に、このテーブルの YSQL スキーマをエクスポートしてください。",

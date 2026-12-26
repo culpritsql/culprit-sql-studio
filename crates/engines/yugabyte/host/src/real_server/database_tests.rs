@@ -106,7 +106,9 @@ async fn live_partitioned_indexes_preserve_physical_catalog_and_cluster_usage() 
     admin.batch_execute(&tagged(&format!("DROP SCHEMA {schema} CASCADE"))).await.unwrap();
     let snapshot = observed.unwrap();
     let indexes: Vec<_> = snapshot.indexes.iter().filter(|i| i.schema == schema).collect();
-    assert_eq!(indexes.len(), 1);
+    let (whole, indexes): (Vec<_>, Vec<_>) = indexes.into_iter().partition(|index| index.table == "events");
+    assert_eq!((whole.len(), indexes.len()), (1, 1));
+    assert_eq!((whole[0].is_disabled, whole[0].missing_parts.is_none()), (false, true), "every partition has its part");
     assert_eq!(indexes[0].table, "events_one");
     assert_eq!(indexes[0].columns, ["id", "at DESC"]);
     assert_eq!(indexes[0].opclasses.as_deref().unwrap(), ["", "NULLS LAST"]);

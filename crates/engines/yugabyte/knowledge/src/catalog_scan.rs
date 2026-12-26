@@ -16,7 +16,8 @@ use ts_rs::TS;
 use crate::{
     family::{
         catalog::{IndexRow, TableRow, USER_SCHEMA as USER_RELATIONS},
-        index_builds::IndexBuild,
+        index_builds::{ANSWER, INCOMPLETE, IndexBuild},
+        index_parts::{self, MISSING},
     },
     row::{Columns, invalid},
 };
@@ -86,10 +87,18 @@ pub fn tables_sql() -> String {
     )
 }
 
+/// What the server knows of the build of an index `i`. A build shows only on the node that runs it, and nobody asks all
+/// nodes. The index of a partitioned table has none: it's invalid until every partition has its part.
+fn build_sql() -> String {
+    format!("CASE WHEN i.relkind = 'I' AND NOT x.indisvalid THEN '{INCOMPLETE}' END")
+}
+
 pub fn indexes_sql() -> String {
+    let (build, missing_parts) = (build_sql(), index_parts::missing_sql());
     format!("SELECT n.nspname AS schema,t.relname AS table,i.relname AS name,am.amname AS kind,
         i.oid::text AS index_oid,t.oid::text AS relation_oid,x.indkey::text AS key_ordinals,
         x.indisprimary AS pk,x.indisunique AS unique,x.indisready AS ready,x.indisvalid AS usable,
+        {build} AS {ANSWER},{missing_parts} AS {MISSING},
         pg_get_indexdef(i.oid) AS definition,pg_get_expr(x.indpred,x.indrelid) AS filter,
         (SELECT pn.nspname || '.' || p.relname FROM pg_inherits inh JOIN pg_class p ON p.oid=inh.inhparent
          JOIN pg_namespace pn ON pn.oid=p.relnamespace WHERE inh.inhrelid=i.oid LIMIT 1) AS partition_of,
@@ -105,17 +114,18 @@ pub fn indexes_sql() -> String {
         array_to_json(ARRAY(SELECT a.attname FROM generate_series(x.indnkeyatts+1,x.indnatts) k
           JOIN pg_attribute a ON a.attrelid=t.oid AND a.attnum=x.indkey[k-1] ORDER BY k))::text AS included
         FROM pg_index x JOIN pg_class i ON i.oid=x.indexrelid JOIN pg_class t ON t.oid=x.indrelid
-        JOIN pg_namespace n ON n.oid=t.relnamespace JOIN pg_am am ON am.oid=i.relam WHERE i.relkind='i' AND {USER_RELATIONS} ORDER BY 1,2,3")
+        JOIN pg_namespace n ON n.oid=t.relnamespace JOIN pg_am am ON am.oid=i.relam WHERE i.relkind IN ('i','I') AND {USER_RELATIONS} ORDER BY 1,2,3")
 }
 
 pub fn properties_sql() -> String {
     format!(
         "SELECT n.nspname AS schema,c.relname AS name,p.* FROM pg_class c
         JOIN pg_namespace n ON n.oid=c.relnamespace CROSS JOIN LATERAL yb_table_properties(c.oid) p
-        WHERE c.relkind IN ('r','m','i') AND {USER_RELATIONS}"
+        WHERE c.relkind IN ('r','p','m','i','I') AND {USER_RELATIONS}"
     )
 }
 
+/// Only partitions hold rows, so nobody asks for the size of a partitioned table or its indexes.
 pub fn sizes_sql() -> String {
     format!(
         "SELECT n.nspname AS schema,c.relname AS name,c.relkind::text AS kind,
@@ -176,11 +186,6 @@ pub fn table(row: &impl NativeRow) -> Result<TableStat> {
     })
 }
 
-/// A build shows only on the node that runs it, and nobody asks all nodes.
-fn build_of(usable: bool) -> IndexBuild {
-    IndexBuild::of(usable, None)
-}
-
 pub fn index(row: &impl NativeRow) -> Result<IndexStat> {
     let c = Columns(row);
     let native = IndexRow {
@@ -201,7 +206,7 @@ pub fn index(row: &impl NativeRow) -> Result<IndexStat> {
         ready: c.flag("ready")?,
         valid: c.flag("usable")?,
     };
-    let build = build_of(native.valid && native.ready);
+    let build = IndexBuild::of(native.valid && native.ready, c.value(ANSWER)?);
     Ok(IndexStat {
         schema: native.schema_name,
         table: native.table_name,
@@ -232,7 +237,7 @@ pub fn index(row: &impl NativeRow) -> Result<IndexStat> {
         unread_days: None,
         counters_since: None,
         filter_facts: None,
-        missing_parts: None,
+        missing_parts: index_parts::missing(c.value(MISSING)?),
     })
 }
 
@@ -385,7 +390,7 @@ impl OriginalRelation {
                 c.relpersistence::text AS persistence,c.relowner::text AS owner_oid,
                 c.reltuples::text AS row_estimate FROM pg_catalog.pg_class c JOIN pg_catalog.pg_namespace n ON n.oid=c.relnamespace
                 WHERE c.relkind IN ('r','p','m') AND {USER_SCHEMA} ORDER BY c.oid LIMIT {limit}"),
-            Self::Index=>format!("SELECT i.oid::text AS native_id,
+            Self::Index=>format!("SELECT i.oid::text AS native_id,{build} AS {ANSWER},{missing_parts} AS {MISSING},
                 n.nspname AS schema_name,i.relname AS name,t.relname AS table_name,x.indrelid::text AS relation_oid,
                 am.amname AS access_method,x.indisprimary AS \"primary\",x.indisunique AS \"unique\",
                 x.indisready AS ready,x.indisvalid AS valid,
@@ -407,7 +412,8 @@ impl OriginalRelation {
                 md5(x.indexprs::text) AS expression_md5,md5(x.indpred::text) AS predicate_md5
                 FROM pg_catalog.pg_index x JOIN pg_catalog.pg_class i ON i.oid=x.indexrelid
                 JOIN pg_catalog.pg_class t ON t.oid=x.indrelid JOIN pg_catalog.pg_namespace n ON n.oid=t.relnamespace
-                JOIN pg_catalog.pg_am am ON am.oid=i.relam WHERE {USER_SCHEMA} ORDER BY i.oid LIMIT {limit}"),
+                JOIN pg_catalog.pg_am am ON am.oid=i.relam WHERE {USER_SCHEMA} ORDER BY i.oid LIMIT {limit}",
+                build = build_sql(), missing_parts = index_parts::missing_sql()),
         }
     }
 
@@ -439,7 +445,7 @@ fn relation_properties(kind: OriginalRelation, row: &impl NativeRow) -> Result<B
         }
         OriginalRelation::Index => (
             &["schema_name", "name", "table_name", "access_method"],
-            &["key_opclasses", "partition_of", "expression_md5", "predicate_md5"],
+            &["key_opclasses", "partition_of", "expression_md5", "predicate_md5", ANSWER],
             &["primary", "unique", "ready", "valid"],
             &["relation_oid", "key_count", "attribute_count"],
         ),
@@ -459,6 +465,9 @@ fn relation_properties(kind: OriginalRelation, row: &impl NativeRow) -> Result<B
         properties.insert((*name).to_owned(), c.required::<u32>(name)?.to_string());
     }
     if matches!(kind, OriginalRelation::Index) {
+        if let Some(answer) = c.value(MISSING)? {
+            properties.insert(MISSING.into(), index_parts::to_save(answer).ok_or_else(invalid)?);
+        }
         for name in ["key_numbers", "options", "native_opclasses", "native_collations"] {
             // Fixed-type native vectors, including their original textual spelling.
             let value = c.value(name)?.ok_or_else(invalid)?;
@@ -492,13 +501,13 @@ pub fn project_archived_index(
     let unique = recorded_flag(properties, "unique")?;
     let ready = recorded_flag(properties, "ready")?;
     let valid = recorded_flag(properties, "valid")?;
-    let build = build_of(valid && ready);
+    let build = IndexBuild::of(valid && ready, properties.get(ANSWER).map(String::as_str));
     let schema = properties.get("schema_name").cloned().unwrap_or_default();
     let table = properties.get("table_name").cloned().unwrap_or_default();
     let opclasses = family_catalog::archived_index_opclasses(properties, key_cols.len());
     Some(IndexStat {
         filter_facts: None,
-        missing_parts: None,
+        missing_parts: index_parts::missing(properties.get(MISSING).map(String::as_str)),
         schema,
         table,
         name: index_name,
@@ -580,6 +589,44 @@ pub fn project_check_constraint(
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// The answers are from a node with 2026.1.
+    #[test]
+    fn the_index_of_a_partitioned_table_says_which_partitions_lack_their_part() {
+        const MISSING_ONE: &str = r#"{"count" : 1, "of_a_constraint" : false, "listed" : [{"schema" : "public",
+            "table" : "events_1", "partition" : "table", "part_of" : {"index" : {"schema" : "public",
+            "name" : "by_kind"}}, "present" : null}], "foreign" : null, "attach_again" : null}"#;
+        let read = |usable: &str, build: Option<&str>, missing: Option<&str>| {
+            let said = [
+                ("index_oid", "16400"),
+                ("relation_oid", "16390"),
+                ("schema", "public"),
+                ("table", "events"),
+                ("name", "by_kind"),
+                ("kind", "lsm"),
+                ("key_ordinals", "3"),
+                ("pk", "f"),
+                ("unique", "f"),
+                ("ready", "t"),
+                ("usable", usable),
+                ("keys", r#"["kind"]"#),
+                ("opclasses", r#"[""]"#),
+                ("included", "[]"),
+            ];
+            let unsaid = ["definition", "filter", "partition_of"].map(|name| (name.to_owned(), None));
+            let own =
+                [(ANSWER, build), (MISSING, missing)].map(|(name, value)| (name.into(), value.map(str::to_owned)));
+            let said = said.map(|(name, value)| (name.to_owned(), Some(value.to_owned())));
+            index(&culprit_protocol::text_query::Row::from_fields(said.into_iter().chain(unsaid).chain(own))).unwrap()
+        };
+        let incomplete = read("f", Some(INCOMPLETE), Some(MISSING_ONE));
+        assert_eq!(incomplete.state, Some(culprit_model::IndexState::Incomplete));
+        assert_eq!(incomplete.missing_parts.unwrap().listed[0].table, "events_1");
+        let complete = read("t", None, None);
+        assert_eq!((complete.is_disabled, complete.state, complete.missing_parts), (false, None, None));
+        let of_a_partition = read("f", None, None);
+        assert_eq!(of_a_partition.state, Some(culprit_model::IndexState::MaybeBuilding), "nobody asked all nodes");
+    }
 
     #[test]
     fn both_reads_of_the_indexes_compare_keys_by_all_that_orders_them() {
