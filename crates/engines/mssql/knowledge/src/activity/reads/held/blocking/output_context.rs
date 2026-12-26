@@ -33,12 +33,7 @@ pub(crate) fn statement(identity: super::super::IdentityDetail, fields: super::s
         "{}DECLARE /* culprit */ @output_cohort xml=CONVERT(xml,@P3), @output_population_visible bit=CASE WHEN HAS_PERMS_BY_NAME(NULL,NULL,'VIEW SERVER PERFORMANCE STATE')=1 THEN 1 ELSE 0 END;\n{}{}",
         super::super::sql::FRAME_CLOCK,
         COHORT_SESSIONS,
-        super::super::sql::request_frame_select_with_context(
-            &rows,
-            identity,
-            super::super::sql::QueryPolicy::Activity,
-            ""
-        )
+        super::super::sql::request_frame_select_with_context(&rows, identity, fields.policy(), "")
     )
 }
 pub fn cohort(focus: &BlockingLookup) -> Result<String> {

@@ -19,9 +19,21 @@ pub mod reads;
 pub mod session_context;
 pub mod waits;
 
+/// After a sort that was short of a few pages SQL Server asked for up to 6,544 KB in every later run of a poll. Above
+/// 5,120 KB a statement waits in the queue for large grants, behind the very queries that the poll has to see.
+macro_rules! memory_hint {
+    () => {
+        ",USE HINT('DISABLE_ROW_MODE_MEMORY_GRANT_FEEDBACK')"
+    };
+}
+pub const MEMORY_HINT: &str = memory_hint!();
+
 #[derive(Clone, Copy)]
 pub enum QueryPolicy {
-    Activity,
+    Activity {
+        /// The server knows the hint against raising the memory of a statement from run to run.
+        keeps_memory: bool,
+    },
     /// This diagnostic must not request execution workspace memory while investigating grant pressure.
     MemoryDiagnostic,
     /// Bounded opt-in metadata lookup avoids the diagnostic itself requesting hash/sort workspace memory.
@@ -30,7 +42,10 @@ pub enum QueryPolicy {
 impl QueryPolicy {
     pub fn hints(self) -> &'static str {
         match self {
-            Self::Activity => "OPTION(MAXDOP 1)",
+            Self::Activity { keeps_memory: true } => {
+                concat!("OPTION(MAXDOP 1", memory_hint!(), ")")
+            }
+            Self::Activity { keeps_memory: false } => "OPTION(MAXDOP 1)",
             Self::MemoryDiagnostic | Self::SerialMetadata => "OPTION(MAXDOP 1, LOOP JOIN)",
         }
     }

@@ -32,7 +32,7 @@ const RELATION: &str = r#"
 pub fn query(identity: IdentityDetail, fields: sql::RequestFields, database_scope: bool) -> String {
     let select = |columns, relation| {
         let rows = sql::census_rows(fields, columns, relation, database_scope);
-        sql::request_frame_select_with_context(&rows, identity, sql::QueryPolicy::Activity, "")
+        sql::request_frame_select_with_context(&rows, identity, fields.policy(), "")
     };
     // Azure SQL never admits the instance-wide connection population. Keep the
     // scope marker and avoid compiling a second, unreachable census plan.

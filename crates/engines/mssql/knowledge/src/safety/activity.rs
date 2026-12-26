@@ -96,13 +96,16 @@ fn page_servers(admission: Admission) -> &'static [Availability] {
     }
 }
 
+/// SQL Server 2014 to 2017 don't know the hint, and a server that refuses it is asked again without.
 fn request_fields(page_servers: &[Availability]) -> impl Iterator<Item = sql::RequestFields> + '_ {
-    page_servers.iter().map(|&page_server_reads| sql::RequestFields { page_server_reads, statement_names: true })
+    page_servers.iter().flat_map(|&page_server_reads| {
+        [true, false].map(|memory_hint| sql::RequestFields { page_server_reads, statement_names: true, memory_hint })
+    })
 }
 
 /// It lacks the names that Query Store gives a running statement. No other read of the requests admits it.
 const SQL_SERVER_2012: sql::RequestFields =
-    sql::RequestFields { page_server_reads: Availability::NotApplicable, statement_names: false };
+    sql::RequestFields { page_server_reads: Availability::NotApplicable, statement_names: false, memory_hint: false };
 
 pub(crate) fn compiler(admission: Admission) -> Vec<String> {
     let mut statements = page_requests(admission, pages::sql::focused_observation);

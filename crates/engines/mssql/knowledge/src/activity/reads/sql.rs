@@ -14,11 +14,10 @@ pub use crate::activity::FRAME_CLOCK;
 /// What a poll keeps when there are more sessions than it takes. A blocker comes before those that wait for it, so a
 /// waiter is never shown without the blocker that SQL Server named, as long as that session is visible at all.
 ///
-/// SQL Server reserves memory for this sort. On SQL Server 2022 it was between 3,376 and 4,472 KB with 670 sessions, and
-/// up to 4,880 KB with 1,047 sessions. A statement that wants more than 5,120 KB waits in the queue for large grants,
-/// behind the very queries that a poll has to see. The counts of each kind of session and the reserved memory of a
-/// statement were measured one at a time, not together. So one more column can be too much. Measure it again before the
-/// poll reads another one.
+/// SQL Server reserves memory for this sort. For the poll of an instance SQL Server 2022 reserved 3,904 KB with 53
+/// sessions and up to 4,880 KB with 1,047 sessions, and for the poll of a database 3,168 KB. A statement that wants more
+/// than 5,120 KB waits in the queue for large grants, behind the very queries that a poll has to see. So measure it again
+/// when the poll reads another column.
 const MOST_USEFUL_FIRST: &str = "ORDER BY CASE WHEN a.reported_blocker=1 THEN 0
   WHEN NULLIF(a.blocking_session_id,a.session_id)<>0 THEN 1
   WHEN a.request_id IS NOT NULL AND a.wait_type IS NOT NULL THEN 2 WHEN a.request_id IS NOT NULL THEN 3
@@ -69,8 +68,11 @@ pub fn frame_select_with_context(
             "JOIN sys.dm_user_db_resource_governance g ON g.database_id=DB_ID() AND g.database_name=d.database_name",
         ),
     };
-    let (counted, ordering) =
-        if matches!(policy, QueryPolicy::Activity) { (counted_rows(), MOST_USEFUL_FIRST) } else { (String::new(), "") };
+    let (counted, ordering) = if matches!(policy, QueryPolicy::Activity { .. }) {
+        (counted_rows(), MOST_USEFUL_FIRST)
+    } else {
+        (String::new(), "")
+    };
     let hints = policy.hints();
     format!(
         r#"SELECT TOP (@P1) /* culprit */
@@ -114,16 +116,23 @@ pub fn request_frame_select_with_context(
     frame_select_with_context(rows, identity, policy, &context)
 }
 
-/// The fields of sys.dm_exec_requests that not every server has.
+/// What the statement of a poll may ask for, and not every server has.
 #[derive(Clone, Copy, PartialEq, Eq, Debug)]
 pub struct RequestFields {
     pub page_server_reads: Availability,
     /// What Query Store calls the running statement.
     pub statement_names: bool,
+    /// The hint that keeps the memory of the statement from growing with each run.
+    pub memory_hint: bool,
 }
 impl RequestFields {
     /// Every server has the other fields.
-    pub const COMMON: Self = Self { page_server_reads: Availability::Unknown, statement_names: false };
+    pub const COMMON: Self =
+        Self { page_server_reads: Availability::Unknown, statement_names: false, memory_hint: false };
+
+    pub fn policy(self) -> QueryPolicy {
+        QueryPolicy::Activity { keeps_memory: self.memory_hint }
+    }
 }
 
 /// One request projection and decoder own generations, waits, application context and guarded SQL locators.
@@ -139,7 +148,7 @@ pub fn request_columns(availability: Availability) -> String {
 
 pub fn metadata(identity: IdentityDetail, fields: RequestFields) -> String {
     let rows = census_rows(fields, "", "", true);
-    request_frame_query(&rows, identity, QueryPolicy::Activity)
+    request_frame_query(&rows, identity, fields.policy())
 }
 
 pub fn census_metadata(

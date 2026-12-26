@@ -229,6 +229,7 @@ pub struct ActivityReader<R> {
     request_page_server_read_capability: page_server_reads::Availability,
     /// Unknown before the source is read, and then the poll doesn't ask for them.
     statement_names: bool,
+    memory_hint: bool,
     census_scope: census_scope::CensusScope,
 }
 impl<R> ActivityReader<R> {
@@ -236,6 +237,7 @@ impl<R> ActivityReader<R> {
         sql::RequestFields {
             page_server_reads: self.request_page_server_read_capability,
             statement_names: self.statement_names,
+            memory_hint: self.memory_hint,
         }
     }
 }
@@ -251,6 +253,7 @@ impl<R: SqlServerSession> ActivityReader<R> {
             unread: Vec::new(),
             request_page_server_read_capability: page_server_reads::Availability::Unknown,
             statement_names: false,
+            memory_hint: false,
             census_scope: census_scope::CensusScope::Database,
         }
     }
@@ -354,7 +357,14 @@ impl<R: SqlServerSession> ActivityReader<R> {
         }
         self.observed = true;
         let limit = self.options.budget.max_snapshot_rows;
-        let rows = self.io.query(sql, parameters, limit as usize + 1).await.map_err(ReadError::into_error)?;
+        let most = limit as usize + 1;
+        let mut answer = self.io.query(sql, parameters.clone(), most).await.map_err(ReadError::into_error);
+        // Without its statement a poll shows nothing at all, and the hint only saves memory.
+        if answer.as_ref().is_err_and(crate::session::is_unknown_hint) {
+            let plain = sql.replace(crate::activity::MEMORY_HINT, "");
+            answer = self.io.query(&plain, parameters, most).await.map_err(ReadError::into_error);
+        }
+        let rows = answer?;
         if rows.len() > limit as usize + 1 {
             return Err(invalid_data());
         }

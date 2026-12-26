@@ -368,6 +368,29 @@ async fn selected_database_reader_keeps_the_existing_native_template_and_fixed_s
     assert_eq!(owner.close().await, SourceShutdown::Quiescent);
 }
 
+/// The poll of an instance has a second form for a login that may not see the connections, and it sorts as much.
+#[test]
+fn every_form_of_a_poll_and_the_question_about_a_lock_wait_keep_their_memory() {
+    let without = sql::RequestFields::COMMON;
+    let with = sql::RequestFields { memory_hint: true, ..without };
+    let hint = "OPTION(MAXDOP 1,USE HINT('DISABLE_ROW_MODE_MEMORY_GRANT_FEEDBACK'))";
+    for identity in [IdentityDetail::Endpoint, IdentityDetail::AzureDatabase] {
+        let forms: [(&dyn Fn(sql::RequestFields) -> String, usize); 4] = [
+            (&|fields| sql::census_query(identity, fields, true), 2),
+            (&|fields| sql::census_query(identity, fields, false), 2),
+            (&|fields| sql::metadata(identity, fields), 1),
+            (&|fields| blocking::output_context::statement(identity, fields), 1),
+        ];
+        for (form, most) in forms {
+            let (plain, kept) = (form(without), form(with));
+            let sorts = plain.matches("OPTION(MAXDOP 1)").count();
+            assert!((1..=most).contains(&sorts) && !plain.contains("USE HINT"), "{plain}");
+            assert_eq!(kept.matches(hint).count(), sorts, "{kept}");
+            assert_eq!(kept.replace(crate::activity::MEMORY_HINT, ""), plain);
+        }
+    }
+}
+
 #[test]
 fn current_activity_frames_keep_current_dmv_filters_and_select_catalog_context_by_original_name() {
     for identity in [IdentityDetail::Endpoint, IdentityDetail::AzureDatabase] {

@@ -32,6 +32,8 @@ pub async fn read_initial<R: SqlServerSession>(
     let observed = &result.0.activity;
     reader.request_page_server_read_capability = observed.request_page_server_read_capability;
     reader.statement_names = crate::activity::reads::session_context::has_statement_names(observed.major);
+    reader.memory_hint = crate::SqlServerVersion::from_native(observed.edition, observed.major)
+        .is_ok_and(crate::SqlServerVersion::supports_memory_hint);
     Ok(result)
 }
 pub async fn read_again<R: SqlServerSession>(

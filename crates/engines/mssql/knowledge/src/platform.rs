@@ -176,6 +176,12 @@ impl SqlServerVersion {
         self.engine_edition().is_boxed() && self.major.get() >= minimum_major
     }
 
+    /// SQL Server 2019 began to raise the memory of a statement after a run that was short of it, and brought the hint
+    /// against it. Azure has both, although it always reports version 12.
+    pub const fn supports_memory_hint(self) -> bool {
+        self.engine_edition().is_managed() || self.is_boxed_since(15)
+    }
+
     pub const fn supports_database_performance_counters(self) -> bool {
         self.is_boxed_since(16)
     }
@@ -416,6 +422,25 @@ mod tests {
         assert_eq!(serde_json::to_value(unknown).unwrap(), encoded);
         assert_eq!(serde_json::from_value::<SqlServerVersion>(encoded).unwrap(), unknown);
         assert!(!unknown.supports_catalog());
+    }
+
+    #[test]
+    fn the_hint_that_keeps_the_memory_of_a_statement_needs_version_15_or_azure() {
+        for (edition, major, known) in [
+            (2, 14, false),
+            (3, 14, false),
+            (2, 15, true),
+            (3, 16, true),
+            (4, 17, true),
+            (5, 12, true),
+            (8, 12, true),
+            (6, 16, false),
+            (11, 16, false),
+            (73, 16, false),
+        ] {
+            let version = SqlServerVersion::from_native(edition, major).unwrap();
+            assert_eq!(version.supports_memory_hint(), known, "edition {edition}, version {major}");
+        }
     }
 
     #[test]

@@ -3,7 +3,7 @@ use super::*;
 use crate::ID;
 use crate::activity::reads::held::{IdentityDetail, ReadOptions};
 use crate::activity::reads::visibility::MISSING_RIGHT_ERRORS;
-use crate::instance::fixture::{epoch, metadata};
+use crate::instance::fixture::{epoch, metadata, metadata_of};
 use crate::row::{Val, replace};
 use crate::session::ReadError;
 use crate::session::scripted::{FakeRead, refusal};
@@ -110,6 +110,49 @@ async fn missing_or_masked_azure_member_process_and_role_facts_do_not_gain_autho
         assert!(before.capture_context().unwrap().epoch.is_none());
         assert!(!before.source_partition().unwrap().is_qualified());
         assert_eq!(owner.query_count(), 2);
+    }
+}
+
+/// Azure reports version 12 for both of its services, so there the edition answers.
+#[tokio::test]
+async fn a_poll_asks_a_server_to_keep_its_memory_only_where_it_knows_the_hint() {
+    for (edition, major, known) in [(3, 14, false), (3, 15, true), (2, 17, true), (8, 12, true), (5, 12, true)] {
+        let own = [("major", Val::Int(major)), ("server_version", Val::Text(format!("{major}.0.1000.1")))];
+        let row = replace(&row(edition), &own);
+        let (replies, identity) = if edition == 5 {
+            (vec![Ok(vec![row])], IdentityDetail::AzureDatabase)
+        } else {
+            let platform = replace(&metadata_of(edition), &[("major", Val::Text(major.to_string()))]);
+            (vec![Ok(vec![platform]), Ok(vec![epoch(100)]), Ok(vec![row])], IdentityDetail::Endpoint)
+        };
+        let mut reader = reader(replies, identity);
+        assert!(!reader.fixture_request_fields().memory_hint, "nothing is known about the server yet");
+        initial(&mut reader).await.unwrap();
+        assert_eq!(reader.fixture_request_fields().memory_hint, known, "edition {edition}, version {major}");
+    }
+}
+
+/// SQL Server runs nothing of a statement with a hint that it doesn't know. Without this way back a poll would never
+/// show anything on such a server.
+#[tokio::test]
+async fn a_server_that_refuses_the_hint_is_asked_once_more_without_it() {
+    let refused = |number| Err(refusal(ErrorCode::QueryFailed, number));
+    let seen = || Ok(vec![row(5)]);
+    let mut poll = reader(vec![seen(), refused(10715), seen()], IdentityDetail::AzureDatabase);
+    initial(&mut poll).await.unwrap();
+    poll.observe_census_baseline().await.unwrap();
+    let [_, first, second] = poll.session().calls.as_slice() else { panic!("{}", poll.query_count()) };
+    assert!(first.sql.contains(crate::activity::MEMORY_HINT));
+    assert_eq!(second.sql, first.sql.replace(crate::activity::MEMORY_HINT, ""));
+    assert_eq!(second.parameters, first.parameters);
+
+    for refusals in [vec![208], vec![1222], vec![10715, 10715]] {
+        let sent = 1 + refusals.len() as u32;
+        let replies = std::iter::once(seen()).chain(refusals.into_iter().map(refused)).collect();
+        let mut poll = reader(replies, IdentityDetail::AzureDatabase);
+        initial(&mut poll).await.unwrap();
+        assert!(poll.observe_census_baseline().await.is_err());
+        assert_eq!(poll.query_count(), sent, "nothing else is asked again");
     }
 }
 
