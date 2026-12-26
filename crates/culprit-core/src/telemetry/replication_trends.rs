@@ -101,11 +101,11 @@ impl ReplicationMemberSource for CollectionDescription {
             members,
             scope,
             |own| {
-                let of_engine = |row: &DiagnosticOriginalRow<'_>| {
+                let rows = rows.iter().filter_map(|row| {
                     let read = row.record.operational()?;
                     Some(MemberRow { reference: row.reference, sample: read.observed_sample(), fact: read.lend()? })
-                };
-                let rows: Vec<_> = rows.iter().filter_map(of_engine).collect();
+                });
+                let rows: Vec<_> = rows.collect();
                 own.member_readings(self, snapshot, &rows).map(Into::into)
             },
             None
