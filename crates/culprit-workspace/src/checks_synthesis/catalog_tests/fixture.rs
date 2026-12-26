@@ -129,6 +129,15 @@ pub(super) async fn index(
     other_literal: bool,
     unavailable: bool,
 ) -> EvidenceCapture {
+    let (source, rows) = index_rows(primary, at, other_literal, unavailable);
+    capture(source, rows, sequence, at, EvidenceFamily::OperationalSamples).await
+}
+pub(super) fn index_rows(
+    primary: &NativeProjection<'_>,
+    at: &str,
+    other_literal: bool,
+    unavailable: bool,
+) -> (CollectionDescription, Vec<TelemetryRecord>) {
     let (_, mut rows) = crate::capture_fixtures::index_configuration::index_configuration_evidence(
         crate::capture_fixtures::index_configuration::IndexConfigurationCase::Mixed,
     );
@@ -165,7 +174,7 @@ pub(super) async fn index(
     assert!(row.is_valid());
     let source =
         source(primary, SnapshotDataset::Indexes, culprit_model::coverage::sources::INDEXES, at, rows.len(), false);
-    capture(source, rows, sequence, at, EvidenceFamily::OperationalSamples).await
+    (source, rows)
 }
 pub(super) fn column_rows(primary: &NativeProjection<'_>, at: &str) -> (CollectionDescription, Vec<TelemetryRecord>) {
     let table = native_table();
