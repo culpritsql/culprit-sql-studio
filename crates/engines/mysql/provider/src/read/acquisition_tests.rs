@@ -246,14 +246,52 @@ async fn no_limit_ends_the_own_statement_of_a_person() {
     }
 }
 
+/// The same budget for a server that accepts no login and for one that answers no statement.
+fn impatient() -> CollectionBudget {
+    CollectionBudget { statement_timeout_ms: 200, total_timeout_ms: 200, ..Default::default() }
+}
+
+/// A read of a collector, or a statement that a person started and doesn't wait for.
+async fn unanswered(connector: &Arc<Connector>, person: bool) -> SourceShutdown {
+    if person {
+        let left = statement(connector.clone(), "SELECT 1".into(), 1, StatementKind::Read);
+        assert!(tokio::time::timeout(Duration::from_millis(200), left).await.is_err());
+        return connector.source_shutdown();
+    }
+    let mut reader = ReadSession::new(connector.clone(), impatient(), Scope::Server);
+    let error = reader.read("SELECT 1", vec![], 1).await.unwrap_err();
+    let shutdown = reader.close().await;
+    let stop = match shutdown {
+        SourceShutdown::Quiescent => CollectionStop::NoConnection,
+        SourceShutdown::Unconfirmed => CollectionStop::CancellationUnconfirmed,
+    };
+    assert_eq!(CollectionStop::from_error(&error), stop, "{error:?}");
+    shutdown
+}
+
 #[tokio::test]
-async fn a_server_that_never_answers_a_login_was_sent_nothing() {
+async fn a_server_that_never_answers_a_login_holds_nothing_and_gets_its_socket_closed() {
+    use tokio::io::AsyncReadExt;
     let silent = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
     let (connector, journal) = recorded(silent.local_addr().unwrap().port());
-    let budget = CollectionBudget { statement_timeout_ms: 200, total_timeout_ms: 200, ..Default::default() };
-    let mut reader = ReadSession::new(connector, budget, Scope::Server);
-    assert!(reader.read("SELECT 1", vec![], 1).await.is_err());
-    assert_eq!(reader.close().await, SourceShutdown::Unconfirmed, "the login may still come through");
-    let sessions = journal.sessions();
-    assert_eq!((sessions.opening, sessions.logins, sessions.known.len()), (0, 1, 0));
+    for person in [false, true, false] {
+        assert_eq!(unanswered(&connector, person).await, SourceShutdown::Quiescent, "the next one may try");
+        let (mut socket, _) = silent.accept().await.unwrap();
+        let closed = tokio::time::timeout(Duration::from_secs(5), socket.read(&mut [0; 16])).await;
+        assert_eq!(closed.expect("the server can end what still waits").unwrap(), 0, "nothing was sent");
+        let sessions = journal.sessions();
+        assert_eq!((sessions.opening, sessions.known.len()), (0, 0));
+    }
+}
+
+#[tokio::test]
+async fn a_first_statement_that_was_sent_and_never_answered_may_still_run() {
+    for person in [false, true] {
+        let server = crate::scripted_server::Server::start_mute().await;
+        let (connector, journal) = recorded(server.port);
+        assert_eq!(unanswered(&connector, person).await, SourceShutdown::Unconfirmed);
+        assert_eq!(journal.sessions().opening, 1, "it never said who it is");
+        assert!(connector.fence.start_work().is_err(), "nothing follows it");
+        assert!(server.log().iter().any(|sql| sql.contains("VERSION()")), "{:?}", server.log());
+    }
 }

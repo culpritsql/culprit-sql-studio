@@ -1186,14 +1186,13 @@ mod tests {
         );
 
         let connector = Connector::new(&spec()).unwrap();
-        assert_eq!(
-            said(connector.database_connect_error(io(std::io::ErrorKind::TimedOut, "connection timed out"))),
-            (
-                ErrorCode::Timeout,
-                "Timed out connecting to db.example.com:3306".into(),
-                Some("Check the host, the port, and any firewall or VPN in between.".into())
-            )
-        );
+        let late = io(std::io::ErrorKind::TimedOut, "connection timed out");
+        let late = connector.connect_error(None, &connector.connecting(), late);
+        assert_eq!(CollectionStop::from_error(&late), CollectionStop::NoConnection);
+        let (code, message, hint) = said(late);
+        assert_eq!(code, ErrorCode::ConnectionFailed);
+        assert!(message.starts_with("db.example.com:3306 didn't accept a connection within "), "{message}");
+        assert!(hint.unwrap().contains("too busy or too full to answer"));
         assert_eq!(
             said(connector.database_connect_error(io(std::io::ErrorKind::ConnectionRefused, "Connection refused"))),
             (

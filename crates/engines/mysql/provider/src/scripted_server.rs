@@ -46,6 +46,15 @@ impl Server {
     }
 
     pub async fn start_release(behavior: Behavior, version: &'static str) -> Self {
+        Self::listen(behavior, version, false).await
+    }
+
+    /// It takes every login and then answers nothing.
+    pub async fn start_mute() -> Self {
+        Self::listen(Behavior::NeverConfirm, "8.4.0", true).await
+    }
+
+    async fn listen(behavior: Behavior, version: &'static str, mute: bool) -> Self {
         let listener = TcpListener::bind("127.0.0.1:0").await.unwrap();
         let port = listener.local_addr().unwrap().port();
         let state = Arc::new(State::default());
@@ -54,8 +63,8 @@ impl Server {
             while let Ok((socket, _)) = listener.accept().await {
                 shared.connections.fetch_add(1, Ordering::Relaxed);
                 let id = shared.sessions.fetch_add(1, Ordering::Relaxed) + 1;
-                let session =
-                    Session { wire: Wire { socket, sequence: 0 }, id, behavior, version, state: shared.clone() };
+                let (wire, state) = (Wire { socket, sequence: 0 }, shared.clone());
+                let session = Session { wire, id, behavior, version, mute, state };
                 tokio::spawn(async move {
                     let _ = session.serve().await;
                 });
@@ -180,6 +189,7 @@ struct Session {
     id: u32,
     behavior: Behavior,
     version: &'static str,
+    mute: bool,
     state: Arc<State>,
 }
 
@@ -229,6 +239,9 @@ impl Session {
     async fn answer(&mut self, sql: &str, prepared: bool) -> std::io::Result<()> {
         self.state.log.lock().unwrap().push(format!("{}: {sql}", self.id));
         self.state.changed.notify_waiters();
+        if self.mute {
+            std::future::pending::<()>().await;
+        }
         if sql.contains(TABLE) {
             return self.answer_statement(sql, prepared).await;
         }

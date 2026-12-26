@@ -66,6 +66,18 @@ async fn a_server_that_never_answers_a_login_holds_nothing_and_gets_its_socket_c
 }
 
 #[tokio::test]
+async fn a_person_who_leaves_during_the_login_leaves_nothing_behind() {
+    let listener = TcpListener::bind("127.0.0.1:0").await.unwrap();
+    let pool = pool(&listener);
+    let left = until_settled(&pool, 100 * LIMIT, |_, _| Box::pin(std::future::pending::<Answer<()>>()));
+    assert!(tokio::time::timeout(LIMIT, left).await.is_err());
+    assert_eq!(pool.source_shutdown(), SourceShutdown::Quiescent, "the next one may try");
+    let (mut socket, _) = listener.accept().await.unwrap();
+    let closed = tokio::time::timeout(Duration::from_secs(5), socket.read_to_end(&mut Vec::new())).await;
+    closed.expect("the server can end what still waits").unwrap();
+}
+
+#[tokio::test]
 async fn settings_that_were_sent_and_never_answered_may_still_run() {
     for person in [false, true] {
         let listener = TcpListener::bind("127.0.0.1:0").await.unwrap();

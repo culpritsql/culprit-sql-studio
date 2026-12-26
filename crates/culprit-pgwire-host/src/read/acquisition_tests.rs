@@ -394,3 +394,67 @@ async fn an_unconfirmed_stop_says_that_no_request_got_through() {
     assert_eq!(error.diagnostic().unwrap().locator_in_test(), Some("pgwire.stop.not_delivered"));
     assert_eq!(shutdown, SourceShutdown::Unconfirmed);
 }
+
+/// The error of a read of a collector, and what is left of it on the server.
+async fn impatient(connector: &Connector) -> (culprit_model::Error, SourceShutdown) {
+    let budget = CollectionBudget { statement_timeout_ms: 200, total_timeout_ms: 200, ..Default::default() };
+    let mut reader = ReadSession::new(connector.clone(), budget);
+    let error = reader.query("SELECT 1", 1).await.unwrap_err();
+    (error, reader.close().await)
+}
+
+/// The same for a person, who leaves before the server has answered.
+async fn left(connector: &Connector) -> SourceShutdown {
+    let session = connector.connect_observed(crate::connect::COLLECTOR);
+    assert!(tokio::time::timeout(Duration::from_millis(200), session).await.is_err());
+    connector.source_shutdown()
+}
+
+#[tokio::test]
+async fn a_server_that_never_answers_a_login_holds_nothing_and_gets_its_socket_closed() {
+    use tokio::io::AsyncReadExt;
+    for engine in [engine_ids::POSTGRES, engine_ids::YUGABYTE] {
+        let silent = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+        let address = silent.local_addr().unwrap();
+        let connector = crate::connect::loopback_of(engine, address.port());
+        let journal = Arc::new(culprit_read::QuestionSessions::default());
+        connector.sessions.keep_in(journal.clone());
+        for person in [false, true, false] {
+            if person {
+                assert_eq!(left(&connector).await, SourceShutdown::Quiescent, "the next one may try");
+            } else {
+                let (error, shutdown) = impatient(&connector).await;
+                assert_eq!(shutdown, SourceShutdown::Quiescent, "the next one may try");
+                assert_eq!(CollectionStop::from_error(&error), CollectionStop::NoConnection, "{error:?}");
+                let says = format!("{address} didn't accept a connection within ");
+                assert!(error.message.starts_with(&says), "{}", error.message);
+                assert_eq!(journal.sessions().opening, 0);
+            }
+            let (mut socket, _) = silent.accept().await.unwrap();
+            let mut sent = Vec::new();
+            let closed = tokio::time::timeout(Duration::from_secs(5), socket.read_to_end(&mut sent)).await;
+            closed.expect("the server can end what still waits").unwrap();
+            assert_eq!(sent.len(), 8, "only the request for TLS");
+        }
+    }
+}
+
+#[tokio::test]
+async fn settings_that_were_sent_and_never_answered_may_still_run() {
+    use culprit_pgwire::scripted_server::{Reply, Server};
+    for (engine, person) in
+        [engine_ids::POSTGRES, engine_ids::YUGABYTE].into_iter().flat_map(|engine| [(engine.clone(), false), (engine, true)])
+    {
+        let server = Server::start(|_| Reply::NeverConfirm).await;
+        let connector = crate::connect::loopback_of(engine, server.port);
+        if person {
+            assert_eq!(left(&connector).await, SourceShutdown::Unconfirmed);
+        } else {
+            let (error, shutdown) = impatient(&connector).await;
+            assert_eq!(shutdown, SourceShutdown::Unconfirmed);
+            assert_eq!(CollectionStop::from_error(&error), CollectionStop::CancellationUnconfirmed, "{error:?}");
+        }
+        assert_eq!(connector.source_shutdown(), SourceShutdown::Unconfirmed, "nothing follows it");
+        assert!(server.log()[0].contains("SET default_transaction_read_only"), "{:?}", server.log());
+    }
+}
