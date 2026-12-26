@@ -39,6 +39,29 @@ async fn held_blocking(version: &str, defect: Option<&str>) -> (FrozenCapture, C
     (FrozenCapture::Blocking(held), request)
 }
 
+/// A case that asks `question`, with what a server answers. A new question doesn't compile until it has one here.
+async fn case_of(question: MysqlQuestion, version: &str) -> (FrozenCapture, CollectionRequest) {
+    match question {
+        MysqlQuestion::MetadataLockContext => held_blocking(version, None).await,
+    }
+}
+
+/// The collector compares what the source says of its answer with the question, and keeps nothing if they differ.
+#[tokio::test]
+async fn every_question_of_a_case_gets_an_answer_that_the_collector_keeps() {
+    for question in MysqlQuestion::ALL {
+        for version in ["8.4.6", "11.8.9-MariaDB-ubu2404"] {
+            let (capture, request) = case_of(*question, version).await;
+            let FrozenObservation { description, records } = bind_mysql_frozen(capture, &request).unwrap();
+            description
+                .matches_request(&request)
+                .unwrap_or_else(|error| panic!("{question:?} on {version}: {error:?}"));
+            assert!(description.observation.covers_request(), "{question:?} on {version}");
+            assert!(!records.is_empty(), "{question:?} on {version} has no answer");
+        }
+    }
+}
+
 async fn retained_blocking(version: &str, defect: Option<&str>) -> FrozenObservation {
     let (capture, request) = held_blocking(version, defect).await;
     bind_mysql_frozen(capture, &request).unwrap()
