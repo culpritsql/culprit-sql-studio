@@ -135,7 +135,8 @@ fn requested<D: EvidenceDomain>(
             .iter()
             .find(|batch| batch.batch_id == reference.batch_id && batch.stream == reference.stream)
             .ok_or_else(|| locate_error!(invalid()))?;
-        if !batch.delivery_required || EvidenceFamily::from_stream(batch.stream).is_none() {
+        // An answer can rest on a row of every table, also of one that nobody can select as a whole.
+        if !batch.delivery_required {
             return Err(locate_error!(DeliveryProblem::UnsupportedSchema.error()));
         }
         let expected = batch.rows.get(reference.row_ordinal as usize).ok_or_else(|| locate_error!(invalid()))?;

@@ -12,7 +12,7 @@ use culprit_evidence::analytical::{
         control::Connection,
         definitions::{PlanDefinition, QueryDefinition},
         derived::Diagnosis,
-        facts::NativeFact,
+        facts::{Deadlock, NativeFact},
         queries::{Runtime, Waits},
         samples::{Resource, Setting, WaitCounter},
     },
@@ -61,7 +61,10 @@ pub fn decode_record(
         TelemetryStream::QueryWaits => Waits::decode(values)?.map(TelemetryRecord::QueryWaits),
         TelemetryStream::QueryDefinitions => QueryDefinition::decode(&payloads)?.map(TelemetryRecord::QueryDefinition),
         TelemetryStream::PlanDefinitions => PlanDefinition::decode(&payloads)?.map(TelemetryRecord::PlanDefinition),
-        _ => return Err(locate_error!(DeliveryProblem::UnsupportedSchema.error())),
+        TelemetryStream::DeadlockEvents => Deadlock::decode(values)?.map(TelemetryRecord::Deadlock),
+        TelemetryStream::DiagnosticCheckpoints => {
+            return Err(locate_error!(DeliveryProblem::UnsupportedSchema.error()));
+        }
     };
     let record = match native {
         Decoded::Record(record) => *record,

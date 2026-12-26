@@ -15,11 +15,12 @@ use culprit_evidence::delivery::recovery::reopen;
 use culprit_model::ErrorDetail;
 use culprit_model::Result;
 use culprit_model::{
+    deadlock::{DeadlockPattern, DeadlockProcess},
     error_detail::{CollectionStop, DeliveryProblem},
     plan::digest,
 };
 use culprit_protocol::query_definitions::NativeDefinitionIdentity;
-use culprit_protocol::{DiagnosticEvidenceRef, TelemetryStream};
+use culprit_protocol::{DeadlockEvent, DiagnosticEvidenceRef, EventHistoryDescription, TelemetryStream};
 use serde_json::{Map, Value};
 use std::sync::{
     Arc, Mutex,
@@ -362,4 +363,58 @@ async fn only_explicit_recovery_restores_a_selected_native_body_and_still_authen
         fixture.read(&[reference], budget).await.is_err(),
         "late EOF failure cannot install an authenticated prefix"
     );
+}
+
+/// Nobody selects all deadlocks of a capture, but a finding and an incident rest on one of them. Without its row, the
+/// whole window that has such an answer ends in an error.
+#[tokio::test]
+async fn a_deadlock_is_read_by_its_reference_like_every_other_row() {
+    for (statement, is_whole) in [("UPDATE dbo.Orders SET total = ?".to_owned(), true), ("x".repeat(20_000), false)] {
+        let (source, row) = deadlock(statement);
+        let fixture = Fixture::new(source, vec![row.clone()]).await;
+        let asked = [fixture.reference(TelemetryStream::DeadlockEvents, 1)];
+        let public = fixture.read(&asked, EvidenceReadBudget::default()).await.unwrap();
+        assert_eq!(public.is_selection_complete(), is_whole);
+        let recovery_payloads = Some(RecoveryPayloadBudget::default());
+        let budget = EvidenceReadBudget { recovery_payloads, ..Default::default() };
+        let read = fixture.read(&asked, budget).await.unwrap();
+        assert_eq!(read.metrics().recovery_objects, u32::from(!is_whole));
+        let found = read.selected(&asked[0]).unwrap().expect("the table and the archive have it");
+        assert_eq!(serde_json::to_value(&found.row().record).unwrap(), serde_json::to_value(&row).unwrap());
+    }
+}
+
+fn deadlock(statement: String) -> (CollectionDescription, TelemetryRecord) {
+    let (base, _) = crate::capture_fixtures::cleanup::cleanup_evidence(
+        crate::capture_fixtures::cleanup::CleanupCase::LocalLoggedGenerator,
+    );
+    let (from, until) = ("2020-01-01T11:55:00Z", "2020-01-01T11:56:00Z");
+    let source = CollectionDescription {
+        target: base.target,
+        partition: SourcePartition::Target,
+        source: culprit_model::coverage::sources::DEADLOCKS.into(),
+        continuity: SourceContinuity::Unverified,
+        observation: SourceObservation::event_history(EventHistoryDescription {
+            from: from.into(),
+            until: until.into(),
+            observed_at: "2020-01-01T12:00:00Z".into(),
+            retained_from: Some(from.into()),
+            history_complete: true,
+            read_until: None,
+            next: None,
+            unavailable_error: None,
+        }),
+    };
+    let process = DeadlockProcess { id: "p1".into(), victim: true, statement: Some(statement), ..Default::default() };
+    let event = DeadlockEvent {
+        position: digest(b"native position"),
+        file_id: digest(b"native file"),
+        file_offset: "0".into(),
+        graph_ordinal: 0,
+        at: "2020-01-01T11:55:30Z".into(),
+        processes: vec![process],
+        resources: vec![],
+        pattern: DeadlockPattern::Cycle,
+    };
+    (source, TelemetryRecord::Deadlock(event))
 }

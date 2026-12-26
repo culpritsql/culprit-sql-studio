@@ -141,6 +141,12 @@ pub(super) fn preview(text: &str) -> Map<String, Value> {
     ])
 }
 
+/// The text of such a preview. `None` if the row has only its beginning.
+pub(super) fn whole_text(reference: &Value) -> Result<Option<String>> {
+    let mut payload = reference.as_object().cloned().ok_or_else(|| locate_error!(invalid()))?;
+    restore_text(&mut payload, PayloadRetention::Preview)
+}
+
 /// Distinct pointers into one logical row. The native receipt is
 /// still checked after the native decoder rebuilds and validates the record.
 pub struct PayloadInventory<'row> {
