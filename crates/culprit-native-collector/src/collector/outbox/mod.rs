@@ -39,7 +39,7 @@ mod eviction;
 mod file_feeds;
 #[cfg(test)]
 use culprit_collector_host::outbox::CAPTURE_ACCOUNTING;
-use culprit_collector_host::outbox::room::{Entrant, QueueRoom, Space};
+use culprit_collector_host::outbox::room::{Entrant, Kept, QueueRoom, Space};
 pub(crate) use culprit_collector_host::outbox::{
     CAPTURE_ALLOWANCE, MAX_REQUEST_BYTES, OriginalHistoryWitness, OutboxQuarantines, RevisionAuthority, StoreLifecycle,
     problem, records, storage, valid_id, validate_limits,
@@ -56,8 +56,10 @@ pub use qualification_types::{
     IssuedQualification, NativeQualificationDecision, NativeQualificationEvidence, NativeQualificationOutcome,
     NativeQualificationRequest, NativeQualificationSource, QualificationBindingsRead,
 };
+mod returning;
 mod room;
 mod runtime;
+pub(crate) use runtime::OutboxBeside;
 pub use runtime::{CaptureLease, CapturePublication, Outbox, OutboxDelivery};
 pub(crate) use runtime::{RefusedDiagnoses, RefusedSamples};
 mod service_records;
@@ -121,8 +123,7 @@ pub(crate) struct CaptureStore {
     pub(crate) authority: RevisionAuthority,
     recovery_quarantines: Option<OutboxQuarantines>,
     pub(crate) losses: Losses,
-    /// The largest poll of the running schedule. Every other read leaves room for one.
-    poll: Option<Space>,
+    pub(crate) kept: Kept,
     /// What a test lets go wrong when an incident changes.
     #[cfg(test)]
     pub(crate) planted: Option<crate::collector::diagnostics::Plant>,
@@ -165,17 +166,13 @@ struct ReservationLinks<'a> {
     binding: Option<&'a completed_capture::CaptureBinding>,
 }
 
-pub(crate) fn queue_room(
-    conn: &repository::JournalRead<'_>,
-    limits: &OutboxLimits,
-    poll: Option<Space>,
-) -> Result<QueueRoom> {
-    QueueRoom::read(conn, limits, DIAGNOSTIC_CONTROLLER_VERSION, poll)
+pub(crate) fn queue_room(conn: &repository::JournalRead<'_>, limits: &OutboxLimits, kept: Kept) -> Result<QueueRoom> {
+    QueueRoom::read(conn, limits, DIAGNOSTIC_CONTROLLER_VERSION, kept)
 }
 
 fn reserve_capture(
     journal: &mut repository::Journal,
-    poll: Option<Space>,
+    kept: Kept,
     connection: &str,
     request: &CollectionRequest,
     lifecycle: &mut StoreLifecycle,
@@ -195,7 +192,7 @@ fn reserve_capture(
                 Some(_) => Entrant::collected(collection),
                 None => Entrant::local(collection),
             };
-            queue_room(journal, limits, poll)?.admit(entrant, Space::capture(space.charge))
+            queue_room(journal, limits, kept)?.admit(entrant, Space::capture(space.charge))
         },
         |tx, identity| {
             if let Some(control) = control {
@@ -298,7 +295,7 @@ impl Files {
                 authority: identity.authority,
                 recovery_quarantines: None,
                 losses: Losses::default(),
-                poll: None,
+                kept: Kept::default(),
                 #[cfg(test)]
                 planted: None,
                 #[cfg(test)]
@@ -332,7 +329,7 @@ impl Files {
                 authority: identity.authority,
                 recovery_quarantines: None,
                 losses: Losses::default(),
-                poll: None,
+                kept: Kept::default(),
                 #[cfg(test)]
                 planted: None,
                 #[cfg(test)]
@@ -738,7 +735,7 @@ impl Files {
         self.extensions.verify_reservation_prerequisites(&mut self.store, request)?;
         let capture = reserve_capture(
             &mut self.store.journal,
-            self.store.poll,
+            self.store.kept,
             connection,
             request,
             &mut self.store.lifecycle,
@@ -750,7 +747,7 @@ impl Files {
     }
     pub(crate) fn room(&self) -> Result<QueueRoom> {
         let limits = self.journal.limits();
-        self.journal.with_conn(|conn| queue_room(conn, limits, self.store.poll))
+        self.journal.with_conn(|conn| queue_room(conn, limits, self.store.kept))
     }
     /// What may leave now, oldest first. The originals of open incidents, and what later analyses would read beside
     /// their own capture, only leave when the queue needs their room.

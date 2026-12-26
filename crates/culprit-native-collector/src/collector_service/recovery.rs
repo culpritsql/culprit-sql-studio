@@ -41,7 +41,7 @@ impl RecoveryRegistry {
 }
 
 pub(super) async fn restore_head(
-    outbox: &mut Outbox,
+    outbox: &Outbox,
     store: &dyn RecoveryStore<NativeRange>,
     head: &DiagnosticHead,
 ) -> Result<()> {
@@ -56,18 +56,22 @@ pub(super) async fn restore_head(
     }
 }
 
-/// A copy of what the queue still holds would only take room from it.
-pub(super) async fn restore_original(
-    outbox: &mut Outbox,
-    store: &dyn RecoveryStore<NativeRange>,
-    manifest: &RangeManifest,
-) -> Result<()> {
-    if !BuiltinCaptureFiles::eligible_manifest(
+/// Whether nothing of this sample has to come back. A copy of what the queue still holds would only take room from it.
+pub(super) async fn holds_original(outbox: &Outbox, manifest: &RangeManifest) -> Result<bool> {
+    let eligible = BuiltinCaptureFiles::eligible_manifest(
         &manifest.source,
         manifest.investigation.as_ref(),
         &manifest.reference_coverage,
-    )? || outbox.holds_diagnostic_input(&capture_reference(manifest)?).await?
-    {
+    )?;
+    Ok(!eligible || outbox.holds_diagnostic_input(&capture_reference(manifest)?).await?)
+}
+
+pub(super) async fn restore_original(
+    outbox: &Outbox,
+    store: &dyn RecoveryStore<NativeRange>,
+    manifest: &RangeManifest,
+) -> Result<()> {
+    if holds_original(outbox, manifest).await? {
         return Ok(());
     }
     let connection = manifest.source.logical_source_id()?;

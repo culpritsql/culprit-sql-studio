@@ -1,5 +1,6 @@
 //! A restart while the archive has samples whose diagnoses never got there, on a queue without room for anything more.
-//! The collector has to stay up, let its archive free room, restore the rest and only then read its databases again.
+//! The collector has to stay up, let its archive free room and restore the rest. Its reads wait for room, as they always
+//! do.
 
 use super::full_queue::{complete_read, leave_a_kilobyte, refused_read, undiagnosed};
 use super::shard::{self, Archive, Reads, Samples, Warehouse, everything_is_delivered, schedule};
@@ -182,7 +183,7 @@ impl Restart {
         self.log.taken.lock().unwrap().clear();
         self.during(async {
             tokio::time::sleep(HELD_BACK).await;
-            assert!(self.log.taken.lock().unwrap().is_empty(), "{case}: nothing may be read before all is restored");
+            assert!(self.log.taken.lock().unwrap().is_empty(), "{case}: there is no room for a read");
             assert_eq!(self.left().await, self.undiagnosed, "{case}");
             let full = std::mem::take(&mut *self.log.full.lock().unwrap());
             assert!(!full.is_empty() && full.iter().all(|problem| *problem == expected), "{case}: {full:?}");

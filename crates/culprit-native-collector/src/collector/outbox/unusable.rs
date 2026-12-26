@@ -5,7 +5,10 @@ use super::Outbox;
 use culprit_collector::{delivery::recovery::EvidenceProblem, service::UnusableEvidence};
 use culprit_model::{CaptureIdentity, Error, Result};
 use culprit_protocol::DiagnosticEvidenceRef;
-use std::collections::VecDeque;
+use std::{
+    collections::VecDeque,
+    sync::{Arc, Mutex, MutexGuard, PoisonError},
+};
 
 const MAX_REMEMBERED: usize = 256;
 
@@ -22,8 +25,14 @@ pub(crate) struct EvidenceRead<'a> {
     pub row: Option<&'a DiagnosticEvidenceRef>,
 }
 
-#[derive(Default)]
-pub(super) struct Remembered(VecDeque<Known>);
+/// Every handle of the queue has the same one.
+#[derive(Clone, Default)]
+pub(super) struct Remembered(Arc<Mutex<VecDeque<Known>>>);
+impl Remembered {
+    fn known(&self) -> MutexGuard<'_, VecDeque<Known>> {
+        self.0.lock().unwrap_or_else(PoisonError::into_inner)
+    }
+}
 struct Known {
     observation: String,
     row: Option<String>,
@@ -40,18 +49,18 @@ impl Known {
 impl Outbox {
     /// The answer of an earlier read of the same thing. What is only missing may still arrive, so that is asked again.
     pub(crate) fn known_unusable(&self, read: EvidenceRead<'_>) -> Result<()> {
-        let known = self.unusable.0.iter().find(|known| known.answers(read));
-        match known {
+        let remembered = self.unusable.known();
+        match remembered.iter().find(|known| known.answers(read)) {
             Some(known) if known.problem != EvidenceProblem::MissingCapture => Err(known.error.clone()),
             _ => Ok(()),
         }
     }
 
     /// Keeps the error if it says something about the evidence itself. The operator hears about each sample once.
-    pub(crate) fn unusable(&mut self, read: EvidenceRead<'_>, error: &Error) {
+    pub(crate) fn unusable(&self, read: EvidenceRead<'_>, error: &Error) {
         let Some(problem) = EvidenceProblem::of(error) else { return };
         let observation = &read.capture.observation_id;
-        let remembered = &mut self.unusable.0;
+        let mut remembered = self.unusable.known();
         if remembered.iter().any(|known| known.answers(read) && known.problem == problem) {
             return;
         }

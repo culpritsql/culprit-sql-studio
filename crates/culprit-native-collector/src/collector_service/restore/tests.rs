@@ -109,8 +109,11 @@ impl Before {
     async fn archive(&self, capture: &CaptureIdentity) -> CommittedRange {
         archive(&self.store, &self.owner, &self.outbox, capture, &self.contract).await
     }
-    async fn diagnose(&mut self) {
+    async fn analyze(&mut self) {
         drain_pending(&mut self.outbox, &policies(), &CancellationToken::new(), Some(&self.store)).await.unwrap();
+    }
+    async fn diagnose(&mut self) {
+        self.analyze().await;
         self.deliver(&self.outbox.delivery()).await;
     }
     /// The archive gets everything that is ready.
@@ -127,6 +130,13 @@ impl Before {
     /// A new volume. The next owner restores into it.
     async fn replacement(&self, name: &str, limits: OutboxLimits) -> Outbox {
         queue(self.root.path(), name, limits, &self.store).await
+    }
+    /// Nothing can read its files any more.
+    fn damage(&self, sample: &CommittedRange) {
+        let files = self.root.path().join("lost/captures").join(&sample.manifest().capture.observation_id);
+        for file in std::fs::read_dir(&files).unwrap() {
+            std::fs::write(file.unwrap().path(), b"damaged").unwrap();
+        }
     }
     async fn undiagnosed(&self) -> usize {
         self.store.pending_diagnostic_inputs(None, RESTORE_PAGE_ROWS).await.unwrap().ranges.len()
@@ -226,7 +236,7 @@ async fn a_queue_that_still_has_its_samples_takes_a_copy_only_of_a_damaged_one()
     use DiagnosticInputState::{Consumed, Pending};
     let mut before = Before::new().await;
     let done = before.sample(0).await;
-    drain_pending(&mut before.outbox, &policies(), &CancellationToken::new(), Some(&before.store)).await.unwrap();
+    before.analyze().await;
     let (intact, damaged) = (before.sample(1).await, before.sample(2).await);
     let held = used(&before.outbox).await;
     let mut restoration = plan(&before.outbox, &before.store).await;
@@ -237,10 +247,7 @@ async fn a_queue_that_still_has_its_samples_takes_a_copy_only_of_a_damaged_one()
     assert_eq!(used(&before.outbox).await, held);
 
     let id = &damaged.manifest().capture.observation_id;
-    let files = before.root.path().join("lost/captures").join(id);
-    for file in std::fs::read_dir(&files).unwrap() {
-        std::fs::write(file.unwrap().path(), b"damaged").unwrap();
-    }
+    before.damage(&damaged);
     let read = before.outbox.diagnostic_input(id, DIAGNOSTIC_CONTROLLER_VERSION).await;
     assert!(read.is_err(), "nothing here can read it");
     let mut copied = 0;
@@ -253,6 +260,71 @@ async fn a_queue_that_still_has_its_samples_takes_a_copy_only_of_a_damaged_one()
         assert!(now > held && (copied == 0 || now == copied), "one copy, and only of this sample");
         copied = now;
     }
+}
+
+/// Otherwise an incident would begin with the new sample.
+#[tokio::test]
+async fn a_new_sample_waits_for_what_only_the_archive_has_of_its_database() {
+    use DiagnosticInputState::{Consumed, Pending};
+    for has_diagnosis in [true, false] {
+        let mut before = Before::new().await;
+        before.sample(0).await;
+        if has_diagnosis {
+            before.diagnose().await;
+        }
+        before.outbox = before.replacement("next", OutboxLimits::default()).await;
+        let mut restoration = plan(&before.outbox, &before.store).await;
+        before.outbox.begin_remote_epoch(&before.owner, restoration.high_sequence).await.unwrap();
+        let new = before.sample(1).await;
+        before.analyze().await;
+        assert_eq!(states(&before.outbox, &[&new]).await, [Pending], "with a diagnosis: {has_diagnosis}");
+        assert_eq!(before.outbox.returning().databases(), 1);
+
+        advance(&mut restoration, &mut before.outbox, &before.store).await.unwrap();
+        assert!(restoration.is_finished());
+        assert_eq!(before.outbox.returning().databases(), 0);
+        before.analyze().await;
+        assert_eq!(states(&before.outbox, &[&new]).await, [Consumed]);
+        assert!(before.outbox.delivery().newest_refusals().is_empty(), "the older one came first");
+    }
+}
+
+#[tokio::test]
+async fn an_older_sample_goes_before_the_copy_of_a_damaged_one_and_a_newer_one_after_it() {
+    use DiagnosticInputState::{Consumed, Pending};
+    let mut before = Before::new().await;
+    let samples = [before.sample(0).await, before.sample(1).await, before.sample(2).await];
+    before.damage(&samples[1]);
+    let mut restoration = plan(&before.outbox, &before.store).await;
+    before.analyze().await;
+    assert_eq!(states(&before.outbox, &samples.each_ref()).await, [Consumed, Pending, Pending]);
+    advance(&mut restoration, &mut before.outbox, &before.store).await.unwrap();
+    before.analyze().await;
+    assert_eq!(states(&before.outbox, &samples.each_ref()).await, [Consumed, Consumed, Consumed]);
+    assert!(before.outbox.delivery().newest_refusals().is_empty());
+}
+
+#[tokio::test]
+async fn a_diagnosis_comes_back_only_if_the_archive_has_a_later_one() {
+    let mut before = Before::new().await;
+    before.sample(0).await;
+    before.diagnose().await;
+    let mut older = before.replacement("older", OutboxLimits::default()).await;
+    let mut restoration = plan(&older, &before.store).await;
+    assert!(!restoration.is_finished());
+    advance(&mut restoration, &mut older, &before.store).await.unwrap();
+    assert!(plan(&older, &before.store).await.is_finished(), "it is the same one");
+
+    let second = before.sample(1).await;
+    before.analyze().await;
+    assert!(plan(&before.outbox, &before.store).await.is_finished(), "the archive has only the first");
+    before.deliver(&before.outbox.delivery()).await;
+    let mut restoration = plan(&older, &before.store).await;
+    assert!(!restoration.is_finished());
+    advance(&mut restoration, &mut older, &before.store).await.unwrap();
+    let heads = older.diagnostic_checkpoints(DIAGNOSTIC_CONTROLLER_VERSION, None, 10).await.unwrap();
+    assert_eq!(heads.checkpoints.len(), 1);
+    assert_eq!(states(&older, &[&second]).await, [DiagnosticInputState::Missing], "nobody has to analyze it again");
 }
 
 /// Nobody planned for this failure. Before, the process ended with it and began with the same sample again.
@@ -322,11 +394,10 @@ async fn a_diagnosis_that_reaches_the_archive_meanwhile_costs_no_sample_its_plac
     let samples = [before.empty_sample(0).await, before.empty_sample(1).await, before.empty_sample(2).await];
     let [first, second, late] = samples.each_ref();
     let mut outbox = before.replacement("next", OutboxLimits::default()).await;
-    let high_sequence = plan(&outbox, &before.store).await.high_sequence;
-    for sample in [first, second] {
-        recovery::restore_original(&mut outbox, &before.store, sample.manifest()).await.unwrap();
-    }
-    outbox.begin_diagnostic_epoch(&before.owner, high_sequence).await.unwrap();
+    let mut restoration = plan(&outbox, &before.store).await;
+    restoration.samples.truncate(2);
+    advance(&mut restoration, &mut outbox, &before.store).await.unwrap();
+    outbox.begin_diagnostic_epoch(&before.owner, restoration.high_sequence).await.unwrap();
     drain_pending(&mut outbox, &policies(), &CancellationToken::new(), Some(&before.store)).await.unwrap();
     let delivery = outbox.delivery();
     let [older, _] = &delivery.next_archive(10).await.unwrap()[..] else { panic!("two diagnoses") };
@@ -340,7 +411,7 @@ async fn a_diagnosis_that_reaches_the_archive_meanwhile_costs_no_sample_its_plac
     assert_eq!(states(&outbox, &[first, late]).await, [Missing, Pending], "the first was cleared while it was asked");
 }
 
-/// What the service does from the first turn of delivery on.
+/// What a run does that no reads follow, or that begins with everything.
 async fn finish(
     before: &Before,
     outbox: &mut Outbox,
@@ -394,7 +465,8 @@ async fn delivery_makes_the_room_for_the_rest_and_a_fleet_takes_over_from_there(
 }
 
 #[tokio::test(start_paused = true)]
-async fn a_service_waits_for_an_archive_that_went_away_and_finite_work_reports_it() {
+async fn a_service_reads_beside_an_archive_that_went_away_and_finite_work_reports_it() {
+    use DiagnosticInputState::{Missing, Pending};
     let mut before = Before::new().await;
     let sample = before.sample(0).await;
     let mut outbox = before.replacement("next", OutboxLimits::default()).await;
@@ -404,16 +476,17 @@ async fn a_service_waits_for_an_archive_that_went_away_and_finite_work_reports_i
     let ended = CancellationToken::new();
     let finite = finish(&before, &mut outbox, &mut restoration, (true, Some(1)), &ended).await.unwrap_err();
     assert_eq!(problem(finite), Some(ErrorDetail::Delivery(DeliveryProblem::Transport)));
-    let service = finish(&before, &mut outbox, &mut restoration, (true, None), &ended);
-    let returns = async {
-        tokio::time::sleep(ANALYZE_AGAIN_AFTER * 5).await;
+
+    let back = async {
+        tokio::time::sleep(ASK_AGAIN_AFTER * 5).await;
+        assert_eq!(states(&outbox, &[&sample]).await, [Missing]);
         before.blobs.silent.store(false, Ordering::SeqCst);
+        tokio::time::sleep(ASK_AGAIN_AFTER).await;
+        assert_eq!(states(&outbox, &[&sample]).await, [Pending]);
+        assert!(!ended.is_cancelled(), "the reads go on");
+        ended.cancel();
     };
-    tokio::join!(service, returns).0.unwrap();
+    let service = bring_back(outbox.beside(), &mut restoration, &before.store, &ended);
+    tokio::join!(service, back).0.map_err(Error::from).unwrap();
     assert!(restoration.is_finished());
-    assert_eq!(
-        states(&outbox, &[&sample]).await,
-        [DiagnosticInputState::Pending],
-        "the first poll doesn't wait for it"
-    );
 }

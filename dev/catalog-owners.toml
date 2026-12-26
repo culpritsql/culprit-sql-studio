@@ -1833,7 +1833,6 @@ prefixes = [
 ]
 keys = [
   "outbox.archive_answers",
-  "outbox.archive_awaited",
   "outbox.archive_unreachable",
   "outbox.bytes_full",
   "outbox.capacity",

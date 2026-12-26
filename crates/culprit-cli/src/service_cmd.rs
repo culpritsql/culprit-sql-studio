@@ -557,10 +557,13 @@ impl ServiceReporter for Reporter<'_> {
     fn archive(&self, outage: Option<ArchiveOutage>) -> Result<()> {
         if self.out.format() == Format::Json {
             return self.out.event(match outage {
-                Some(ArchiveOutage { lasted, collecting, sign_in }) => {
+                Some(ArchiveOutage { lasted, awaited, sign_in }) => {
                     let mut event = serde_json::json!({
-                        "kind":"archive-unreachable","seconds":lasted.as_secs(),"collecting":collecting
+                        "kind":"archive-unreachable","seconds":lasted.as_secs(),"collecting":awaited.is_none()
                     });
+                    if let Some(archive) = awaited {
+                        event["archive"] = archive.into();
+                    }
                     if let Some(reason) = sign_in {
                         event["sign_in"] = reason.into();
                     }
@@ -725,12 +728,10 @@ fn enrollment_gap(gap: &MonitoringGap) -> culprit_model::i18n::Message {
 }
 
 fn archive_outage(outage: &ArchiveOutage) -> String {
-    match (&outage.sign_in, outage.collecting) {
-        (Some(reason), true) => culprit_model::t!("collector.ready.archive_sign_in", reason = reason.as_str()),
-        (Some(reason), false) => culprit_model::t!("collector.ready.archive_sign_in_awaited", reason = reason.as_str()),
-        (None, true) => culprit_model::t!("outbox.archive_unreachable"),
-        (None, false) => culprit_model::t!("outbox.archive_awaited"),
+    if outage.awaited.is_none() && outage.sign_in.is_none() {
+        return culprit_model::t!("outbox.archive_unreachable");
     }
+    outage.sentence()
 }
 
 fn delivery_error(range_id: Option<&str>, error: &culprit_model::error::Error) -> serde_json::Value {
@@ -944,14 +945,16 @@ mod tests {
         reporter.outbox_unconfirmed(2).unwrap();
         reporter.outbox_context_dropped(&[("shop".to_owned(), 3)].into()).unwrap();
         let lasted = std::time::Duration::from_secs(600);
-        reporter.archive(Some(ArchiveOutage { lasted, collecting: true, sign_in: None })).unwrap();
+        reporter.archive(Some(ArchiveOutage { lasted, awaited: None, sign_in: None })).unwrap();
         reporter.archive(None).unwrap();
-        let signed_out = ArchiveOutage { lasted, collecting: false, sign_in: Some("no token".into()) };
+        let awaited = Some("s3:archive".to_owned());
+        let signed_out = ArchiveOutage { lasted, awaited, sign_in: Some("no token".into()) };
         reporter.archive(Some(signed_out.clone())).unwrap();
         let records = read_events(output);
         assert_eq!(records.len(), 6);
         assert_eq!((&records[5]["collecting"], &records[5]["sign_in"]), (&false.into(), &"no token".into()));
-        assert!(archive_outage(&signed_out).contains("can't sign in to the archive"));
+        assert_eq!(records[5]["archive"], "s3:archive");
+        assert!(archive_outage(&signed_out).contains("can't sign in to the archive s3:archive"));
         assert!(archive_outage(&signed_out).ends_with("no token"));
         assert_eq!(records[2], serde_json::json!({"kind":"outbox-context-dropped","kinds":{"shop":3}}));
         assert_eq!(records[3], serde_json::json!({"kind":"archive-unreachable","seconds":600,"collecting":true}));

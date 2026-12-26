@@ -3,6 +3,7 @@
 use super::{
     Files, OutboxQuarantines, Reservation, SelectedInput, UnsettledCapture, extensions, problem,
     records::connection_control as record,
+    returning::Returning,
     room::Room,
     service_records::{SavedRecords, ServiceRecords},
 };
@@ -70,7 +71,18 @@ pub struct Outbox {
     pub(crate) holds_evidence: bool,
     pub(super) unusable: super::unusable::Remembered,
     pub(super) untold: super::unusable::Untold,
+    returning: Returning,
     records: ServiceRecords,
+}
+
+/// Works beside the reads and the analysis, on what the archive gives back. It borrows the queue only to share it, so it
+/// can't reserve a capture and holds no evidence.
+pub(crate) struct OutboxBeside(Outbox);
+impl std::ops::Deref for OutboxBeside {
+    type Target = Outbox;
+    fn deref(&self) -> &Outbox {
+        &self.0
+    }
 }
 /// Delivery can inspect and prepare sealed captures while the source runner owns the capture interface.
 /// Every handle retains the same filesystem owner and serialized journal access.
@@ -84,6 +96,7 @@ pub struct OutboxDelivery {
     refused_diagnoses: tokio::sync::watch::Sender<RefusedDiagnoses>,
     quarantined: tokio::sync::watch::Sender<Vec<QuarantinedCapture>>,
     pub(super) untold: super::unusable::Untold,
+    returning: Returning,
     records: ServiceRecords,
 }
 /// A host may fence publication with the authority captured before the source was read.
@@ -169,7 +182,37 @@ impl Outbox {
             holds_evidence: true,
             unusable: Default::default(),
             untold: Default::default(),
+            returning: Returning::default(),
         })
+    }
+    pub(crate) fn beside(&self) -> OutboxBeside {
+        OutboxBeside(Self {
+            files: self.files.clone(),
+            recovery_store_id: self.recovery_store_id.clone(),
+            root: self.root.clone(),
+            room: self.room.clone(),
+            stale_input: self.stale_input.clone(),
+            refused_diagnoses: self.refused_diagnoses.clone(),
+            quarantined: self.quarantined.clone(),
+            set_aside: vec![],
+            holds_evidence: false,
+            unusable: self.unusable.clone(),
+            untold: self.untold.clone(),
+            returning: self.returning.clone(),
+            records: self.records.clone(),
+        })
+    }
+    pub(crate) fn returning(&self) -> &Returning {
+        &self.returning
+    }
+    /// Whether the archive still has something for this queue. The reads needn't wait for it, and leave the room that it
+    /// needs.
+    pub(crate) async fn restores(&self, restoring: bool) -> Result<()> {
+        let change = move |files: &mut Files| {
+            files.restores(restoring);
+            Ok(())
+        };
+        self.files.run(|| change).await
     }
     /// What failed here, and what is known about earlier runs.
     pub fn records(&self) -> &ServiceRecords {
@@ -252,6 +295,7 @@ impl Outbox {
             refused_diagnoses: self.refused_diagnoses.clone(),
             quarantined: self.quarantined.clone(),
             untold: self.untold.clone(),
+            returning: self.returning.clone(),
             records: self.records.clone(),
         }
     }
@@ -395,7 +439,7 @@ impl Outbox {
         self.files
             .run(|| {
                 move |files| {
-                    files.store.poll = poll;
+                    files.store.kept.poll = poll;
                     Ok(())
                 }
             })
@@ -553,6 +597,9 @@ impl OutboxDelivery {
     }
     pub fn records(&self) -> &ServiceRecords {
         &self.records
+    }
+    pub(crate) fn returning(&self) -> &Returning {
+        &self.returning
     }
     pub(crate) fn refused_diagnoses(&self) -> RefusedDiagnoses {
         self.refused_diagnoses.borrow().clone()

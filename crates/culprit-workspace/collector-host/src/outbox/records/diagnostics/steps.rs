@@ -68,6 +68,7 @@ pub fn acknowledged(conn: &JournalRead<'_>, input_id: &str, version: u32) -> Res
 }
 pub struct NewInput<'a> {
     pub observation_id: &'a str,
+    pub revision: Option<&'a CaptureRevision>,
     pub version: u32,
     pub parent_json: &'a str,
     pub source_json: &'a str,
@@ -75,12 +76,23 @@ pub struct NewInput<'a> {
     pub investigation: Option<&'a str>,
 }
 
+/// The row of an input. The reads of a queue are numbered, also over a change of its owner, and an input takes the place
+/// of its read. So one that comes back from the archive late still goes before the reads that came after it.
+pub fn place(revision: Option<&CaptureRevision>) -> Result<i64> {
+    let place = |CaptureRevision { owner_epoch, sequence, .. }: &CaptureRevision| {
+        let (epoch, sequence) = (owner_epoch.parse::<i64>().ok()?, sequence.parse::<u32>().ok()?);
+        epoch.checked_mul(1 << u32::BITS)?.checked_add(sequence.into())
+    };
+    revision.and_then(place).ok_or_else(|| locate_error!(integrity()))
+}
+
 /// Holds a sample until its diagnosis is written.
 pub const INPUT_OWNER: &str = "input:";
 
 /// Only local commit can retain the sealed connection proof. Recovery cannot assign a route.
 pub fn enroll_input(tx: &CaptureTx<'_>, input: NewInput<'_>, local_manifest: Option<&[u8]>) -> Result<()> {
-    let NewInput { observation_id, version, parent_json, source_json, connection, investigation } = input;
+    let place = place(input.revision)?;
+    let NewInput { observation_id, version, parent_json, source_json, connection, investigation, .. } = input;
     let charge = input_metadata_charge(
         parent_json,
         source_json,
@@ -91,8 +103,8 @@ pub fn enroll_input(tx: &CaptureTx<'_>, input: NewInput<'_>, local_manifest: Opt
     tx.db()
         .execute(
             "INSERT INTO diagnostic_inputs(observation_id,controller_version,parent_json,source_json,connection,
-          acknowledged,restored_json,charged_bytes,lineage_json,local_manifest)
-         VALUES(?1,?2,?3,?4,?5,0,NULL,?6,?7,?8)",
+          acknowledged,restored_json,charged_bytes,lineage_json,local_manifest,rowid)
+         VALUES(?1,?2,?3,?4,?5,0,NULL,?6,?7,?8,?9)",
             params![
                 observation_id,
                 version,
@@ -101,7 +113,8 @@ pub fn enroll_input(tx: &CaptureTx<'_>, input: NewInput<'_>, local_manifest: Opt
                 connection,
                 capture_journal::bytes_to_sql(charge)?,
                 investigation,
-                local_manifest
+                local_manifest,
+                place
             ],
         )
         .map_err(failed_here!())?;

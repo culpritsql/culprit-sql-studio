@@ -194,8 +194,13 @@ fn waits(error: &Error) -> bool {
 impl NativeQueue<'_> {
     fn waiting(&self) -> PassedOver {
         let records = self.outbox.records();
-        let mut waiting =
-            PassedOver { targets: records.waiting_groups(Stage::Analysis), inputs: records.resting(Stage::Analysis) };
+        let returning = self.outbox.returning();
+        let mut waiting = PassedOver {
+            targets: records.waiting_groups(Stage::Analysis),
+            inputs: records.resting(Stage::Analysis),
+            from: returning.first_places(),
+        };
+        waiting.targets.extend(returning.undiagnosed());
         for (input, _) in &self.outbox.set_aside {
             waiting.targets.extend(input.target.clone());
             waiting.inputs.push(input.observation.clone());

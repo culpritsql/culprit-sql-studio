@@ -152,7 +152,7 @@ impl HealthSources {
         let silence = self.recovery.silence();
         let outage = silence.map(|silence| ArchiveOutage {
             lasted: silence.since.elapsed(),
-            collecting: true,
+            awaited: None,
             sign_in: silence.sign_in,
         });
         told.archive.update(observed, outage)?;
@@ -178,6 +178,7 @@ impl HealthSources {
             }
         }
         health.outbox(&status)?;
+        health.returning(self.outbox.returning().databases())?;
         health.stale_input(self.outbox.stale_input().await?)?;
         for ((connection, _), refused) in self.outbox.refused_diagnoses() {
             health.refused_diagnosis(&connection, &refused.newest, refused.samples)?;

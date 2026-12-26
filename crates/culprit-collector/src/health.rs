@@ -65,9 +65,10 @@ struct State {
     /// The limit that the outbox has reached, in words, and when it last refused somebody because of it.
     outbox_limit: Option<String>,
     room_refused: Option<Instant>,
-    archive_silent_since: Option<Instant>,
-    /// Why nobody could sign in to the archive.
-    archive_sign_in: Option<String>,
+    /// Since when, and what was last known about it.
+    archive_outage: Option<(Instant, ArchiveOutage)>,
+    /// How many databases wait for something that only the archive has.
+    returning: usize,
     stale_input: Option<StaleInput>,
     failed_work: failing::FailedWork,
     refused_diagnoses: BTreeMap<(String, RefusalCause), u64>,
@@ -304,8 +305,8 @@ impl CollectorHealth {
                 outbox: None,
                 outbox_limit: None,
                 room_refused: None,
-                archive_silent_since: None,
-                archive_sign_in: None,
+                archive_outage: None,
+                returning: 0,
                 stale_input: None,
                 failed_work: Default::default(),
                 refused_diagnoses: BTreeMap::new(),
@@ -524,9 +525,13 @@ impl CollectorHealth {
     }
     pub fn archive(&self, outage: Option<&ArchiveOutage>) -> Result<()> {
         self.with(|state| {
-            state.archive_silent_since = outage.and_then(|outage| Instant::now().checked_sub(outage.lasted));
-            state.archive_sign_in = outage.and_then(|outage| outage.sign_in.clone());
+            let since = |outage: &ArchiveOutage| Instant::now().checked_sub(outage.lasted);
+            state.archive_outage = outage.and_then(|outage| Some((since(outage)?, outage.clone())));
         })
+    }
+    /// How many databases wait for their last diagnosis, or for samples older than their new ones.
+    pub fn returning(&self, databases: usize) -> Result<()> {
+        self.with(|state| state.returning = databases)
     }
     pub fn stale_input(&self, input: Option<StaleInput>) -> Result<()> {
         self.with(|state| state.stale_input = input)
@@ -735,7 +740,7 @@ impl CollectorHealth {
             write_quarantines(&mut body, owner, &backlog.quarantine_rules)?;
             write_oldest(&mut body, owner, "pending", backlog.oldest_pending_collection_ms)?;
         }
-        let silent = state.archive_silent_since.map_or(0, |since| now.duration_since(since).as_secs().max(1));
+        let silent = state.archive_outage.as_ref().map_or(0, |(since, _)| now.duration_since(*since).as_secs().max(1));
         writeln!(body, "culprit_collector_archive_silent_seconds {silent}")
             .map_err(|_| locate_error!(metric_error()))?;
         state.failed_work.write_metrics(&mut body)?;

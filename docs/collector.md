@@ -2878,20 +2878,36 @@ native allocation stays disabled; it never clears or bypasses native debt. The m
 `--source-quiescent` or `--max-work`. Keep the original destination contract and recovery namespace. Source schedules
 are explicitly disabled in health metrics.
 
-Startup first acquires recovery ownership, restores the full verified diagnostic working set and restores the exact
-original native inputs still owed analysis. Those obligations are independent of unfinished warehouse publication;
-an already analyzed input is not requeued merely because its delivery is delayed. Restoration uses bounded pages,
-checksums, cursor checks and local quota, preserving the capture-sequence high-water mark. It runs before source
-credential binding or database sessions. Only what a full outbox has no room for follows later, while delivery runs, and
-still before the first database session. The diagnostic-only epoch then permits bounded, cancellable batches of
-offline analysis. Only a later, separately admitted native activation can resolve source credentials and promote
-the same epoch without resetting its sequence.
+A start waits for the archive twice: until it owns the recovery namespace, and until it has read two lists there. They
+name the last diagnosis of each database and the captures without a diagnosis, and they carry the highest number of a
+capture. Without the ownership another collector could read the same databases, and without that number two captures
+could have the same one. So while the archive doesn't answer at a start, no database is watched. `/ready` says since when
+the collector waits, and for which archive.
+
+Then the reads begin, and what the outbox lacks comes back beside them: the last diagnoses first, then the captures,
+oldest first for each database. Both are independent of unfinished warehouse publication, so a capture that was already
+analyzed doesn't return only because its delivery is late. Restoration uses bounded pages, checksums and cursor checks,
+and it never takes more room than the outbox has.
+
+- A database whose last diagnosis is still missing is read as usual. Its captures wait and are analyzed in their order
+  as soon as it is back, so an incident that began meanwhile has its real start. The follow-up questions of an incident
+  come from its diagnosis, so nobody asks them for such a database until then. `/ready` counts these databases as
+  `diagnosis-returning`. They don't begin with an empty history after a while, because nothing could join the earlier
+  incidents to it later.
+- The captures that came after one that only the archive has wait for that one.
+- A database with everything here waits for nothing.
+- The reads leave room in the outbox for one returning capture. In a full outbox the newer captures of its database
+  couldn't leave before it.
+- What the archive can't give back is given up after two tries, as [work that failed](#what-ends-the-collector-and-what-only-fails).
+  Its database then goes on without it.
+
+A run with `--max-work` or `--source-quiescent` restores everything before it does anything else.
 
 Restored aliases and endpoint/database display labels do not authorize a native route. Original target, source,
 epoch, generations and analysis policy remain evidence. A delayed focused result requires its exact authenticated
 baseline parent; missing local evidence may be hydrated from the configured recovery store without a source
-connection, while corrupt local evidence is rejected. Failed restoration cannot silently create an empty working
-set or clear earlier episodes.
+connection, while corrupt local evidence is rejected. A failed restoration never clears earlier episodes, and the service
+reports a database that has to begin a new history.
 
 Unfinished analytical deliveries hydrate incrementally after startup, within a local metadata budget. Native
 archiving has a separate journal and I/O loop, so stalled warehouse readback or a full analytical journal cannot
@@ -3167,7 +3183,7 @@ The body of `/ready` names every reason, also when it answers 200, and puts the 
 | Reason | `/ready` | Meaning |
 |---|---|---|
 | `starting` | 503 | The collector checks its saved state and its configuration. |
-| `archive-awaited` | 503 | The collector is starting, and the archive doesn't answer. Only the archive can confirm that no other collector owns these databases. The text says so when the collector can't sign in to the archive, and why. |
+| `archive-awaited` | 503 | The collector is starting, and the archive doesn't answer. No database is watched meanwhile, because only the archive can confirm that no other collector owns them. The text names the archive and says how long the collector has waited. If it can't sign in to the archive, it says so and why. |
 | `outbox-unread` | 503 | The outbox couldn't be read for 30 seconds. |
 | `read-unconfirmed` | 503 | The collector only delivers, and a capture's read may still run on its server. Nobody asks that server, so an operator has to. |
 | `group-needs-operator` | 503 | An earlier read of this group may still run, and the collector can't find out. |
@@ -3189,6 +3205,7 @@ The body of `/ready` names every reason, also when it answers 200, and puts the 
 | `delivery-behind` | 200 | At least 5,000 archived captures aren't in the warehouse yet. The text names the warehouse. The archive keeps them and takes new ones, so nothing is lost while it has storage. |
 | `delivery-set-aside` | 200 | Delivery has given up archived captures, and it doesn't come back to them by itself. The text gives their number and the command that sends them again. |
 | `archive-behind` | 200 | The oldest finished capture has waited for the archive for more than ten minutes. A failed step is tried again after at most five, so it failed more than once or the archive is too slow. |
+| `diagnosis-returning` | 200 | The last diagnosis of some databases, or some of their captures, is only in the archive and is on its way back. The text counts them. They are read, and their new captures wait for their diagnosis. |
 | `diagnosis-stale` | 200 | An analysis starts over again and again, and the later captures of its database wait. |
 | `analysis-failed` | 200 | Analyses have failed. |
 | `analysis-waits` | 200 | Analysis waits for room in the outbox, or its last turn reached a limit. |
@@ -3210,7 +3227,7 @@ this in its state directory, so a restart doesn't begin with the piece that fail
 
 | Stage | One piece | Given up after |
 |---|---|---|
-| `restore` | what the archive gives back to a new outbox: the last diagnosis of one database, or one sample | 2 tries. Its database then begins a new history. |
+| `restore` | what the archive gives back beside the reads: the last diagnosis of one database, or one sample | 2 tries. The database then goes on without it, and without its last diagnosis it begins a new history. |
 | `archive` | one sample on its way to the archive | 4 tries. The outbox keeps it for an operator. |
 | `eviction` | one archived sample on its way out of the outbox | 6 tries. The outbox keeps it for an operator. |
 | `delivery` | one range on its way to the warehouse | 6 tries. The archive keeps it, and `culprit collect service send-again` sends it again. |
@@ -3294,9 +3311,9 @@ Each check is published with the capture that brings its evidence. The tables, i
 it explain what the checks find. A check that is only about them, such as `unused-index` or `config`, waits for the
 capture that has them. So an activity poll doesn't publish the same constraint again every minute.
 
-At a start, the diagnoses and samples that come back from the archive need room as well. If there is too little, the
-collector archives and diagnoses what it holds, takes back the rest as room gets free, and only then reads its databases
-again. A sample that is too large even for an empty outbox stays in the archive, and the service reports the event
+After a start, the diagnoses and samples that come back from the archive need room as well. If there is too little, the
+collector archives and diagnoses what it holds and takes back the rest as room gets free. Its reads leave the room for
+one such sample. A sample that is too large even for an empty outbox stays in the archive, and the service reports the event
 `diagnosis-refused`.
 Its `unconfirmed` field counts the captures that the archive can't free: their database work was never confirmed to
 have stopped. The event `outbox-unconfirmed` gives the same count as soon as there is one, also when the outbox is
@@ -3313,7 +3330,7 @@ that time. The event `outbox-full` says which one it was. The service reports th
 seconds so far, again every ten minutes, and `archive-reachable` at the next answer.
 `culprit_collector_archive_silent_seconds` is 0 while the archive answers. At a start without the archive the collector
 reads no database, because only the archive can confirm that no other collector owns them. It stays up, tries again
-every five seconds, reports the event with `collecting` set to `false`, and `/ready` gives
+every five seconds, reports the event with `collecting` set to `false` and the name of the `archive`, and `/ready` gives
 the reason `archive-awaited`. An archive whose container doesn't exist counts as one that doesn't answer.
 
 A failed sign-in to the archive or to the warehouse has the same effect as a store that doesn't answer: nothing ends,

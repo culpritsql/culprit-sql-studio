@@ -6,6 +6,7 @@ use crate::capture_fixtures::investigations::compiler_admission::compiler_admiss
 use crate::capture_fixtures::investigations::compiler_admission::compiler_admission_investigation_fixture;
 use crate::capture_fixtures::investigations::memory::focused_request_memory_evidence;
 use crate::capture_fixtures::investigations::memory::request_memory_investigation_fixture;
+use culprit_collector_host::outbox::room::Kept;
 use culprit_core::telemetry::NativeDataset;
 use culprit_core::telemetry::SnapshotInput;
 use culprit_model::{CaptureIdentity, error_detail::OutboxProblem, plan::DefinitionPayload};
@@ -260,7 +261,7 @@ fn reservation_quota_includes_exact_serialized_request_bytes_before_allocating_a
         let mut lifecycle = StoreLifecycle::initial();
         match reserve_capture(
             &mut journal,
-            None,
+            Kept::default(),
             "fixture",
             &request,
             &mut lifecycle,
@@ -302,7 +303,7 @@ fn one_common_request_byte_limit_accepts_the_boundary_and_refuses_excess_without
         let request = request_with_size(bytes);
         match reserve_capture(
             &mut journal,
-            None,
+            Kept::default(),
             "fixture",
             &request,
             &mut lifecycle,
@@ -331,7 +332,7 @@ fn persistent_request_constraint_counts_utf8_bytes_rather_than_sqlite_characters
     let mut lifecycle = StoreLifecycle::initial();
     let capture = reserve_capture(
         &mut journal,
-        None,
+        Kept::default(),
         "fixture",
         &request(),
         &mut lifecycle,

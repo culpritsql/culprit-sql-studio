@@ -10,13 +10,14 @@ use crate::collector::{
     },
 };
 use culprit_core::{collector_diagnostics::Diagnosis, telemetry::*};
+use culprit_evidence::delivery::heads::DiagnosticHead;
 use culprit_model::{CaptureIdentity, error_detail::DeliveryProblem};
 use culprit_model::{Error, Result, locate_error};
 use culprit_protocol::{CollectionTarget, DiagnosticCaptureRef, DiagnosticEvidenceRef};
 
 impl Outbox {
     pub async fn restore_diagnostic_input(
-        &mut self,
+        &self,
         connection: &str,
         recovered: delivery::diagnostic_recovery::RecoveredDiagnosticInput,
         recovery: &dyn delivery::recovery::RecoveryStore<NativeRange>,
@@ -56,6 +57,16 @@ impl Outbox {
             .run(|| {
                 let reference = reference.clone();
                 move |files| files.holds_diagnostic_input(&reference)
+            })
+            .await
+    }
+
+    /// Whether the last diagnosis of this database is here, or a later one.
+    pub(crate) async fn holds_diagnosis(&self, head: &DiagnosticHead) -> Result<bool> {
+        self.files
+            .run(|| {
+                let head = head.clone();
+                move |files| files.holds_diagnosis(&head)
             })
             .await
     }
@@ -169,7 +180,7 @@ impl Outbox {
     }
 
     pub async fn restore_diagnostics(
-        &mut self,
+        &self,
         recovered: delivery::diagnostic_recovery::RecoveredDiagnosticCheckpoint,
     ) -> Result<()> {
         self.files.run(|| move |files| files.restore_diagnostic_checkpoint(recovered)).await

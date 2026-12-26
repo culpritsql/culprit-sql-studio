@@ -60,6 +60,7 @@ reason_codes! {
     DeliveryBehind, "delivery-behind", false;
     DeliverySetAside, "delivery-set-aside", false;
     ArchiveBehind, "archive-behind", false;
+    DiagnosisReturning, "diagnosis-returning", false;
     DiagnosisStale, "diagnosis-stale", false;
     AnalysisFailed, "analysis-failed", false;
     AnalysisWaits, "analysis-waits", false;
@@ -106,25 +107,20 @@ pub(super) fn write_metrics(body: &mut impl std::io::Write, reasons: &[Reason]) 
 impl State {
     pub(super) fn reasons(&self, now: Instant) -> Vec<Reason> {
         let mut reasons = Vec::new();
-        match self.archive_silent_since {
-            Some(since) if self.initialized => {
-                let waited = format::duration(now.saturating_duration_since(since).as_millis() as f64);
-                let text = match &self.archive_sign_in {
-                    Some(reason) => t!("collector.ready.archive_sign_in", reason = reason.as_str()),
-                    None => t!("collector.ready.archive_silent", waited = waited),
-                };
-                reasons.push(Reason::new(ReasonCode::ArchiveSilent, text));
-            }
-            // Without the archive's lease another collector could be reading the same databases.
-            Some(_) => {
-                let text = match &self.archive_sign_in {
-                    Some(reason) => t!("collector.ready.archive_sign_in_awaited", reason = reason.as_str()),
-                    None => t!("collector.ready.archive_awaited"),
-                };
-                reasons.push(Reason::new(ReasonCode::ArchiveAwaited, text));
+        match &self.archive_outage {
+            Some((since, outage)) => {
+                let outage = ArchiveOutage { lasted: now.saturating_duration_since(*since), ..outage.clone() };
+                // Without the archive's lease another collector could be reading the same databases.
+                let awaited = outage.awaited.is_some();
+                let code = if awaited { ReasonCode::ArchiveAwaited } else { ReasonCode::ArchiveSilent };
+                reasons.push(Reason::new(code, outage.sentence()));
             }
             None if self.initialized => {}
             None => reasons.push(Reason::new(ReasonCode::Starting, t!("collector.ready.starting"))),
+        }
+        if self.returning > 0 {
+            let text = t!("collector.ready.returning", count = format::count(self.returning as f64));
+            reasons.push(Reason::new(ReasonCode::DiagnosisReturning, text));
         }
         reasons.extend(self.outbox_reasons(now));
         reasons.extend(self.warehouse_sign_in.clone().map(|text| Reason::new(ReasonCode::WarehouseSignIn, text)));

@@ -275,15 +275,16 @@ fn insert_restored(
     checksum: &str,
     evidence_only: bool,
 ) -> Result<u64> {
-    let NewInput { observation_id, version, parent_json, source_json, connection, investigation } = metadata;
+    let place = place(metadata.revision)?;
+    let NewInput { observation_id, version, parent_json, source_json, connection, investigation, .. } = metadata;
     let charge = input_metadata_charge(parent_json, source_json, connection, investigation, 0)?
         .checked_add(encoded.len() as u64)
         .ok_or_else(|| locate_error!(capacity()))?;
     tx.db()
         .execute(
             "INSERT INTO diagnostic_inputs(observation_id,controller_version,parent_json,source_json,connection,
-         acknowledged,restored_json,charged_bytes,restored_sha,evidence_only,lineage_json)
-         VALUES(?1,?2,?3,?4,?5,?9,?6,?7,?8,?9,?10)",
+         acknowledged,restored_json,charged_bytes,restored_sha,evidence_only,lineage_json,rowid)
+         VALUES(?1,?2,?3,?4,?5,?9,?6,?7,?8,?9,?10,?11)",
             params![
                 observation_id,
                 version,
@@ -294,7 +295,8 @@ fn insert_restored(
                 capture_journal::bytes_to_sql(charge)?,
                 checksum,
                 evidence_only,
-                investigation
+                investigation,
+                place
             ],
         )
         .map_err(failed_here!())?;

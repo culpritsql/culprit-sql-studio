@@ -29,6 +29,7 @@ mod lost_history;
 mod own_server_hours;
 #[cfg(all(feature = "mssql", debug_assertions))]
 mod parallel_tasks;
+mod returning_history;
 #[cfg(all(feature = "mssql", debug_assertions))]
 mod scripted_server;
 mod server_clock;

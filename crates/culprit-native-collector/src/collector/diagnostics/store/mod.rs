@@ -21,6 +21,7 @@ pub(crate) mod journal;
 mod original_history;
 mod page_selection;
 pub(crate) mod retirement;
+mod returning;
 mod runtime;
 mod source_read;
 #[cfg(test)]

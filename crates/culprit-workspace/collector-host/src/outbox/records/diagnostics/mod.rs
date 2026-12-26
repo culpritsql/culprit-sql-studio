@@ -2,7 +2,7 @@
 use super::{repository as capture_journal, *};
 use crate::outbox::CAPTURE_ACCOUNTING;
 use capture_journal::encode;
-use culprit_model::CaptureIdentity;
+use culprit_model::{CaptureIdentity, CaptureRevision};
 use culprit_protocol::DiagnosticCaptureRef;
 mod checkpoint;
 pub use checkpoint::{CheckpointPage, checkpoint_page, replace_checkpoint, saved_checkpoint};

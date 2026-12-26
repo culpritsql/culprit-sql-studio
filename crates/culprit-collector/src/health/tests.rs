@@ -42,7 +42,7 @@ pub fn health() -> CollectorHealth {
 
 #[cfg(test)]
 pub(super) fn outage(sign_in: Option<&str>) -> ArchiveOutage {
-    ArchiveOutage { lasted: Duration::from_secs(90), collecting: true, sign_in: sign_in.map(str::to_owned) }
+    ArchiveOutage { lasted: Duration::from_secs(90), awaited: None, sign_in: sign_in.map(str::to_owned) }
 }
 #[cfg(test)]
 pub(super) fn status(debts: u32) -> culprit_protocol::OutboxStatus<()> {

@@ -336,14 +336,35 @@ fn a_collector_that_only_delivers_has_no_late_reads_and_names_a_read_that_may_st
 fn a_collector_that_starts_says_only_that() {
     let health = CollectorHealth::new(&Inventory(&[("poll", "pool")]), "alpha").unwrap();
     is(&health, false, &["starting"], "nobody has read the outbox yet, which is no fault");
-    health.archive(Some(&outage(None))).unwrap();
+    let awaited = ArchiveOutage { awaited: Some("azure-blob:account/archive".into()), ..outage(None) };
+    health.archive(Some(&awaited)).unwrap();
     is(&health, false, &["archive-awaited"], "only the archive can confirm that nobody else owns the databases");
+    let (_, lines) = health.readiness().unwrap();
+    for part in ["No database is watched", "for the archive azure-blob:account/archive,", "has waited 1.5 min"] {
+        assert!(lines[0].contains(part), "{part}: {lines:?}");
+    }
     health.initialized().unwrap();
+    health.archive(Some(&outage(None))).unwrap();
     is(&health, false, &["outbox-unread", "archive-silent"], "now the outbox should be read");
     health.outbox(&status(0)).unwrap();
     is(&health, true, &["archive-silent"], "a running collector goes on without the archive");
     health.archive(None).unwrap();
     is(&health, true, &[], "it answered");
+}
+
+#[test]
+fn databases_that_wait_for_their_last_diagnosis_are_counted_and_read_all_the_same() {
+    let health = two_pools();
+    for database in ["poll", "catalog"] {
+        attempt(&health, database, CollectionStatus::Complete, None);
+    }
+    is(&health, true, &[], "nothing is missing");
+    health.returning(1_200).unwrap();
+    is(&health, true, &["diagnosis-returning"], "they are read");
+    let (_, lines) = health.readiness().unwrap();
+    assert!(lines[0].contains("from the archive: 1,200."), "{lines:?}");
+    health.returning(0).unwrap();
+    is(&health, true, &[], "everything is back");
 }
 
 /// The archive is fine, so an operator who looks there finds nothing.
@@ -355,10 +376,12 @@ fn a_failed_sign_in_is_named_with_its_reason_and_not_as_a_silent_store() {
         let line = lines.iter().find(|line| line.starts_with(word)).unwrap_or_else(|| panic!("no {word}: {lines:?}"));
         assert!(line.contains(what) && line.ends_with("no token\n") && !line.contains("answer"), "{line}");
     };
-    health.archive(Some(&outage(Some("no token")))).unwrap();
+    let signed_out = outage(Some("no token"));
+    health.archive(Some(&ArchiveOutage { awaited: Some("archive".into()), ..signed_out.clone() })).unwrap();
     is(&health, false, &["archive-awaited"], "another collector could own the databases");
     says("archive-awaited: ", "can't sign in to the archive");
     health.initialized().unwrap();
+    health.archive(Some(&signed_out)).unwrap();
     health.outbox(&status(0)).unwrap();
     is(&health, true, &["archive-silent"], "reads go on");
     says("archive-silent: ", "can't sign in to the archive");

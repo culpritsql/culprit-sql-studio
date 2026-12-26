@@ -34,6 +34,7 @@ pub(crate) fn prepare_commit(
             tx,
             stored::NewInput {
                 observation_id: &capture.identity.observation_id,
+                revision: capture.identity.revision.as_ref(),
                 version: DIAGNOSTIC_CONTROLLER_VERSION,
                 parent_json: &parent_json,
                 source_json: &source_json,

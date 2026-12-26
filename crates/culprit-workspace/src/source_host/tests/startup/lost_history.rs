@@ -140,7 +140,7 @@ async fn a_sign_in_to_the_archive_that_fails_for_ten_minutes_stops_no_read_and_l
                 shard.goes_on().await;
             }
             let outage = shard.log.outages.lock().unwrap().last().cloned().flatten().expect("it counts as silent");
-            assert_eq!((outage.collecting, outage.sign_in.as_deref()), (true, Some("no token")));
+            assert_eq!((&outage.awaited, outage.sign_in.as_deref()), (&None, Some("no token")));
             shard.archive.signs_in(true);
             let until = Instant::now();
             for _ in 0..3 {

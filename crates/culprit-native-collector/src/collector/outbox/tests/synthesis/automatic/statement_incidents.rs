@@ -231,6 +231,10 @@ async fn an_analyzed_hour_opens_the_incident_of_its_statement_once() {
     assert!(!follow_hour(&mut outbox).await.unwrap(), "the capture's own diagnosis comes first");
     diagnose(&mut outbox).await;
     assert_eq!(incidents(&outbox).await, []);
+    let database = source().target.telemetry_id().unwrap();
+    outbox.returning().owes_diagnosis(&database);
+    assert!(!follow_hour(&mut outbox).await.unwrap(), "only the archive knows its earlier incidents");
+    outbox.returning().settled_diagnosis(&database);
     assert!(follow_hour(&mut outbox).await.unwrap());
     let opened = incidents(&outbox).await;
     let [incident] = opened.as_slice() else { panic!("one incident") };

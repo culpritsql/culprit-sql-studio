@@ -78,7 +78,7 @@ async fn restore_diagnostic_state(
 ) -> Result<u64> {
     let mut restoration = Restoration::plan(outbox, store, cancellation).await?;
     restoration.advance(outbox, store, cancellation).await?;
-    assert_eq!(restoration.is_finished(), !cancellation.is_cancelled());
+    assert!(restoration.is_finished());
     Ok(restoration.high_sequence)
 }
 pub(super) async fn capture_frame(outbox: &mut Outbox, frame: NativeFrame) -> CollectionManifest {

@@ -18,9 +18,10 @@ use culprit_model::ledger::UtcHour;
 /// that fails holds up the later hours of its database, and no other.
 pub(crate) async fn follow_hour(outbox: &mut Outbox) -> Result<bool> {
     let resting = outbox.records().waiting_groups(Stage::Hours);
+    let undiagnosed = outbox.returning().undiagnosed();
     let find = move |files: &mut Files| {
         files.finish_leftovers()?;
-        files.journal.with_conn(|conn| stored::next_hour(conn, DIAGNOSTIC_CONTROLLER_VERSION, &resting))
+        next_hour(files, resting, &undiagnosed)
     };
     let Some(waiting) = outbox.files.run(|| find).await? else { return Ok(false) };
     let (piece, connection) = (waiting.piece(), waiting.connection.clone());
@@ -42,6 +43,20 @@ pub(crate) async fn follow_hour(outbox: &mut Outbox) -> Result<bool> {
         Err(error) => return Err(error),
     }
     Ok(true)
+}
+
+/// The incidents of a database go on from its last diagnosis, so without that its hours wait.
+fn next_hour(files: &Files, mut resting: Vec<String>, undiagnosed: &[String]) -> Result<Option<stored::WaitingHour>> {
+    loop {
+        let next = files.journal.with_conn(|conn| stored::next_hour(conn, DIAGNOSTIC_CONTROLLER_VERSION, &resting))?;
+        let Some(hour) = next else { return Ok(None) };
+        let target = files.diagnostic_source(&hour.observation_id).and_then(|source| source.target.telemetry_id());
+        // Nobody knows whose hour it is if this fails. Then its own turn says so.
+        if !target.is_ok_and(|target| undiagnosed.contains(&target)) {
+            return Ok(Some(hour));
+        }
+        resting.push(hour.connection);
+    }
 }
 
 fn follow(files: &mut Files, waiting: &stored::WaitingHour, analyzed_at: &str) -> Result<Option<Refused>> {

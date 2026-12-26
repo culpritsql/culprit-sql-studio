@@ -65,10 +65,28 @@ impl FailedWork {
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct ArchiveOutage {
     pub lasted: Duration,
-    /// Databases are read as before. Without an archive at the start, none is.
-    pub collecting: bool,
+    /// The archive that the start waits for. No database is watched meanwhile. None if the reads go on.
+    pub awaited: Option<String>,
     /// Why nobody could sign in to the archive. None when the archive itself doesn't answer.
     pub sign_in: Option<String>,
+}
+impl ArchiveOutage {
+    pub fn sentence(&self) -> String {
+        let waited = format::duration(self.lasted.as_millis() as f64);
+        match (&self.awaited, &self.sign_in) {
+            (Some(archive), Some(reason)) => t!(
+                "collector.ready.archive_sign_in_awaited",
+                archive = archive.as_str(),
+                waited = waited,
+                reason = reason.as_str()
+            ),
+            (Some(archive), None) => {
+                t!("collector.ready.archive_awaited", archive = archive.as_str(), waited = waited)
+            }
+            (None, Some(reason)) => t!("collector.ready.archive_sign_in", reason = reason.as_str()),
+            (None, None) => t!("collector.ready.archive_silent", waited = waited),
+        }
+    }
 }
 
 pub trait ServiceReporter: Sync {

@@ -48,6 +48,8 @@ pub(crate) struct PassedOver {
     pub targets: Vec<String>,
     /// Inputs whose target nobody knows.
     pub inputs: Vec<String>,
+    /// By target, the place of the oldest input that only the archive has. The later ones wait for it.
+    pub from: BTreeMap<String, i64>,
 }
 
 /// An input that was chosen, or why it can't be loaded.

@@ -75,6 +75,8 @@ pub struct Adapters<H, R> {
     pub host: H,
     credentials: Arc<dyn culprit_auth::CredentialResolver>,
     pub recovery: R,
+    /// The bucket or container of the archive, as an operator knows it.
+    pub archive: String,
     pub destination: Box<dyn StoreWriteDestination>,
     pub contract: Contract,
 }
@@ -121,15 +123,15 @@ impl<H: SourceHost> ConfiguredAdapters<H> {
             destination.destination().into(),
             destination.schema_digest().into(),
         )?;
-        Ok(Self { host, credentials, recovery: transport, destination, contract })
+        Ok(Self { host, credentials, recovery: transport, archive: recovery.access_scope, destination, contract })
     }
     pub async fn open(self, start: RecoveryStart) -> Result<OpenAdapters<H>> {
-        let Self { host, credentials, recovery: transport, destination, contract } = self;
+        let Self { host, credentials, recovery: transport, archive, destination, contract } = self;
         let recovery = Arc::new(match start {
             RecoveryStart::Initialize => ObjectRecoveryStore::create(transport, contract.clone()).await?,
             RecoveryStart::Open => ObjectRecoveryStore::open(transport, contract.clone()).await?,
         });
-        Ok(Adapters { host, credentials, recovery, destination, contract })
+        Ok(Adapters { host, credentials, recovery, archive, destination, contract })
     }
 }
 
@@ -187,7 +189,8 @@ async fn start<H: SourceHost>(
     delivery: ConfiguredAdapters<H>,
     run: &ServiceRun<'_>,
 ) -> Result<Option<Started<H>>> {
-    let Adapters { host, credentials, recovery, destination, contract } = delivery.open(RecoveryStart::Open).await?;
+    let Adapters { host, credentials, recovery, destination, contract, .. } =
+        delivery.open(RecoveryStart::Open).await?;
     if run.cancellation.is_cancelled() {
         return Ok(None);
     }
@@ -228,6 +231,7 @@ async fn start_when_archive_answers<H: SourceHost>(
             Some(first) => first,
             None => ConfiguredAdapters::new(run.config, SourceMode::DeliveryOnly, runtime)?,
         };
+        let archive = adapters.archive.clone();
         match start(runtime, adapters, run).await {
             // Finite work reports its error instead of becoming a service.
             Err(error) if run.max_work.is_none() && unreachable(&error) => {
@@ -235,7 +239,7 @@ async fn start_when_archive_answers<H: SourceHost>(
                 run.observed.delivery(None, Err(error))?;
                 notice.update(
                     &run.observed,
-                    Some(ArchiveOutage { lasted: asked.elapsed(), collecting: false, sign_in }),
+                    Some(ArchiveOutage { lasted: asked.elapsed(), awaited: Some(archive), sign_in }),
                 )?;
             }
             started => {
@@ -307,7 +311,8 @@ async fn run_workers<H: SourceHost>(
     mut delivery: DeliveryWorker<'_, NativeRange>,
 ) -> Result<FleetSummary, Ended> {
     let fleet = sources.fleet(run).await.map_err(Ended::at_start)?;
-    if fleet.is_none() || !restoration.is_finished() {
+    // A service reads while the archive gives the rest back. A fixed amount of work begins with all of it.
+    if fleet.is_none() || run.max_work.is_some() && !restoration.is_finished() {
         let ended = run.cancellation.child_token();
         let policies = DiagnosticPolicies::from_inventory(&run.config.inventory, &run.config.shard);
         let policies = policies.map_err(Ended::at_start)?;
@@ -316,6 +321,9 @@ async fn run_workers<H: SourceHost>(
         with_background(&ended, pending, run_delivery(&mut delivery, &ended, &run.observed)).await?;
     }
     let Some(fleet) = fleet else { return Ok(FleetSummary::default()) };
+    let returning = restore::bring_back(outbox.beside(), restoration, recovery, run.cancellation);
     let source = fleet.runner(outbox, recovery).map_err(Ended::at_start)?;
-    CollectorService::new(source, delivery).run(run.cancellation, run.max_work, &run.observed).await
+    let mut service = CollectorService::new(source, delivery);
+    let service = service.run(run.cancellation, run.max_work, &run.observed);
+    with_background(run.cancellation, service, returning).await
 }

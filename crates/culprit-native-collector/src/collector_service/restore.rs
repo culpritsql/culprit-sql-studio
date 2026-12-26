@@ -11,7 +11,7 @@ use crate::collector::{
         worker::DeliveryJournals,
     },
     diagnostics::{DiagnosticPolicies, drain_pending},
-    outbox::Outbox,
+    outbox::{Outbox, OutboxBeside, diagnostic_types::controller_target, records::diagnostics::place},
     service::{DeliveryJournalRole, ServiceReporter, recover_outbox, report_saved_quarantines},
     synthesis::AutomaticSynthesis,
 };
@@ -28,12 +28,7 @@ use culprit_evidence::delivery::{
 };
 use culprit_model::{Result, error_detail::DeliveryProblem, locate_error};
 use culprit_protocol::{MAX_CURSOR_BYTES, collector_fleet::MAX_FLEET_TARGETS};
-use std::{
-    collections::{BTreeSet, VecDeque},
-    path::Path,
-    sync::Arc,
-    time::Duration,
-};
+use std::{collections::BTreeSet, path::Path, sync::Arc, time::Duration};
 use tokio_util::sync::CancellationToken;
 
 pub struct RecoveredOutbox {
@@ -148,21 +143,49 @@ async fn recover_from_state(
         return Ok(None);
     }
     let fence = store.acquire().await?;
-    let mut restoration = Restoration::plan(&outbox, store, cancellation).await?;
+    let restoration = Restoration::plan(&outbox, store, cancellation).await?;
     if cancellation.is_cancelled() {
         return Ok(None);
     }
     outbox.begin_diagnostic_epoch(&fence, restoration.high_sequence).await?;
-    let policies = DiagnosticPolicies::from_inventory(&config.inventory, &config.shard)?;
-    restoration.settle(&mut outbox, &policies, store, true, cancellation).await?;
     let writer = RecoveredOutbox { outbox, fence, restoration };
     Ok((!cancellation.is_cancelled()).then_some((writer, journals)))
 }
 
 const ANALYZE_AGAIN_AFTER: Duration = Duration::from_secs(60);
+/// The archive answered at the start, so whatever is missing now is probably back soon.
+const ASK_AGAIN_AFTER: Duration = Duration::from_secs(10);
 
-/// What a full queue or a silent archive left at startup, while delivery runs. No database is read before everything is
-/// restored. From then on a fleet makes the diagnoses between its polls, and without one nothing else does.
+/// Brings back what the archive has while every database is read. It ends only with the run.
+pub(super) async fn bring_back(
+    outbox: OutboxBeside,
+    restoration: &mut Restoration,
+    store: &dyn RecoveryStore<NativeRange>,
+    cancellation: &CancellationToken,
+) -> Result<(), Ended> {
+    let mut freed = outbox.room_freed();
+    while !cancellation.is_cancelled() && !restoration.is_finished() {
+        freed.mark_unchanged();
+        let advanced = match restoration.advance(&outbox, store, cancellation).await {
+            // The service reports a silent archive and a full queue.
+            Err(error) if unreachable(&error) || outbox.refused_for_room(&error) => Ok(()),
+            result => result,
+        };
+        outbox.records().turn(Stage::Restore, true, advanced).await?;
+        if !restoration.is_finished() {
+            tokio::select! { biased;
+                _ = cancellation.cancelled() => {},
+                _ = freed.changed() => {},
+                _ = tokio::time::sleep(ASK_AGAIN_AFTER) => {},
+            }
+        }
+    }
+    cancellation.cancelled().await;
+    Ok(())
+}
+
+/// The same for work that no reads follow, or that has to be done before the first of them. Delivery makes the room.
+/// Without a fleet nothing else makes the diagnoses.
 pub(super) async fn finish_pending(
     outbox: &mut Outbox,
     restoration: &mut Restoration,
@@ -224,82 +247,119 @@ pub struct Restoration {
     /// Of the whole archive, so it is known before anything is restored.
     pub(super) high_sequence: u64,
     /// The last diagnosis of each database.
-    heads: VecDeque<DiagnosticHead>,
+    heads: Vec<DiagnosticHead>,
     /// Samples without a diagnosis in the archive, oldest first.
-    inputs: VecDeque<RangeManifest>,
-    /// The pages behind those inputs. None after the last one.
-    more_inputs: Option<Pages>,
+    samples: Vec<Sample>,
+}
+
+struct Sample {
+    /// None if nothing says it. Then it holds up no other.
+    target: Option<String>,
+    place: Option<i64>,
+    manifest: RangeManifest,
+}
+impl Sample {
+    fn new(manifest: RangeManifest) -> Self {
+        let target = controller_target(&manifest.source, manifest.investigation.as_ref());
+        let target = target.and_then(|target| target.telemetry_id()).ok();
+        Self { target, place: place(manifest.capture.revision.as_ref()).ok(), manifest }
+    }
 }
 
 impl Restoration {
+    /// The start waits for these lists. The highest number of a capture keeps the numbers of the new ones apart, and the
+    /// rest says which databases have a diagnosis or a sample only there.
     pub async fn plan(
         outbox: &Outbox,
         store: &dyn RecoveryStore<NativeRange>,
         cancellation: &CancellationToken,
     ) -> Result<Self> {
         let queue = outbox.recovery_store_id();
-        let (mut high_sequence, mut heads, mut pages) = (0, VecDeque::new(), Pages::default());
+        let mut plan = Self { high_sequence: 0, heads: vec![], samples: vec![] };
+        let mut pages = Pages::default();
         while !cancellation.is_cancelled() {
             let page = diagnostic_heads_page(queue, store, pages.cursor.as_deref(), RESTORE_PAGE_ROWS).await?;
-            let more = pages.turn(page.next_cursor)?;
-            high_sequence = high_sequence.max(page.high_sequence);
-            heads.extend(page.heads);
-            if !more {
+            plan.high_sequence = plan.high_sequence.max(page.high_sequence);
+            for head in page.heads {
+                if !is_here(outbox.holds_diagnosis(&head).await)? {
+                    plan.heads.push(head);
+                }
+            }
+            if !pages.turn(page.next_cursor)? {
                 break;
             }
         }
-        Ok(Self { high_sequence, heads, inputs: VecDeque::new(), more_inputs: Some(Pages::default()) })
+        let mut pages = Pages::default();
+        while !cancellation.is_cancelled() {
+            let page = diagnostic_inputs_page(queue, store, pages.cursor.as_deref(), RESTORE_PAGE_ROWS).await?;
+            for manifest in page.ranges {
+                if !is_here(recovery::holds_original(outbox, &manifest).await)? {
+                    plan.samples.push(Sample::new(manifest));
+                }
+            }
+            if !pages.turn(page.next_cursor)? {
+                break;
+            }
+        }
+        let returning = outbox.returning();
+        for head in &plan.heads {
+            returning.owes_diagnosis(&head.target.telemetry_id()?);
+        }
+        for Sample { target, place, .. } in &plan.samples {
+            target.iter().for_each(|target| returning.owes_sample(target, *place));
+        }
+        outbox.restores(!plan.is_finished()).await?;
+        Ok(plan)
     }
 
     pub fn is_finished(&self) -> bool {
-        self.heads.is_empty() && self.inputs.is_empty() && self.more_inputs.is_none()
+        self.heads.is_empty() && self.samples.is_empty()
     }
 
-    /// Goes on where the last call failed, so nothing is restored or reported twice.
+    /// Goes on where the last call ended, so nothing is restored or reported twice. What fails rests, and the others go
+    /// on. An error says that for now nothing can come back.
     pub async fn advance(
         &mut self,
-        outbox: &mut Outbox,
+        outbox: &Outbox,
         store: &dyn RecoveryStore<NativeRange>,
         cancellation: &CancellationToken,
     ) -> Result<()> {
-        while !cancellation.is_cancelled() {
-            if let Some(head) = self.heads.front() {
-                let piece = head.capture.capture.observation_id.clone();
-                if outbox.records().waits(Stage::Restore, &piece) {
-                    break;
-                }
-                let restored = recovery::restore_head(outbox, store, head).await;
-                if !is_settled(outbox, &piece, restored).await? {
-                    break;
-                }
-                self.heads.pop_front();
-            } else if let Some(input) = self.inputs.front() {
-                let piece = input.capture.observation_id.clone();
-                if outbox.records().waits(Stage::Restore, &piece) {
-                    break;
-                }
-                let restored = recovery::restore_original(outbox, store, input).await;
-                if !is_settled(outbox, &piece, restored).await? {
-                    break;
-                }
-                self.inputs.pop_front();
-            } else if let Some(pages) = &mut self.more_inputs {
-                let queue = outbox.recovery_store_id();
-                let page = diagnostic_inputs_page(queue, store, pages.cursor.as_deref(), RESTORE_PAGE_ROWS).await?;
-                if !pages.turn(page.next_cursor)? {
-                    self.more_inputs = None;
-                }
-                self.inputs.extend(page.ranges);
+        if self.is_finished() {
+            return Ok(());
+        }
+        let returning = outbox.returning();
+        let mut next = 0;
+        while let Some(head) = self.heads.get(next).filter(|_| !cancellation.is_cancelled()) {
+            let piece = &head.capture.capture.observation_id;
+            if is_settled(outbox, piece, recovery::restore_head(outbox, store, head)).await? {
+                returning.settled_diagnosis(&head.target.telemetry_id()?);
+                self.heads.remove(next);
             } else {
-                break;
+                next += 1;
             }
+        }
+        let (mut next, mut behind) = (0, BTreeSet::new());
+        while let Some(sample) = self.samples.get(next).filter(|_| !cancellation.is_cancelled()) {
+            let target = sample.target.as_ref();
+            // Without the last diagnosis of its database, a sample would begin a new history.
+            let waits = target.is_some_and(|target| returning.is_missing_diagnosis(target) || behind.contains(target));
+            let piece = &sample.manifest.capture.observation_id;
+            if !waits && is_settled(outbox, piece, recovery::restore_original(outbox, store, &sample.manifest)).await? {
+                target.iter().for_each(|target| returning.settled_sample(target, sample.place));
+                self.samples.remove(next);
+            } else {
+                behind.extend(target.cloned());
+                next += 1;
+            }
+        }
+        if self.is_finished() {
+            outbox.restores(false).await?;
         }
         Ok(())
     }
 
     /// Restores what the queue has room for and diagnoses what it holds. Whatever doesn't fit yet stays for the next call.
-    /// `polls_follow`: once everything is restored, the diagnoses can wait for the gaps between the polls. A long
-    /// backlog would keep the first poll waiting.
+    /// `polls_follow`: once everything is restored, the diagnoses can wait for the gaps between the polls.
     async fn settle(
         &mut self,
         outbox: &mut Outbox,
@@ -312,8 +372,7 @@ impl Restoration {
             Err(error) if outbox.refused_for_room(&error) => {}
             result => result?,
         }
-        // Without the last diagnosis of its database, a sample would begin a new history.
-        if self.heads.is_empty() && !(polls_follow && self.is_finished()) {
+        if !(polls_follow && self.is_finished()) {
             match drain_pending(outbox, policies, cancellation, Some(store)).await {
                 Err(error) if outbox.refused_for_room(&error) => {}
                 result => result?,
@@ -323,10 +382,21 @@ impl Restoration {
     }
 }
 
-/// Whether the next one may follow. One that can't be restored is tried again a few times. Then it stays in the archive
-/// alone, and its database begins a new history: without this end no database would ever be read.
-async fn is_settled(outbox: &Outbox, piece: &str, restored: Result<()>) -> Result<bool> {
-    match restored {
+/// What can't be read here has to come back like something that is missing.
+fn is_here(held: Result<bool>) -> Result<bool> {
+    match held {
+        Err(error) if is_its_own(&error) => Ok(false),
+        held => held,
+    }
+}
+
+/// Whether this one is done. One that can't be restored is tried again a few times. Then it stays in the archive alone,
+/// and its database begins a new history: without this end its new samples would never be diagnosed.
+async fn is_settled(outbox: &Outbox, piece: &str, restore: impl Future<Output = Result<()>>) -> Result<bool> {
+    if outbox.records().waits(Stage::Restore, piece) {
+        return Ok(false);
+    }
+    match restore.await {
         Ok(()) => outbox.records().went_well(Stage::Restore, piece).await.map(|()| true),
         Err(error) if is_its_own(&error) => {
             Ok(outbox.records().failed(Failed::new(Stage::Restore, piece), &error).await?.is_given_up())

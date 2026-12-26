@@ -66,6 +66,8 @@ pub(super) struct Archive {
     commits: Arc<AtomicU64>,
     blobs: Arc<MemoryBlobs>,
     silent: Arc<AtomicBool>,
+    /// The object whose first reader finds it silent.
+    silent_from: Arc<Mutex<Option<String>>>,
     signed_out: Arc<AtomicBool>,
     without_container: Arc<AtomicBool>,
     without_uploads: Arc<AtomicBool>,
@@ -77,6 +79,9 @@ pub(super) struct Archive {
 impl Archive {
     pub(super) fn answers(&self, answers: bool) {
         self.silent.store(!answers, Ordering::SeqCst);
+    }
+    pub(super) fn falls_silent_at(&self, object: &str) {
+        *self.silent_from.lock().unwrap() = Some(object.into());
     }
     /// Without a credential nobody asks it anything.
     pub(super) fn signs_in(&self, works: bool) {
@@ -124,6 +129,9 @@ impl Archive {
 #[async_trait::async_trait]
 impl ObjectReadTransport for Archive {
     async fn get(&self, key: &str) -> Result<Option<ObjectRead>> {
+        if self.silent_from.lock().unwrap().take_if(|object| object == key).is_some() {
+            self.answers(false);
+        }
         self.answer().await?;
         if self.without_container.load(Ordering::SeqCst) {
             return Ok(None);

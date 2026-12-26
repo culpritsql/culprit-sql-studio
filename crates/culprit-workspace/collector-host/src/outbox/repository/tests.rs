@@ -110,8 +110,11 @@ fn a_restored_sample_charges_what_it_adds_and_is_refused_after_the_first_read() 
     const ROWS: &str = r#"[[1,"row"]]"#;
     let root = tempfile::tempdir().unwrap();
     let mut journal = journal(root.path(), 1 << 30);
+    let ids = ["lost", "local", "later", "too late", "evidence"];
+    let revisions = ids.into_iter().zip((1..).map(|number| numbered(1, number))).collect::<BTreeMap<_, _>>();
     let input = |id: &'static str| diagnostics::NewInput {
         observation_id: id,
+        revision: revisions.get(id),
         version: 1,
         parent_json: "parent",
         source_json: "source",
@@ -143,6 +146,53 @@ fn a_restored_sample_charges_what_it_adds_and_is_refused_after_the_first_read() 
     let refused = restore(lifecycle, "too late", false).unwrap_err();
     assert_eq!(refused.detail, Some(ErrorDetail::Delivery(DeliveryProblem::Conflict)));
     assert_eq!(restore(lifecycle, "evidence", true).unwrap(), whole);
+}
+
+/// The analysis goes on where the last one ended, so the order of the reads counts and not that of their arrival.
+#[test]
+fn an_input_that_comes_back_late_goes_before_the_reads_that_came_after_it() {
+    let root = tempfile::tempdir().unwrap();
+    let mut journal = journal(root.path(), 1 << 30);
+    let mut lifecycle = StoreLifecycle::initial();
+    lifecycle.restores(true);
+    let arrived =
+        [("other owner", 3, 1, false), ("third", 2, 9, false), ("first", 1, u32::MAX, true), ("second", 2, 8, true)];
+    for (id, epoch, sequence, restored) in arrived {
+        let revision = numbered(epoch, sequence);
+        let input = diagnostics::NewInput {
+            observation_id: id,
+            revision: Some(&revision),
+            version: 1,
+            parent_json: "parent",
+            source_json: "source",
+            connection: "fixture",
+            investigation: None,
+        };
+        let added = journal.with_tx(|tx| {
+            if !restored {
+                return diagnostics::enroll_input(tx, input, None);
+            }
+            let body =
+                diagnostics::RestoredBody { metadata: input, encoded: "[]", checksum: "sum", evidence_only: false };
+            diagnostics::restore_input(tx, lifecycle, body, |_, _| Ok(())).map(drop)
+        });
+        added.unwrap();
+    }
+    let (mut order, mut after) = (vec![], 0);
+    while let Some((place, id)) = journal.with_conn(|conn| diagnostics::next_input(conn, 1, after)).unwrap() {
+        order.push(id);
+        after = place;
+    }
+    assert_eq!(order, ["first", "second", "third", "other owner"]);
+    let unnumbered = [None, Some(CaptureRevision { sequence: "4294967296".into(), ..numbered(1, 1) })];
+    for revision in unnumbered {
+        let refused = diagnostics::place(revision.as_ref()).unwrap_err();
+        assert_eq!(refused.detail, Some(ErrorDetail::Delivery(DeliveryProblem::Integrity)));
+    }
+}
+
+fn numbered(epoch: u64, sequence: u32) -> CaptureRevision {
+    CaptureRevision { outbox_id: "outbox".into(), owner_epoch: epoch.to_string(), sequence: sequence.to_string() }
 }
 
 #[test]

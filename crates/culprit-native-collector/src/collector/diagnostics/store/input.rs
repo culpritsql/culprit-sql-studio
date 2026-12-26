@@ -4,11 +4,11 @@ use crate::collector::{
     diagnostics::Inputs,
     outbox::{ChosenInput, PassedOver, SelectedInput, UnusableAnswer, is_missing, queue_room},
 };
-use culprit_collector_host::outbox::room::{Entrant, QueueRoom, Space};
+use culprit_collector_host::outbox::room::{Entrant, Kept, QueueRoom, Space};
 use culprit_core::telemetry::MssqlDiagnosticFocus;
 use culprit_model::locate_error;
 use culprit_model::{
-    CaptureIdentity, CaptureRevision,
+    CaptureIdentity,
     error::{NamedRule, RuleLocator},
     error_detail::{CollectionStop, DeliveryProblem},
 };
@@ -208,6 +208,7 @@ impl CaptureStore {
             let known = match self.input_target(&id) {
                 _ if waiting.inputs.contains(&id) => None,
                 Ok((target, _)) if waiting.targets.contains(&target) => None,
+                Ok((target, _)) if waiting.from.get(&target).is_some_and(|first| position >= *first) => None,
                 Ok(known) => Some(known),
                 Err(error) => {
                     return Ok(Some((passed, Err((SelectedInput { observation: id, target: None }, error)))));
@@ -772,13 +773,14 @@ impl CaptureStore {
             {
                 return Ok(HistoryStep::Stale(locate_error!(DeliveryProblem::Conflict.error())));
             }
-            let room = queue_room(tx, &limits, None)?;
+            let room = queue_room(tx, &limits, Kept::default())?;
             let added = stored::restore_input(
                 tx,
                 lifecycle,
                 stored::RestoredBody {
                     metadata: stored::NewInput {
                         observation_id: &input.parent.capture.observation_id,
+                        revision: input.parent.capture.revision.as_ref(),
                         version: DIAGNOSTIC_CONTROLLER_VERSION,
                         parent_json: &parent_json,
                         source_json: &source_json,
@@ -878,13 +880,7 @@ impl CaptureStore {
                 if prior.outbox_id != current.outbox_id {
                     return Err(locate_error!(DeliveryProblem::Conflict.error()));
                 }
-                let rank = |revision: &CaptureRevision| -> Result<(u64, u64)> {
-                    Ok((
-                        revision.owner_epoch.parse().map_err(|_| locate_error!(integrity()))?,
-                        revision.sequence.parse().map_err(|_| locate_error!(integrity()))?,
-                    ))
-                };
-                match rank(current)?.cmp(&rank(prior)?) {
+                match stored::place(Some(current))?.cmp(&stored::place(Some(prior))?) {
                     std::cmp::Ordering::Less => return Ok(()),
                     std::cmp::Ordering::Equal => {
                         if before != reference || previous != checkpoint {

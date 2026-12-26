@@ -3,6 +3,7 @@ use crate::outbox::{
     fixture::FixtureCaptures,
     records::registration::MAX_SYNTHESIS_RETAINED_VERSIONS,
     repository::{CaptureJournal, encode},
+    room::Kept,
 };
 use culprit_model::{CaptureIdentity, CaptureRevision, plan::digest};
 use culprit_protocol::{OutboxCaptureState, SourceWorkState};
@@ -80,7 +81,7 @@ impl Queue {
     }
 
     fn room(&self) -> QueueRoom {
-        self.journal.with_conn(|conn| QueueRoom::read(conn, self.journal.limits(), 1, None)).unwrap()
+        self.journal.with_conn(|conn| QueueRoom::read(conn, self.journal.limits(), 1, Kept::default())).unwrap()
     }
 
     /// One turn of the worker that empties the queue, up to the point where the archive has to answer.
