@@ -41,7 +41,7 @@ fn hours() -> Vec<Vec<Work>> {
     let quiet = || vec![runs(SLOW, 10, 1_000), usual()];
     let heavy = || vec![runs(SLOW, 100, 30_000), usual()];
     let mut failing = quiet();
-    failing.push(Work { failed: true, ..runs(FAILS, 2, 10) });
+    failing.push(Work { failed: true, ..runs(FAILS, 5, 10) });
     vec![quiet(), quiet(), failing, heavy(), heavy(), heavy()]
 }
 
