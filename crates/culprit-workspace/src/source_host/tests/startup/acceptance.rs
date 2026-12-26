@@ -280,6 +280,25 @@ async fn a_statement_in_a_procedure_or_with_parameters_is_called_responsible_too
 
 /// An idle session still has its lock. The server keeps its last batch, but that one can have come long after the lock.
 #[tokio::test(start_paused = true)]
+async fn a_blocker_that_still_runs_shows_its_statement_and_the_procedure_around_it() {
+    let mut server = Server::new(SHOP, vec![]);
+    let members = vec![Member { sent: Sent::InProcedure, ..runs(71, CLOSES_DAYS) }, waits_for(72, 71, COUNTS_STOCK)];
+    server.chains = vec![Chain { seen_by: 1, members, holder: Holder::OpenTransaction, object: "dbo.stock_days" }];
+    server.chains_last = true;
+    server.hours = Some(history(&[CLOSES_DAYS, COUNTS_STOCK], vec![]));
+    let collector = collected(server, 300).await;
+
+    let case = incident(&collector, "lock").await;
+    let participants = parsed(&case, "Participants");
+    let blocker = participants.as_array().unwrap().iter().find(|one| one["session"]["id"] == "71").unwrap();
+    let [known] = blocker["statements"].as_array().unwrap().as_slice() else { panic!("{blocker}") };
+    let known = known["statement"].get("statement").unwrap_or(&known["statement"]);
+    assert!(known["sql"]["text"].as_str().unwrap().contains("UPDATE dbo.stock_days"), "{known}");
+    assert_eq!(known["code"]["content"]["name"], PROCEDURE, "{known}");
+    assert_eq!(known["code"]["phase"], "running", "the statement is known, so nothing says why it isn't");
+}
+
+#[tokio::test(start_paused = true)]
 async fn the_last_batch_of_an_idle_session_is_only_suspected_and_only_if_its_transaction_began_in_it() {
     for (holder, status) in [(Holder::LastBatch, "candidates-only"), (Holder::OpenTransaction, "actor-only")] {
         let mut server = Server::new(SHOP, vec![]);

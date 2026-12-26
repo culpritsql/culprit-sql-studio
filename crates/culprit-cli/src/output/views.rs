@@ -23,7 +23,7 @@ pub(crate) fn session_work(session: &culprit_protocol::Session) -> (Option<Strin
     if let Some(code) = &session.code {
         let text = match code.batch() {
             Some(DefinitionPayload::Available { text, .. }) => Some(text.as_str()),
-            _ => None,
+            _ => session.sql.as_deref(),
         };
         let words = std::iter::once(code_note(code).render()).chain(missing).collect::<Vec<_>>();
         return (Some(words.join(" ")), text);

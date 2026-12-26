@@ -102,7 +102,8 @@ pub fn buffer_resource(page: u32, task: &str) -> String {
     )
 }
 
-fn participant_rec(ordinal: usize, row: &NativeRow) -> NativeRow {
+/// What SQL Server says about one request when the collector looks at it again.
+pub fn participant(ordinal: usize, row: &NativeRow) -> NativeRow {
     let mut values = vec![
         ("ordinal", Val::Int(ordinal as i64)),
         ("observed_at", Val::Text("2020-01-01T06:00:00Z".into())),
@@ -128,7 +129,7 @@ fn participant_rec(ordinal: usize, row: &NativeRow) -> NativeRow {
 }
 
 fn checked_task_rec(ordinal: usize, row: &NativeRow) -> NativeRow {
-    let participant = participant_rec(ordinal, row);
+    let participant = participant(ordinal, row);
     let mut fields = participant.columns().map(|(key, value)| (key, value.clone())).collect::<Vec<_>>();
     for (output, input) in [
         ("checked_task_address", "task_address"),
@@ -188,7 +189,7 @@ pub fn header(ordinal: usize, page: i64) -> NativeRow {
 }
 
 fn successful_rec_replies(rows: Vec<NativeRow>) -> Vec<Vec<NativeRow>> {
-    let participants = rows.iter().enumerate().map(|(index, row)| participant_rec(index, row)).collect::<Vec<_>>();
+    let participants = rows.iter().enumerate().map(|(index, row)| participant(index, row)).collect::<Vec<_>>();
     let addresses = rows
         .iter()
         .filter_map(|row| {
@@ -239,7 +240,7 @@ fn holder_point(task: &NativeRow, owners: &[NativeRow]) -> Vec<NativeRow> {
     rows.extend(owners.iter().map(|owner| {
         merge_rec(
             owner,
-            &participant_rec(1, owner),
+            &participant(1, owner),
             &[
                 ("task_visibility", Val::Bool(true)),
                 ("actor_user_process", Val::Bool(true)),
@@ -294,7 +295,7 @@ pub fn writer_checks(rows: &[NativeRow], database: &str) -> Vec<Vec<NativeRow>> 
         "<ShowPlanXML><BatchSequence><Batch><Statements><StmtSimple StatementText=\"{STATEMENT}\" StatementType=\"INSERT\"><QueryPlan><RelOp NodeId=\"1\" PhysicalOp=\"Clustered Index Insert\" LogicalOp=\"Insert\" EstimateRows=\"1\" EstimateRebinds=\"0\" EstimateRewinds=\"0\" EstimateCPU=\"0.001\" EstimateIO=\"0.01\" EstimatedTotalSubtreeCost=\"0.1\" Parallel=\"false\"><Update><Object Database=\"[{database}]\" Schema=\"[dbo]\" Table=\"[orders]\" Index=\"[PK_orders]\"/></Update></RelOp></QueryPlan></StmtSimple></Statements></Batch></BatchSequence></ShowPlanXML>"
     );
     let is_there = |row: &&NativeRow| !matches!(native(row, "session_id"), Val::Null);
-    let checks = rows.iter().enumerate().map(|(index, row)| participant_rec(index, row)).collect::<Vec<_>>();
+    let checks = rows.iter().enumerate().map(|(index, row)| participant(index, row)).collect::<Vec<_>>();
     let requests = rows.iter().zip(&checks).map(|(row, check)| merge_rec(row, check, &[])).collect();
     let (waiter, candidates) = rows.split_last().unwrap();
     if !is_there(&waiter) {

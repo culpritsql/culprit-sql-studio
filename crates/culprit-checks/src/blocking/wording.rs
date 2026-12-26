@@ -79,14 +79,15 @@ pub(crate) fn transaction_name(owner: TransactionWaitOwner, native_id: &str) -> 
     }
 }
 
-/// Why a request has no current statement, and which code it ran. The text of a batch isn't part of the words.
+/// Which code a request ran, and if it has no current statement, why. The text of a batch isn't part of the words.
 pub fn code_note(code: &RequestCode) -> Message {
     let why = match code.phase {
-        CodePhase::Compiling => message!("view.request_code.compiling"),
-        CodePhase::Ended => message!("view.request_code.ended"),
-        CodePhase::Unknown => message!("view.request_code.unknown"),
+        CodePhase::Running => None,
+        CodePhase::Compiling => Some(message!("view.request_code.compiling")),
+        CodePhase::Ended => Some(message!("view.request_code.ended")),
+        CodePhase::Unknown => Some(message!("view.request_code.unknown")),
     };
-    let mut words = vec![why];
+    let mut words = Vec::from_iter(why);
     match &code.content {
         CodeContent::Batch { text } if text.is_available() => words.push(message!("view.request_code.batch")),
         CodeContent::Batch { .. } | CodeContent::Unknown => {}
@@ -294,7 +295,7 @@ mod tests {
     }
 
     #[test]
-    fn a_request_without_a_statement_says_why_and_names_its_code() {
+    fn a_request_names_its_code_and_says_why_it_has_no_statement() {
         let note = |phase, content| {
             let identity = CodeIdentity::new(NativeIdentity::new("02AB"));
             code_note(&RequestCode { identity, content, phase }).render()
@@ -321,6 +322,7 @@ mod tests {
                 format!("{ended} The request was in dbo.close_day."),
             ),
             (CodePhase::Ended, module(None, None), format!("{ended} {unnamed}")),
+            (CodePhase::Running, module(Some("dbo.close_day"), None), "The request was in dbo.close_day.".into()),
             (
                 CodePhase::Ended,
                 module(None, Some(how())),

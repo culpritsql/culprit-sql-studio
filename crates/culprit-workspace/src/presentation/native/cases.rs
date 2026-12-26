@@ -3,9 +3,12 @@
 use super::*;
 use culprit_checks::{blocking::code_note, case::words};
 use culprit_model::{EngineId, i18n::Message, plan::DefinitionPayload, t};
-use culprit_protocol::derived_diagnosis::{
-    DerivedCase,
-    participants::{DerivedParticipant, DerivedStatement},
+use culprit_protocol::{
+    activity::CodePhase,
+    derived_diagnosis::{
+        DerivedCase,
+        participants::{DerivedParticipant, DerivedStatement},
+    },
 };
 
 pub(super) fn case(engine: &EngineId, answer: &DerivedCase) -> String {
@@ -93,15 +96,17 @@ fn append_statement(output: &mut String, known: &DerivedStatement) {
     if let Some(found) = &known.history {
         append_detail(output, sentences(&words::in_history(found)));
     }
-    match &known.code {
-        // The label says that the text isn't one statement.
-        Some(code) if !known.sql.is_available() => {
-            append_detail(output, preview(&code_note(code).render()));
-            if let Some(batch) = code.batch() {
-                append_sql(output, batch);
-            }
-        }
-        _ => append_sql(output, &known.sql),
+    let (around, instead) = match &known.code {
+        Some(code) if code.phase == CodePhase::Running => (Some(code), None),
+        code => (None, code.as_ref().filter(|_| !known.sql.is_available())),
+    };
+    // The label names the procedure around the statement, or says that the text isn't one statement.
+    if let Some(code) = around.or(instead) {
+        append_detail(output, preview(&code_note(code).render()));
+    }
+    match instead {
+        Some(code) => code.batch().into_iter().for_each(|batch| append_sql(output, batch)),
+        None => append_sql(output, &known.sql),
     }
 }
 

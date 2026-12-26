@@ -39,7 +39,7 @@ use culprit_model::coverage::UnreadCount;
 use culprit_model::plan::{DefinitionPayload, PayloadUnavailable};
 use culprit_model::{ActivityKey, Error, ErrorCode, Result, SourceFailure, StateSourceCoverage};
 use culprit_protocol::activity::{
-    ActivityDetailStatus, ActivityWaitOwner, CodeContent, CountedSessions, MissingReason, RequestCode,
+    ActivityDetailStatus, ActivityWaitOwner, CodeContent, CodePhase, CountedSessions, MissingReason, RequestCode,
 };
 use culprit_protocol::activity::{ActivityFrameParticipant, ActivityIndex as NativeActivityIndex};
 use culprit_protocol::{CollectionBudget, CollectionStop, SourceShutdown};
@@ -114,7 +114,9 @@ impl ActivityRecord {
             Ok(text) => NativeStatement::Available(text),
             Err(reason) => NativeStatement::Unavailable(reason),
         };
-        if let Some(code) = &mut self.facts.code
+        if let Some(ran) = self.current_locator.as_ref().filter(|_| self.facts.statement_identity.is_some()) {
+            self.facts.code = ran.module_around(answer.module);
+        } else if let Some(code) = &mut self.facts.code
             && let CodeContent::Module { object, .. } = &code.content
         {
             code.content = crate::request_work::mssql_module(object.clone(), answer.module);
@@ -127,7 +129,7 @@ impl ActivityRecord {
     }
     pub fn into_redacted_point(self) -> MssqlActivityPoint {
         let mut observation = self.facts;
-        if let Some(code) = observation.code.take() {
+        if let Some(code) = observation.code.take_if(|code| code.phase != CodePhase::Running) {
             // The text is the whole batch. It belongs to the code, and there is no statement.
             observation.statement = DefinitionPayload::Unavailable { reason: PayloadUnavailable::Missing };
             let content = match (code.content, self.current_sql) {

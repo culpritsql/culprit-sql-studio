@@ -127,6 +127,10 @@ pub(super) struct Server {
     pub(super) fork: &'static str,
     /// Sessions that one poll finds beside the ones that wait.
     pub(super) chains: Vec<Chain>,
+    /// The chain that a poll found is still there when the collector asks about it.
+    pub(super) chains_last: bool,
+    /// The rows of the chain in the last poll.
+    chained: Vec<NativeRow>,
     /// `None` if nobody set up the event session.
     pub(super) deadlocks: Option<Vec<ScriptedDeadlock>>,
     /// The first statement that fits runs into its time limit. The server confirms its end.
@@ -161,6 +165,8 @@ impl Server {
             started: 100,
             fork: "native-recovery-fork",
             chains: vec![],
+            chains_last: false,
+            chained: vec![],
             deadlocks: None,
             stalls: None,
             followup,
@@ -310,6 +316,10 @@ impl Server {
             0 => vec![self.row(&scripted::metadata_of(self.edition), now)],
             // The question about a page ends with the texts of everybody who waited for it.
             1 if sql == statement_texts::query() => texts(parameters),
+            1 if self.chains_last && sql.contains("AS checked_session_id") => {
+                let named = sessions(parameters).into_iter().filter_map(|session| self.in_the_chain(session));
+                named.enumerate().map(|(at, row)| self.row(&page_targets::participant(at, row), now)).collect()
+            }
             1 => {
                 let rights = [
                     ("page_info_available", Val::Int(1)),
@@ -317,6 +327,9 @@ impl Server {
                     ("task_visibility", Val::Bool(true)),
                 ];
                 vec![self.row(&with(&context, &rights), now)]
+            }
+            2 if !sql.contains("idle_connection_scope") && self.chains_last && !self.chained.is_empty() => {
+                self.chained.iter().map(|row| self.row(row, now)).collect()
             }
             // The whole question about a chain begins with the same view as a poll, and by then its sessions are gone.
             2 if !sql.contains("idle_connection_scope") => vec![self.row(&census_row(NAMED, None, "Sleeping"), now)],
@@ -329,8 +342,9 @@ impl Server {
                 let named = self.row(&census_row(NAMED, None, "Sleeping"), now);
                 let chained = self.chains.iter().filter(|chain| chain.seen_by == self.censuses);
                 let chained = chained.flat_map(|chain| chain.rows(self, now)).collect::<Vec<_>>();
-                let rows = waits.iter().map(|wait| self.waiting(wait, now)).chain([named]).chain(chained);
+                let rows = waits.iter().map(|wait| self.waiting(wait, now)).chain([named]).chain(chained.clone());
                 let rows = rows.map(self.as_polled).collect();
+                self.chained = chained;
                 self.censuses += 1;
                 rows
             }
@@ -360,17 +374,21 @@ impl Server {
     /// The requests that may write to a page are those of the last poll. The reader asks in the middle of its question
     /// about the page, so the answers about them come before the rest of that one.
     fn find_writers(&mut self, parameters: &[SqlParameter], now: DateTime<Utc>) {
-        let [SqlParameter::Text(selected)] = parameters else { panic!("{parameters:?}") };
-        let sessions = selected.split("session=\"").skip(1).map(|row| row.split('"').next().unwrap().parse().unwrap());
         let ended = |session| {
             let row = census_row(session, Some(0), "Running");
             NativeRow::of(&row.columns().map(|(name, _)| (name, Val::Null)).collect::<Vec<_>>())
         };
-        let requests = sessions.map(|session| self.found(session, now).unwrap_or_else(|| ended(session)));
+        let requests =
+            sessions(parameters).into_iter().map(|session| self.found(session, now).unwrap_or_else(|| ended(session)));
         let requests = requests.collect::<Vec<_>>();
         for reply in page_targets::writer_checks(&requests, &self.database).into_iter().rev() {
             self.followup.push_front(Ok(reply));
         }
+    }
+
+    fn in_the_chain(&self, session: i64) -> Option<&NativeRow> {
+        let id = Val::Int(session);
+        self.chained.iter().find(|row| row.columns().any(|(name, value)| name == "session_id" && *value == id))
     }
 
     /// How often somebody asked for the counters of the hour.
@@ -381,6 +399,12 @@ impl Server {
     pub(super) fn asked(&self, parameters: usize) -> usize {
         self.statements.iter().filter(|(_, count)| *count == parameters).count()
     }
+}
+
+/// The sessions that a question names.
+fn sessions(parameters: &[SqlParameter]) -> Vec<i64> {
+    let [SqlParameter::Text(selected)] = parameters else { panic!("{parameters:?}") };
+    selected.split("session=\"").skip(1).map(|row| row.split('"').next().unwrap().parse().unwrap()).collect()
 }
 
 /// SQL Server still has every text.

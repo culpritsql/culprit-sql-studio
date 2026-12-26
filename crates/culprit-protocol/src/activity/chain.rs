@@ -225,7 +225,7 @@ impl ChainMember {
         Self {
             key: row.key.clone(),
             statement: row.statement_identity.clone(),
-            code: row.code.as_ref().map(|code| code.identity.clone()),
+            code: row.code_without_a_statement().cloned(),
             query_hash: row.query_hash.clone(),
             last_request: row.last_request().map(ended),
             transaction: row.open_transaction().map(str::to_owned),

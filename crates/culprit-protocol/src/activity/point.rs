@@ -14,8 +14,8 @@ use ts_rs::TS;
 
 use super::{
     ActivityBlockingStatus, ActivityCounters, ActivityFrameEntry, ActivityFrameParticipant, ActivityLock, ActivityWait,
-    ActivityWaitClass, ActivityWaitOwner, CountedWaiters, MAX_QUESTION_TEXT_BYTES, PreviousRequest, RequestCode,
-    RequestWork, RunKey, RunningRequest, WorkName,
+    ActivityWaitClass, ActivityWaitOwner, CodeIdentity, CodePhase, CountedWaiters, MAX_QUESTION_TEXT_BYTES,
+    PreviousRequest, RequestCode, RequestWork, RunKey, RunningRequest, WorkName,
 };
 
 /// Only native sessions whose engine is fixed by their type grant unscoped generation authority.
@@ -97,7 +97,8 @@ pub struct ActivityPoint<Session, Lock> {
     #[serde(skip_serializing_if = "Option::is_none")]
     #[ts(optional)]
     pub statement_identity: Option<NativeIdentity>,
-    /// Present only if the server named the text of the request, but no current statement in it.
+    /// What the request ran if the server named no current statement in it, and else the procedure around the statement,
+    /// if somebody read its name.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     #[ts(optional)]
     pub code: Option<RequestCode>,
@@ -135,6 +136,11 @@ impl<Session, Lock> ActivityPoint<Session, Lock> {
     /// The text of what the session runs now: its statement, or the whole batch if the server named no statement.
     pub fn current_text(&self) -> &DefinitionPayload {
         self.code.as_ref().and_then(RequestCode::batch).unwrap_or(&self.statement)
+    }
+
+    /// What the server named of the request instead of a statement.
+    pub fn code_without_a_statement(&self) -> Option<&CodeIdentity> {
+        self.code.as_ref().filter(|_| self.statement_identity.is_none()).map(|code| &code.identity)
     }
 
     /// The row as a question about it names it.
@@ -237,7 +243,7 @@ impl<Session, Lock> ActivityPoint<Session, Lock> {
     }
 
     pub fn work(&self) -> RequestWork<'_> {
-        RequestWork::new(self.statement_identity.as_ref(), self.code.as_ref().map(|code| &code.identity))
+        RequestWork::new(self.statement_identity.as_ref(), self.code_without_a_statement())
     }
 
     /// Bind native context and locks without decoding, cloning or reinterpreting a row.
@@ -495,10 +501,11 @@ impl ActivityIdentity<'_> {
             && self.query_hash.is_none_or(valid_activity_label)
             && self.statement_identity.is_none_or(|identity| self.key.request.is_some() && identity.is_valid())
             && self.code.is_none_or(|code| {
-                self.key.request.is_some()
-                    && self.statement_identity.is_none()
-                    && !self.statement.is_available()
-                    && code.is_valid()
+                let fits = match self.statement_identity {
+                    Some(statement) => code.surrounds(statement),
+                    None => code.phase != CodePhase::Running && !self.statement.is_available(),
+                };
+                self.key.request.is_some() && fits && code.is_valid()
             })
             && self.previous.is_none_or(|previous| self.idle && !self.statement.is_available() && previous.is_valid())
             && self.client.is_none_or(ActivityClient::is_valid)
@@ -821,8 +828,20 @@ mod tests {
         assert!(valid(true, None, Some(&batch), &missing));
         assert!(valid(true, Some(&of_batch), None, &text("one statement")));
         assert!(!valid(false, None, Some(&batch), &missing), "a session that runs nothing");
-        assert!(!valid(true, Some(&of_batch), Some(&batch), &missing), "a statement and its code");
+        assert!(!valid(true, Some(&of_batch), Some(&batch), &missing), "a statement and a batch");
         assert!(!valid(true, None, Some(&batch), &text("the whole batch")), "a batch in the place of a statement");
+        let procedure = |handle: &str, phase| RequestCode {
+            identity: CodeIdentity::new(NativeIdentity::new(handle)),
+            content: CodeContent::module(NativeIdentity::new("7"), Some("shop.close_day".into()), None),
+            phase,
+        };
+        let around = procedure("statement", CodePhase::Running);
+        assert!(valid(true, Some(&of_batch), Some(&around), &text("one statement")));
+        assert!(valid(true, Some(&of_batch), Some(&around), &missing));
+        assert!(!valid(true, None, Some(&around), &missing), "it surrounds a statement that nobody named");
+        for other in [procedure("another", CodePhase::Running), procedure("statement", CodePhase::Ended)] {
+            assert!(!valid(true, Some(&of_batch), Some(&other), &text("one statement")), "{other:?}");
+        }
         let nameless = CodeIdentity::new(NativeIdentity::new(""));
         assert!(!valid(true, None, Some(&RequestCode { identity: nameless, ..batch.clone() }), &missing));
 

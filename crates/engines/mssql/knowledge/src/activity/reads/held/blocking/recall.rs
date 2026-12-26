@@ -92,14 +92,15 @@ impl RecordedWork {
             Ok(text) => DefinitionPayload::sql_with_grammar(&text, &culprit_mssql_portable::GRAMMAR),
             Err(reason) => DefinitionPayload::Unavailable { reason },
         };
-        let code = match (self.code().or(code.map(code_of)), &self.work) {
-            (Some(RequestCode { identity, content: CodeContent::Module { object, .. }, phase }), _) => {
-                Some(RequestCode { identity, content: mssql_module(object, module), phase })
+        let code = match &self.work {
+            Work::Statement(statement) => {
+                RequestLocator::from_identity(statement).and_then(|ran| ran.module_around(module))
             }
-            // The batch around the statement wasn't asked for.
-            (_, Work::Statement(_)) | (None, _) => None,
-            (Some(code), Work::Code(_) | Work::LastBatch { .. }) => {
-                Some(RequestCode { content: CodeContent::Batch { text: text.clone() }, ..code })
+            Work::Code(_) | Work::LastBatch { .. } => {
+                self.code().or(code.map(code_of)).map(|code| match code.content {
+                    CodeContent::Module { object, .. } => RequestCode { content: mssql_module(object, module), ..code },
+                    _ => RequestCode { content: CodeContent::Batch { text: text.clone() }, ..code },
+                })
             }
         };
         // A whole batch or procedure isn't the statement.

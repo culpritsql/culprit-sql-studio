@@ -1,4 +1,4 @@
-//! What a request ran when the server named its text but no statement in it.
+//! The code that a request ran: all there is if the server named no statement in it, and else the procedure around it.
 use crate::{GrammarProfile, NativeIdentity, plan::DefinitionPayload};
 use serde::{Deserialize, Serialize};
 use ts_rs::TS;
@@ -37,19 +37,21 @@ impl CodeIdentity {
     }
 }
 
-/// Why the server named no current statement of a request. Only the reader of an engine can tell.
+/// Whether the server named the current statement of a request, and if not, why. Only the reader of an engine can tell.
 #[derive(Serialize, Deserialize, TS, Clone, Copy, Debug, PartialEq, Eq, crate::EngineOwners)]
 #[engine_owners(api = crate)]
 #[serde(rename_all = "kebab-case")]
 pub enum CodePhase {
     /// The server was still compiling the code.
     Compiling,
+    /// The server named the statement, so this is only the procedure around it.
+    Running,
     /// The last statement had ended, but the request hadn't.
     Ended,
     Unknown,
 }
 
-/// The code of a request without a current statement.
+/// The code of a request. Next to a current statement it is the procedure that the statement belongs to.
 #[derive(Serialize, Deserialize, TS, Clone, Debug, PartialEq, Eq, crate::EngineOwners)]
 #[engine_owners(api = crate)]
 #[serde(deny_unknown_fields)]
@@ -119,6 +121,13 @@ impl RequestCode {
                         && lookup.as_ref().is_none_or(|lookup| name.is_none() && lookup.is_valid())
                 }
             }
+    }
+
+    /// The procedure that this statement belongs to. A batch says nothing about its statement that the statement doesn't.
+    pub fn surrounds(&self, statement: &NativeIdentity) -> bool {
+        self.phase == CodePhase::Running
+            && matches!(self.content, CodeContent::Module { .. })
+            && self.identity.contains(statement)
     }
 
     /// Whether it says more than the server's handle: the text of the batch, or the name of the module.

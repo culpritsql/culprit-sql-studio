@@ -4,7 +4,7 @@ use crate::reports::mssql::{PageWaitExplanation, PageWaitRecordedIncident, PageW
 use culprit_checks::blocking::code_note;
 use culprit_model::{
     plan::{ActivityClient, DefinitionPayload},
-    request_code::RequestCode,
+    request_code::{CodePhase, RequestCode},
     t,
 };
 
@@ -84,7 +84,7 @@ fn append_statement_context(
     if let Some(code) = code {
         line(text, &code_note(code).render());
     }
-    if code.is_none_or(|code| code.batch().is_some()) {
+    if code.is_none_or(|code| code.batch().is_some() || code.phase == CodePhase::Running) {
         line(text, &statement::sql(Some(code.and_then(RequestCode::batch).unwrap_or(sql))));
     }
     if client.is_some() {

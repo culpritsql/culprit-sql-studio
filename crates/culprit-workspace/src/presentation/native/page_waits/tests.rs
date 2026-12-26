@@ -148,6 +148,19 @@ fn a_recorded_request_without_a_statement_shows_its_batch_or_its_procedure() {
 }
 
 #[test]
+fn a_recorded_statement_shows_its_text_and_the_procedure_around_it() {
+    let statement = || DefinitionPayload::from_redacted_text("UPDATE dbo.days SET closed = ?".into());
+    let identity = CodeIdentity::new(NativeIdentity::new("handle-canary"));
+    let content = CodeContent::module(NativeIdentity::new("7"), Some("dbo.close_day".into()), None);
+    let code = RequestCode { identity, content, phase: CodePhase::Running };
+    let mut incident = report(statement());
+    incident.recorded_incident.as_mut().unwrap().code = Some(code);
+    let output = page_waits(&incident);
+    assert!(output.contains("dbo.close_day") && output.contains(&statement::sql(Some(&statement()))), "{output}");
+    assert!(!output.contains(&t!("view.request_code.unknown")), "{output}");
+}
+
+#[test]
 fn absent_authenticated_originals_do_not_create_recorded_context_or_sql() {
     let mut report = report(DefinitionPayload::sql_with_grammar(
         "SELECT * FROM dbo.recorded_waiter",

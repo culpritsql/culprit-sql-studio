@@ -45,7 +45,9 @@ pub async fn read<R: SqlServerSession>(
             let statement = if record.facts.key.request.is_some() { &record.current_sql } else { &record.previous_sql };
             let sql = match statement {
                 // The text of a request without a current statement is its whole batch. The point has it as such.
-                NativeStatement::Available(_) if record.facts.code.is_some() => Err(PayloadUnavailable::Missing),
+                NativeStatement::Available(_) if record.facts.code_without_a_statement().is_some() => {
+                    Err(PayloadUnavailable::Missing)
+                }
                 NativeStatement::Available(text) if text.trim().is_empty() => Err(PayloadUnavailable::Missing),
                 NativeStatement::Available(text) => Ok(text.trim().to_owned()),
                 NativeStatement::Unavailable(reason) => Err(*reason),

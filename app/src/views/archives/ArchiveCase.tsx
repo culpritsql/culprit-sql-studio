@@ -7,6 +7,7 @@ import type { DerivedStatement } from "../../gen/DerivedStatement";
 import { type InspectArtifacts, participantOriginals } from "../../lib/archive-artifacts";
 import { claimWords, confidenceWords, gapWords, historyWords, impactWords, narrowedWords, participantName, partInCase, partWords, sharedWaitWords, sightingWords, statementOf, statementWords, waitWords } from "../../lib/case-words";
 import { t } from "../../lib/i18n";
+import { surroundsStatement } from "../../lib/request-code";
 import { ArchiveSql } from "./ArchiveSql";
 
 const text = (value: string) => nativeTextPreview(value, 2000);
@@ -63,11 +64,16 @@ function Participant({ participant, onArtifacts }: { participant: DerivedPartici
   </article>;
 }
 
-/** Without a statement of its own it shows the batch or module, and says that the statement in it isn't known. */
+/** Without a statement of its own it shows the batch or module, and says that the statement in it isn't known. Else it names
+ the procedure around the statement. */
 function Statement({ statement }: { statement: DerivedStatement }) {
+  const { code } = statement;
+  const around = code != null && surroundsStatement(code);
+  const instead = code != null && !around && statement.sql.state !== "available";
   return <>
     {statement.history && <p className="muted">{historyWords(statement.history)}</p>}
-    {statement.code && statement.sql.state !== "available" ? <RequestCodeDetails code={statement.code} /> : <ArchiveSql sql={statement.sql} />}
+    {code && (around || instead) && <RequestCodeDetails code={code} />}
+    {!instead && <ArchiveSql sql={statement.sql} />}
   </>;
 }
 

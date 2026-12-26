@@ -1,7 +1,8 @@
 //! SQL Server's locators of a statement, or of the text around it, are encoded once for baseline and guarded detail reads.
 use super::RequestLocator;
 use crate::request_work::{
-    decode_statement_identity, mssql_request_code, mssql_request_code_identity, mssql_request_statement_identity,
+    decode_statement_identity, mssql_module_around, mssql_request_code, mssql_request_code_identity,
+    mssql_request_statement_identity,
 };
 use culprit_model::NativeIdentity;
 use culprit_protocol::activity::{RequestCode, RequestWork};
@@ -45,6 +46,11 @@ impl RequestLocator {
             end: locator.end,
             database: locator.database as i32,
         })
+    }
+
+    /// The procedure that the statement at this place belongs to.
+    pub fn module_around(&self, name: Option<String>) -> Option<RequestCode> {
+        mssql_module_around(&self.handle, u32::try_from(self.database).ok()?, name)
     }
 
     /// Where a later read has to look for this work, if SQL Server named any.

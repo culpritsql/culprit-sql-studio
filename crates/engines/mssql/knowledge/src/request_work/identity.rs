@@ -56,6 +56,13 @@ pub fn mssql_request_code(handle: &str, database: u32) -> Option<RequestCode> {
     Some(RequestCode { identity: mssql_request_code_identity(handle, database)?, content, phase })
 }
 
+/// The procedure, function or trigger that a statement belongs to. `None` for a statement of a batch.
+pub fn mssql_module_around(handle: &str, database: u32, name: Option<String>) -> Option<RequestCode> {
+    let RequestCode { identity, content, .. } = mssql_request_code(handle, database)?;
+    let CodeContent::Module { object, .. } = content else { return None };
+    Some(RequestCode { identity, content: mssql_module(object, name), phase: CodePhase::Running })
+}
+
 /// Why the request named no statement of its code, as far as its command and its wait say it.
 pub fn mssql_code_phase(code: &RequestCode, command: Option<&str>, wait: Option<&str>) -> CodePhase {
     if wait == Some(COMPILATION_ADMISSION_WAIT) {

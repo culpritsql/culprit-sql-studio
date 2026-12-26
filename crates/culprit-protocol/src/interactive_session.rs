@@ -152,7 +152,7 @@ pub struct Session {
 
 impl Session {
     /// The SQL of a session, and why it has none. If the server named a batch instead of a statement, the reason
-    /// is that of the batch.
+    /// is that of the batch. The procedure around a statement changes nothing about it.
     pub fn sql_or_reason(
         sql: std::result::Result<String, PayloadUnavailable>,
         code: Option<&crate::activity::RequestCode>,
@@ -161,7 +161,8 @@ impl Session {
             Ok(sql) => return (Some(sql), None),
             Err(reason) => reason,
         };
-        let Some(code) = code else { return (None, Some(reason)) };
+        let instead = code.filter(|code| code.phase != crate::activity::CodePhase::Running);
+        let Some(code) = instead else { return (None, Some(reason)) };
         match code.batch() {
             Some(DefinitionPayload::Unavailable { reason }) => (None, Some(*reason)),
             _ => (None, None),
@@ -401,6 +402,10 @@ mod tests {
             (None, Some(PayloadUnavailable::Restricted)),
             (Some(read), None),
             (Some(unread), Some(PayloadUnavailable::Oversized)),
+            (
+                Some(RequestCode { phase: CodePhase::Running, ..procedure.clone() }),
+                Some(PayloadUnavailable::Restricted),
+            ),
             (Some(procedure), None),
             (Some(named(CodeContent::Unknown)), None),
         ] {

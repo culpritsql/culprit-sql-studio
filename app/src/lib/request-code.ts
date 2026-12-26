@@ -1,9 +1,9 @@
 import type { RequestCode } from "../gen/RequestCode";
 import { t } from "./i18n";
 
-/** Why the request has no current statement, and which code it ran. The words are those of the reports. */
+/** Which code the request ran, and if it has no current statement, why. The words are those of the reports. */
 export function requestCodeNote({ content, phase }: RequestCode): string {
-  const words = [t(`view.request_code.${phase}`)];
+  const words = phase === "running" ? [] : [t(`view.request_code.${phase}`)];
   if (content.kind === "batch" && content.text.state === "available") words.push(t("view.request_code.batch"));
   if (content.kind === "module" && content.name) words.push(t("view.request_code.module", { module: content.name }));
   if (content.kind === "module" && !content.name) {
@@ -11,6 +11,11 @@ export function requestCodeNote({ content, phase }: RequestCode): string {
     if (content.lookup) words.push(t("view.request_code.lookup", { ...content.lookup }));
   }
   return words.join(" ");
+}
+
+/** The server named the statement, and the code is only the procedure around it. */
+export function surroundsStatement({ phase }: RequestCode): boolean {
+  return phase === "running";
 }
 
 /** The whole batch, if it was read. */

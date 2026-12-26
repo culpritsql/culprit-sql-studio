@@ -112,6 +112,32 @@ async fn a_text_belongs_to_the_statement_that_the_poll_saw() {
         assert!(xml.contains(&format!("handle=\"{}\" begin=\"0\" end=\"-1\"", "AB".repeat(64))), "{xml}");
     }
 }
+/// The first thing that a person asks about a statement is where it stands. A batch has no name, so nothing is said there.
+#[tokio::test]
+async fn a_statement_keeps_its_text_and_the_name_of_the_procedure_around_it() {
+    use culprit_protocol::activity::CodeContent;
+    let procedure = format!("03000700E1A3B20E{}", "0".repeat(24));
+    let of = |handle: &str| fixture::running(&metadata(42), handle);
+    let named = |name: Option<&str>| {
+        replace(&details(0, "SELECT 1"), &[("module_name", name.map_or(Val::Null, |name| Val::Text(name.into())))])
+    };
+    for (row, answer, expected) in [
+        (of(&procedure), named(Some("dbo.close_day")), Some(Some("dbo.close_day"))),
+        (of(&procedure), named(None), Some(None)),
+        (of("02AB"), named(None), None),
+    ] {
+        let mut reader = reader(vec![Ok(vec![row]), Ok(vec![answer])], IdentityDetail::AzureDatabase);
+        let (_, observations) = enriched(&mut reader).await;
+        let [row] = observations.as_slice() else { panic!("{observations:?}") };
+        assert!(row.is_valid() && row.statement.is_available() && row.statement_identity.is_some(), "{row:?}");
+        let name = row.code.as_ref().map(|code| match &code.content {
+            CodeContent::Module { name, .. } => name.as_deref(),
+            other => panic!("{other:?}"),
+        });
+        assert_eq!(name, expected);
+    }
+}
+
 #[tokio::test]
 async fn multiple_requests_on_one_session_keep_their_own_text_even_when_results_are_reordered() {
     let second = replace(

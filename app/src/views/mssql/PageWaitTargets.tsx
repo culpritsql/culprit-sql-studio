@@ -17,6 +17,7 @@ import { digits } from "../../lib/format";
 import { key, t } from "../../lib/i18n";
 import { observationRows } from "../../lib/observation-rows";
 import { pageWaitReferenceKey } from "../../lib/page-wait-reference";
+import { surroundsStatement } from "../../lib/request-code";
 import { NativeReference, NativeTime, NativeValue } from "../../components/NativeObservationFields";
 import { ObservationList } from "../../components/ObservationList";
 import { RequestCodeDetails } from "../../components/RequestCodeDetails";
@@ -60,7 +61,10 @@ function RecordedRequest({ request }: { request: PageWaitRecordedRequest }) {
 }
 
 function RecordedWork({ sql, code }: { sql: DefinitionPayload; code: RequestCode | null }) {
-  return code ? <RequestCodeDetails code={code} /> : <RecordedStatement sql={sql} />;
+  return <>
+    {code && <RequestCodeDetails code={code} />}
+    {(!code || surroundsStatement(code)) && <RecordedStatement sql={sql} />}
+  </>;
 }
 
 function RecordedStatement({ sql }: { sql: DefinitionPayload }) {

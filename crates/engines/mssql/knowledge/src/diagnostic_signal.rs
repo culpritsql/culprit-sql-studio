@@ -78,7 +78,7 @@ impl MssqlDiagnosticSignal {
         let class = point.request_wait()?.class?;
         let key = &point.key;
         let statement_identity = &point.statement_identity;
-        let code = point.code.as_ref().map(|code| code.identity.clone());
+        let code = point.code_without_a_statement().cloned();
         let local = point.scope == ActivityScopeBasis::RequestDatabase;
         match class {
             ActivityWaitClass::CompilationAdmission => Some(Self::CompilationAdmission {
@@ -108,7 +108,7 @@ impl MssqlDiagnosticSignal {
             .map(|resource| Self::PageWait {
                 key: point.key.clone(),
                 statement_identity: point.statement_identity.clone(),
-                code: point.code.as_ref().map(|code| code.identity.clone()),
+                code: point.code_without_a_statement().cloned(),
                 resource: resource.clone(),
             })
     }

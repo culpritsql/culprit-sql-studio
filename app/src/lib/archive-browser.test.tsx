@@ -86,3 +86,14 @@ test("a request without a current statement shows its procedure and says that th
   const html = renderToStaticMarkup(<ArchiveIncident value={value} />);
   expect(html).toContain("sales.close_day"); expect(html).toContain("query 812&lt;b&gt; of the query history"); expect(html).toContain("plan 31");
 });
+
+test("a statement that stands in a procedure shows its SQL and names the procedure", () => {
+  const value = warehouseIncidentCase();
+  const known = value.report.incidents[0]!.case.participants.entries[0]!.statements[0]!;
+  if (known.kind !== "suffered") throw new Error("Expected the statement that waited");
+  known.statement.sql = { state: "available", text: "UPDATE sales.days SET closed = ?" } as unknown as typeof known.statement.sql;
+  known.statement.code = { identity: { handle: "0x03", database_id: null }, phase: "running", content: { kind: "module", object: { id: "42", qualifiers: {} }, name: "sales.close_day" } } as unknown as NonNullable<typeof known.statement.code>;
+  const html = renderToStaticMarkup(<ArchiveIncident value={value} />);
+  expect(html).toContain("UPDATE sales.days"); expect(html).toContain("sales.close_day");
+  expect(html).not.toContain(t("view.request_code.unknown"));
+});
