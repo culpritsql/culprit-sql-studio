@@ -2,8 +2,7 @@
 //! statement, and the sum of the others.
 //! Exact definition identity includes every recorded qualifier and reset epoch.
 use super::CountedServer;
-use crate::statement_selection::Work;
-use culprit_check_kit::statement_changes::{ChangedStatement, EntryKey, StatementInterval, entry_key};
+use crate::statement_changes::{ChangedStatement, EntryKey, StatementInterval, entry_key};
 use culprit_model::{
     NativeQueryIdentity, ObservationBounds, Result,
     error_detail::DeliveryProblem,
@@ -125,7 +124,7 @@ impl<'a, Server: CountedServer> CounterPoint<'a, Server> {
 
     /// None if the read isn't compared with an earlier one. Then its counters are the ones since the last reset.
     fn interval(self) -> Option<StatementInterval<'a>> {
-        StatementInterval::of::<Work>(self.rows, self.all?)
+        StatementInterval::of::<Server::Statements>(self.rows, self.all?)
     }
 }
 

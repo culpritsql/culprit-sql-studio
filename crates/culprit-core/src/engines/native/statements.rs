@@ -1,4 +1,6 @@
 //! Keep statement counter identities, workload projection and internal retries under the same owner.
+use crate::evidence::{NativeProjection, NativeRange};
+use culprit_check_kit::statement_report::{CountedServer, CounterPoint, Population};
 use culprit_model::workload::{
     family::RecordedInterval,
     share::{RankedStatements, RecognizedStatements},
@@ -43,7 +45,7 @@ pub trait NativeStatementCounters: Send + Sync {
     fn project_retained<'a>(
         &self,
         _counters: &'a SavedCounters<'a>,
-        _originals: &[&'a crate::evidence::NativeProjection<'a>],
+        _originals: &[&'a NativeProjection<'a>],
         _rank: RankStatements<'_>,
     ) -> culprit_model::Result<Option<RetainedStatements>> {
         Ok(None)
@@ -51,3 +53,24 @@ pub trait NativeStatementCounters: Send + Sync {
 }
 
 impl NativeStatementCounters for super::Portable {}
+
+/// The report of one read of the counters. `costs` puts the work that only this engine counts into the native union.
+pub(in crate::engines) fn project_counters<'a, Server: CountedServer>(
+    counters: &'a SavedCounters<'a>,
+    originals: &[&'a NativeProjection<'a>],
+    rank: RankStatements<'_>,
+    costs: impl Fn(Server::Costs) -> crate::NativeQueryCosts,
+) -> culprit_model::Result<Option<RetainedStatements>> {
+    let Some(point) = counters.capture().and_then(CounterPoint::<Server>::guarded) else { return Ok(None) };
+    let Some(selected) = counters.definitions::<NativeRange>(originals)? else { return Ok(None) };
+    let preceding = selected.preceding().and_then(|roster| roster.capture()).and_then(CounterPoint::guarded);
+    let Population { workload, ranked, costs: counted, limitations, partial, evidence } =
+        point.project(selected.entries(), preceding, |identity| counters.entry_id(identity), rank)?;
+    let query_evidence = selected.bind(evidence)?;
+    let mut native = crate::WorkloadNative::default();
+    for (position, own) in counted.into_iter().enumerate().filter_map(|(at, own)| Some((at, own?))) {
+        native.queries.entry(position).or_default().costs = Some(costs(own));
+    }
+    let workload = native.join(workload)?;
+    Ok(Some(RetainedStatements { workload, ranked, limitations, partial, query_evidence }))
+}

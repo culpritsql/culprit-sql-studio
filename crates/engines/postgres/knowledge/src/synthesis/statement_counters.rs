@@ -1,9 +1,10 @@
 //! What the statement report has to know about PostgreSQL's `pg_stat_statements`.
 use crate::{
-    family::statement_report::{self, CountedServer, DataFileWork},
+    family::{statement_selection::Work, statement_texts::is_of_another_user},
     paged_capture::STATEMENTS,
     statements::{StatementOwner, guarded_sample_owner, parallel_workers},
 };
+use culprit_check_kit::statement_report::{self, CountedServer, DataFileWork};
 use culprit_model::{
     EngineId, MeasurementScope, Result, WaitClass,
     native_counters::MAX_EXACT_COUNT,
@@ -13,7 +14,7 @@ use culprit_model::{
     workload::ParallelWorkerCounts,
 };
 use culprit_protocol::StatementCounterSample;
-use std::convert::Infallible;
+use std::{collections::BTreeMap, convert::Infallible};
 
 #[derive(Clone, Copy)]
 pub struct Statements;
@@ -25,6 +26,7 @@ impl CountedServer for Statements {
     const SCOPE: MeasurementScope = MeasurementScope::Database;
     const HAS_ROLE: bool = true;
     const PLANNING: Option<&'static str> = Some("postgres.planning-duration");
+    type Statements = Work;
     type Owner<'a> = StatementOwner<'a>;
     type Costs = Infallible;
 
@@ -56,6 +58,10 @@ impl CountedServer for Statements {
 
     fn parallel_workers(totals: &[StatementCounter]) -> Option<ParallelWorkerCounts> {
         parallel_workers(totals)
+    }
+
+    fn is_text_of_another_user(context: &BTreeMap<String, String>) -> bool {
+        is_of_another_user(context)
     }
 }
 

@@ -134,7 +134,7 @@ impl super::NativeStatementCounters for Postgres {
         rank: super::RankStatements<'_>,
     ) -> culprit_model::Result<Option<crate::RetainedStatements>> {
         use culprit_postgres_knowledge::synthesis::statement_counters::Statements;
-        super::postgres_family::project_retained::<Statements>(counters, originals, rank, |none| match none {})
+        super::native::project_counters::<Statements>(counters, originals, rank, |none| match none {})
     }
 }
 

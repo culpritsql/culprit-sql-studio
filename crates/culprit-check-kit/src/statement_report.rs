@@ -1,5 +1,5 @@
-//! What the statements of a server did, for its report: from saved counters like those of `pg_stat_statements` and the SQL
-//! that belongs to them.
+//! What the statements of a server did, for its report: from the saved counters of a server that keeps one entry for each
+//! statement, and the SQL that belongs to them.
 mod projection;
 mod recorded;
 mod window;
@@ -7,6 +7,7 @@ pub use projection::{Population, project_population};
 pub use recorded::recorded;
 pub use window::{CounterPoint, Definition, Definitions, Intervals};
 
+use crate::statement_changes::CountedStatements;
 use culprit_model::{
     EngineId, MeasurementScope, Result,
     i18n::Message,
@@ -15,6 +16,7 @@ use culprit_model::{
     workload::ParallelWorkerCounts,
 };
 use culprit_protocol::{NativeReadContext, StatementCounterSample};
+use std::collections::BTreeMap;
 
 /// What only the engine knows about the counters that its server keeps.
 pub trait CountedServer: Copy {
@@ -27,6 +29,8 @@ pub trait CountedServer: Copy {
     const HAS_ROLE: bool;
     /// The counter of the time that the server spent on plans.
     const PLANNING: Option<&'static str> = None;
+    /// What tells the entries of the server apart.
+    type Statements: CountedStatements;
     /// All rows of one read have the same one.
     type Owner<'a>: PartialEq;
     /// Work that only this engine counts.
@@ -51,6 +55,10 @@ pub trait CountedServer: Copy {
     fn parallel_workers(_totals: &[StatementCounter]) -> Option<ParallelWorkerCounts> {
         None
     }
+    /// Whether a session of another user showed the SQL with this context. The same names can mean other tables for it.
+    fn is_text_of_another_user(_context: &BTreeMap<String, String>) -> bool {
+        false
+    }
 }
 
 /// Each number is `None` if the server doesn't count it.
@@ -67,3 +75,6 @@ pub fn exact_calls(sample: &StatementCounterSample) -> Option<u64> {
     let MeasurementValue::Integer(value) = &counter.total else { return None };
     value.exact_count()
 }
+
+#[cfg(test)]
+mod tests;

@@ -1,11 +1,11 @@
 use std::collections::BTreeMap;
 
 use super::{CounterPoint, Statements};
-use crate::family::statement_report::{
-    CountedServer, DataFileWork, Definition, Definitions, Intervals, exact_calls, project_population, recorded,
-};
 use crate::paged_capture::STATEMENTS;
 use crate::statements::guarded_sample_owner;
+use culprit_check_kit::statement_report::{
+    CountedServer, DataFileWork, Definition, Definitions, Intervals, exact_calls, project_population, recorded,
+};
 use culprit_model::{
     Counter, DatabaseIdentity, MeasurementScope, NativeIdentity, NativeQueryIdentity, ResetMarker, Result,
     SharedResourceIdentity, SharedResourceKind, UtcInstant, WaitClass,

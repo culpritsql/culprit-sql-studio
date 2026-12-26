@@ -5,8 +5,7 @@ use super::{
     recorded::recorded,
     window::{CounterPoint, Definition, Definitions, Intervals, attach_baseline},
 };
-use crate::{statement_selection::Work, statement_texts::is_of_another_user};
-use culprit_check_kit::statement_changes::{CountedStatements, StatementInterval, entry_key};
+use crate::statement_changes::{CountedStatements, StatementInterval, entry_key};
 use culprit_model::{
     LocalizedText, NativeQueryIdentity, Result, WorkloadKind,
     derived_diagnosis::{CollectedAnalysisLimit, CollectedAnalysisLimitation},
@@ -55,7 +54,7 @@ pub fn project_population<Server: CountedServer>(
     let mut costs = Vec::new();
     let mut evidence = Vec::new();
 
-    for row in primary.rows.iter().filter(|row| !Work::is_nested(&row.sample.identity)) {
+    for row in primary.rows.iter().filter(|row| !Server::Statements::is_nested(&row.sample.identity)) {
         let key = entry_key(&row.sample.identity);
         let joined = definitions.entries.get(&key);
         if joined.is_some_and(|def| def.origin.excludes_application_work()) {
@@ -102,7 +101,8 @@ pub fn project_population<Server: CountedServer>(
         let mut query = build_query_stat::<Server>(id.clone(), text.into_owned(), metrics, effective_sample)?;
         query.text_is_cut = def.sql.is_cut_by_source();
         let record_id = row.record_id.map(str::to_owned);
-        limitations.extend(doubts(def).map(|doubt| CollectedAnalysisLimitation::new(record_id.clone(), doubt)));
+        limitations
+            .extend(doubts::<Server>(def).map(|doubt| CollectedAnalysisLimitation::new(record_id.clone(), doubt)));
         let preceding =
             intervals.previous.as_ref().map(|interval| attach_baseline::<Server>(interval, &key, &mut query));
         let preceding = preceding.transpose()?.flatten();
@@ -218,10 +218,10 @@ fn application_text<'a>(definition: Definition<'a>) -> Option<(Definition<'a>, C
 }
 
 /// What the SQL of a listed statement can still differ in from the one that ran.
-fn doubts(definition: Definition<'_>) -> impl Iterator<Item = CollectedAnalysisLimit> {
+fn doubts<Server: CountedServer>(definition: Definition<'_>) -> impl Iterator<Item = CollectedAnalysisLimit> {
     let cut = definition.sql.is_cut_by_source().then_some(CollectedAnalysisLimit::QueryTextCut);
     let of_another_user =
-        is_of_another_user(definition.context).then_some(CollectedAnalysisLimit::QueryTextOfAnotherUser);
+        Server::is_text_of_another_user(definition.context).then_some(CollectedAnalysisLimit::QueryTextOfAnotherUser);
     cut.into_iter().chain(of_another_user)
 }
 

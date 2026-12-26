@@ -125,7 +125,7 @@ impl super::NativeStatementCounters for Yugabyte {
     ) -> culprit_model::Result<Option<crate::RetainedStatements>> {
         use culprit_yugabyte_knowledge::statement_report::NodeStatements;
         let native = crate::NativeQueryCosts::Yugabyte;
-        super::postgres_family::project_retained::<NodeStatements>(counters, originals, rank, native)
+        super::native::project_counters::<NodeStatements>(counters, originals, rank, native)
     }
 }
 

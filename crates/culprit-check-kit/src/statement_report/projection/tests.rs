@@ -1,4 +1,4 @@
-use super::*;
+use super::{super::tests::Tally, *};
 use culprit_model::plan::{DefinitionPayload, PayloadUnavailable};
 use std::collections::BTreeMap;
 
@@ -9,9 +9,12 @@ fn a_report_says_that_the_sql_of_a_statement_is_cut_or_comes_from_another_user()
     let of = |sql: &DefinitionPayload, context: &BTreeMap<String, String>| {
         let definition =
             Definition { position: 0, identity: &identity, origin: StatementOrigin::Application, sql, context };
-        (application_text(definition).map(|(_, text)| text.into_owned()), doubts(definition).collect::<Vec<_>>())
+        (
+            application_text(definition).map(|(_, text)| text.into_owned()),
+            doubts::<Tally>(definition).collect::<Vec<_>>(),
+        )
     };
-    let (own, other) = (BTreeMap::new(), BTreeMap::from([("text-of-userid".to_owned(), "10".to_owned())]));
+    let (own, other) = (BTreeMap::new(), BTreeMap::from([("text-of".to_owned(), "10".to_owned())]));
     let whole = DefinitionPayload::from_redacted_text("SELECT total FROM orders".into());
     let cut = whole.clone().with_cut(true);
     let text = |text: &str| Some(text.to_owned());

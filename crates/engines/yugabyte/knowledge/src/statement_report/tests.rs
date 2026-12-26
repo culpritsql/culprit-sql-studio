@@ -1,10 +1,10 @@
 use super::{CounterPoint, NodeStatements};
 use crate::{
-    family::statement_report::{CountedServer, Definition, Definitions, Population, project_population},
     retries::StatementRetryCounts,
     statement_metrics::DocdbStatementMetrics,
     statements::{SOURCE, node_member},
 };
+use culprit_check_kit::statement_report::{CountedServer, Definition, Definitions, Population, project_population};
 use culprit_model::{
     Counter, DatabaseIdentity, NativeQueryIdentity, ResetMarker, UtcInstant,
     derived_diagnosis::CollectedAnalysisLimit,

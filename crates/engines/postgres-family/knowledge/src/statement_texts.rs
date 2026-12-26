@@ -112,7 +112,7 @@ impl KnownStatement {
 }
 
 /// The same ID of two users can mean two tables with one name, each found through the search path of its own user.
-pub(crate) fn is_of_another_user(context: &BTreeMap<String, String>) -> bool {
+pub fn is_of_another_user(context: &BTreeMap<String, String>) -> bool {
     context.contains_key(USER_OF_THE_TEXT)
 }
 

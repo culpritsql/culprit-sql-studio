@@ -108,6 +108,7 @@ pub use sections::NativeSections;
 pub use settings::NativeSettings;
 pub use snapshot_redaction::{NativeSnapshotRedaction, SharingGap};
 pub use source_scope::NativeSourceScope;
+pub(super) use statements::project_counters;
 pub use statements::{NativeStatementCounters, RankStatements, RetainedStatements, SavedCounters};
 pub use vocabulary::NativeSourceVocabulary;
 

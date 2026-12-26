@@ -58,6 +58,7 @@ pub mod settings;
 pub mod sql_lint;
 pub mod statement_changes;
 pub mod statement_handle;
+pub mod statement_report;
 pub mod statistics;
 pub mod storage;
 pub mod table_advice;

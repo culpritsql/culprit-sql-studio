@@ -1,7 +1,6 @@
 //! What each statement did in an interval, so that the shared rule can rank them by every kind of work.
 use super::{CountedServer, exact_calls, window::Definitions};
-use crate::statement_selection::Work;
-use culprit_check_kit::statement_changes::{ChangedStatement, CountedStatements, StatementInterval};
+use crate::statement_changes::{ChangedStatement, CountedStatements, StatementInterval};
 use culprit_model::{
     Result, TelemetryInterval,
     runtime_measurement::{RuntimeMetricKey, RuntimeMetricUnit, StatementCounter},
@@ -35,7 +34,7 @@ pub fn recorded<'a, Server: CountedServer>(
             return Ok(None);
         };
         let work = work::<Server>(calls as f64, &sample.totals, times.max_time_ms, *extent);
-        let top_level = !Work::is_nested(&sample.identity);
+        let top_level = !Server::Statements::is_nested(&sample.identity);
         if top_level {
             whole.add(&work);
         }
