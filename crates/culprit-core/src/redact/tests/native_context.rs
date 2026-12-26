@@ -1,6 +1,5 @@
 use super::{Finding, redact_finding_in};
 use crate::SnapshotDraft;
-use crate::redact::redact_activity_context_for_sharing;
 use crate::telemetry::NativeDataset;
 use crate::{PlanVariant, source_id, telemetry::*};
 use culprit_model::Counter;
@@ -386,7 +385,7 @@ fn a_shared_session_names_its_database_and_its_client() {
     assert!(original.is_valid());
 
     let mut shared = original.clone();
-    redact_activity_context_for_sharing(&mut shared);
+    shared.hide_context_for_sharing();
     assert_eq!(shared, original);
 }
 
@@ -411,7 +410,7 @@ fn a_shared_session_waits_for_a_row_whose_hash_nobody_sees() {
         owners: vec![],
         resources: None,
     });
-    redact_activity_context_for_sharing(&mut shared);
+    shared.hide_context_for_sharing();
     let [resource] = shared.wait.unwrap().identified_resources.try_into().unwrap();
     assert_eq!(resource.native, NativeIdentity::new("KEY: 5:72057594043432960"));
 }

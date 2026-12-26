@@ -14,7 +14,10 @@ use super::{
     OperationalSpace, SpaceAllocationKind, StoragePopulation,
     allocations::{tempdb_log_explanation, tempdb_log_free_bytes},
 };
-use crate::resources::files::{MssqlDatabaseFile, StorageFileSizeBasis};
+use crate::{
+    resources::files::{MssqlDatabaseFile, StorageFileSizeBasis},
+    storage_file_census,
+};
 
 pub const REPORT_TITLE: culprit_check_kit::sections::SectionTitle =
     culprit_check_kit::sections::SectionTitle::new(culprit_model::catalog_key!("view.storage.title"));
@@ -28,9 +31,19 @@ pub type StorageReport = culprit_mssql_portable::reports::storage::StorageReport
     culprit_protocol::ObservationReadContext,
 >;
 
+use super::read::StorageRead;
 pub use super::read::{StorageObservationRow, StorageRow};
 
-pub fn render(
+pub fn explain(read: &StorageRead) -> Result<StorageReport> {
+    if !read.is_valid() {
+        return Err(locate_error!(CollectionStop::InvalidPage.error()));
+    }
+    let rows: Vec<_> = read.observations.iter().map(|row| row.storage_row()).collect();
+    let file_summary = read.file_census().and_then(|census| storage_file_census::explain(&census));
+    render(read.target.clone(), read.context.clone(), &read.sources, &rows, read.read_complete, file_summary)
+}
+
+fn render(
     target: CollectionTarget,
     context: ObservationReadContext,
     native_sources: &[StateSourceCoverage],

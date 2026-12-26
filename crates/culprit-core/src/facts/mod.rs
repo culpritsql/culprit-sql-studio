@@ -384,7 +384,7 @@ impl EngineFact {
             labels,
             |request, statement_identity| {
                 request.redact_for_grammar(grammar);
-                crate::redact::redact_activity_context_for_sharing(request);
+                request.hide_context_for_sharing();
                 request.statement_identity = statement_identity.cloned();
             },
             |row, redact_id| {

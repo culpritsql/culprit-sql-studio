@@ -1,13 +1,9 @@
 //! An engine may sanitize its native fields. Core owns the snapshot traversal and coverage.
 
 use crate::telemetry::StatementGrantSnapshot;
-use culprit_model::{GrammarProfile, i18n::Message, native_counters::NativeCounterSet};
+use culprit_model::{GrammarProfile, native_counters::NativeCounterSet};
 use culprit_mssql_portable::reports::page_reads::PageServerReadSummary;
-
-pub struct SharingGap {
-    pub source: &'static str,
-    pub reason: Message,
-}
+pub use culprit_protocol::redact::SharingGap;
 
 impl NativeSnapshotRedaction for super::Portable {}
 

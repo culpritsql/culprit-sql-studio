@@ -49,6 +49,16 @@ pub trait StatementSource: CapturedSource + CollectionSource {
     /// The same native selection identifies both an open page and a completed snapshot.
     fn cache_read(&self) -> Option<CacheRead>;
     fn plain_cache_header(&self) -> bool;
+    /// What a shared copy hides in the description of a read that the scan made itself. `None` for any other read.
+    fn scanned_parts(&mut self) -> Option<ScannedParts<'_>>;
+}
+
+/// The names in the description of a read.
+pub struct ScannedParts<'a> {
+    pub target: &'a mut CollectionTarget,
+    pub partition: &'a mut SourcePartition,
+    pub source: &'a mut String,
+    pub sources: &'a mut [StateSourceCoverage],
 }
 
 impl<Request, Source, Row> crate::facts::MssqlFact<Request, Source, Row> {

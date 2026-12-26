@@ -15,7 +15,6 @@ mod kept;
 #[cfg(test)]
 mod reader_work;
 mod replication;
-pub(super) mod sharing;
 pub use investigations::{PageWaitTargetCapture, focused_request_memory};
 mod snapshot;
 mod telemetry;

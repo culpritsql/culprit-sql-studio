@@ -17,26 +17,7 @@ impl NativeSnapshotRedaction for Mssql {
         counters: Vec<NativeCounterSet>,
         known: Option<fn(&str) -> bool>,
     ) -> Result<Vec<NativeCounterSet>, Vec<SharingGap>> {
-        let clerks = counters.iter().any(culprit_mssql::resources::memory_clerks::memory_clerk_candidate);
-        let known = |name: &str| known.is_some_and(|known| known(name));
-        let cleaned = if redact::valid_performance_counters(&counters) {
-            culprit_model::redact::redact_resource_counters(counters, known)
-        } else {
-            Err(culprit_model::error_detail::CollectionStop::InvalidPage.error())
-        };
-        cleaned.map_err(|_| {
-            let mut gaps = vec![SharingGap {
-                source: culprit_mssql::read_sources::resources::PERFORMANCE_COUNTERS.id,
-                reason: culprit_model::message!("view.counter_ratios.invalid"),
-            }];
-            if clerks {
-                gaps.push(SharingGap {
-                    source: culprit_mssql::read_sources::resources::MEMORY_CLERKS.id,
-                    reason: culprit_model::message!("collected.memory_clerks.invalid"),
-                });
-            }
-            gaps
-        })
+        redact::share_resource_counters(counters, known)
     }
 
     fn statement_grants(&self, grants: &mut Vec<StatementGrantSnapshot>, grammar: &GrammarProfile) {

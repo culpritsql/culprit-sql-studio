@@ -16,7 +16,10 @@ pub mod completed_spills;
 mod configured_log_rates {
     mod tests;
 }
-pub(crate) mod file_summary;
+#[cfg(test)]
+mod file_summary {
+    mod tests;
+}
 #[cfg(test)]
 mod hyperscale_log_components {
     mod tests;

@@ -1,13 +1,20 @@
-use super::{StorageRead, explain};
+use crate::telemetry::StorageRead;
 use culprit_model::Counter;
 use culprit_model::coverage::SourceState;
 use culprit_model::coverage::StateSourceCoverage;
 use culprit_model::error_detail::CollectionStop;
-use culprit_model::t;
+use culprit_model::{storage_summary::StorageFileSummary, t};
 use culprit_mssql::resources::files::StorageFileSizeBasis;
 use culprit_mssql::resources::files::{MssqlDatabaseFile, MssqlDatabaseFileProfile};
-use culprit_mssql::resources::space::read::{StoragePoint, StorageSample};
+use culprit_mssql::{
+    resources::space::read::{StoragePoint, StorageSample},
+    storage_file_census,
+};
 use culprit_protocol::{NativeReadContext, ObservationReadContext, SourcePartition};
+
+fn explain(read: &StorageRead) -> Option<Box<StorageFileSummary>> {
+    storage_file_census::explain(&read.file_census()?)
+}
 
 fn read() -> StorageRead {
     crate::analysis::views::storage::tests::read()

@@ -12,17 +12,19 @@ use crate::snapshot_facts::MssqlSnapshotFacts;
 use culprit_model::own_facts::{ShareOwn, ShareRead};
 use culprit_model::redact::{public, redact_native_identity, redact_resource_identity};
 use culprit_model::sql::ProseSource;
-use culprit_model::{GrammarProfile, Result, hide_secrets, i18n::Message, message};
-use culprit_protocol::redact::redact_read_context;
+use culprit_model::{GrammarProfile, Result, hide_secrets, i18n::Message, message, native_counters::NativeCounterSet};
+use culprit_protocol::redact::{SharingGap, redact_read_context};
 use culprit_protocol::{CollectionStop, ObservationReadContext};
 
 use crate::memory_failures::MemoryFailureSnapshot;
 use crate::native_failures::extended_events::MssqlExtendedEventsSnapshot;
+use crate::read_sources::resources::{MEMORY_CLERKS, PERFORMANCE_COUNTERS};
 use crate::replication::hyperscale::MssqlHyperscaleReplica;
 use crate::replication::samples::{AvailabilityReplicaSample, GeoReplicationSample};
 use crate::request_work::page_waits::{MappedPageIdentity, MappedPageTarget, PageScopeAdmission, PageTargetScope};
 use crate::resources::instance::{INSTANCE_RESOURCES_SOURCE, InstanceResourceRead};
 use crate::resources::log_rates::{CONFIGURED_LOG_RATES_SOURCE, ConfiguredLogRateRead};
+use crate::resources::memory_clerks::memory_clerk_candidate;
 use crate::resources::performance::{
     DATABASE_PERFORMANCE_NAME_PROPERTY, MSSQL_RESOURCE_GOVERNOR_REQUEST_PROPERTY, PERFORMANCE_COUNTER_CLOCK_PROPERTY,
     PERFORMANCE_COUNTER_PROFILE_PROPERTY, PERFORMANCE_COUNTER_ROWS_PROPERTY,
@@ -31,7 +33,7 @@ use crate::resources::schedulers::MSSQL_SCHEDULER_FIELDS;
 use culprit_mssql_portable::reports::page_reads::PageServerReadSummary;
 
 /// Whether each performance counter fits the list that Culprit reads. Other counters have checks of their own.
-pub fn valid_performance_counters(samples: &[culprit_model::native_counters::NativeCounterSet]) -> bool {
+fn valid_performance_counters(samples: &[NativeCounterSet]) -> bool {
     use crate::resources::performance::PROFILE;
     samples.iter().filter(|sample| PROFILE.matches(sample)).all(|sample| PROFILE.validate(sample).is_ok())
 }
@@ -55,6 +57,27 @@ const COUNTER_PROPERTIES: &[&str] = &[
 
 pub fn known_counter_property(name: &str) -> bool {
     COUNTER_PROPERTIES.contains(&name) || MSSQL_SCHEDULER_FIELDS.iter().any(|field| field.name == name)
+}
+
+/// The counters as a shared copy may show them, or the sources that are missing from it because a counter isn't valid.
+/// A property whose name isn't `known` is hidden.
+pub fn share_resource_counters(
+    counters: Vec<NativeCounterSet>,
+    known: Option<fn(&str) -> bool>,
+) -> Result<Vec<NativeCounterSet>, Vec<SharingGap>> {
+    let clerks = counters.iter().any(memory_clerk_candidate);
+    let known = |name: &str| known.is_some_and(|known| known(name));
+    if valid_performance_counters(&counters)
+        && let Ok(shared) = culprit_model::redact::redact_resource_counters(counters, known)
+    {
+        return Ok(shared);
+    }
+    let mut gaps =
+        vec![SharingGap { source: PERFORMANCE_COUNTERS.id, reason: message!("view.counter_ratios.invalid") }];
+    if clerks {
+        gaps.push(SharingGap { source: MEMORY_CLERKS.id, reason: message!("collected.memory_clerks.invalid") });
+    }
+    Err(gaps)
 }
 
 pub fn redact_availability_replica(sample: &mut AvailabilityReplicaSample) {

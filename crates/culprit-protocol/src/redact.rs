@@ -28,6 +28,12 @@ pub enum FactShareDisposition {
     },
 }
 
+/// A source that a shared copy goes without, and why.
+pub struct SharingGap {
+    pub source: &'static str,
+    pub reason: culprit_model::i18n::Message,
+}
+
 pub fn redact_target(target: &mut CollectionTarget) {
     match target {
         CollectionTarget::Database(identity) => redact_identity(identity),

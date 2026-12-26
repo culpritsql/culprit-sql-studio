@@ -1,6 +1,8 @@
 //! Bind the closed observation and tagged dataset to the native cache authority.
-use crate::telemetry::{CollectionDescription, NativeDataset, SnapshotDataset, TelemetryRecord};
-use culprit_mssql::plan_cache::runtime::read::{StatementRecord, StatementSnapshot, StatementSource};
+use crate::telemetry::{
+    CollectionDescription, NativeDataset, SnapshotCaptureHeader, SnapshotDataset, SourceObservation, TelemetryRecord,
+};
+use culprit_mssql::plan_cache::runtime::read::{ScannedParts, StatementRecord, StatementSnapshot, StatementSource};
 use culprit_mssql::plan_capture::cache::CacheRead;
 
 pub type CachedRuntimeRead =
@@ -38,6 +40,23 @@ impl StatementSource for CollectionDescription {
 
     fn plain_cache_header(&self) -> bool {
         self.observation.is_plain_state()
+    }
+
+    fn scanned_parts(&mut self) -> Option<ScannedParts<'_>> {
+        let SourceObservation::Snapshot {
+            snapshot,
+            header: None | Some(SnapshotCaptureHeader::LocalResource { .. }),
+            scope: None,
+        } = &mut self.observation
+        else {
+            return None;
+        };
+        Some(ScannedParts {
+            target: &mut self.target,
+            partition: &mut self.partition,
+            source: &mut self.source,
+            sources: &mut snapshot.sources,
+        })
     }
 
     fn cache_read(&self) -> Option<CacheRead> {

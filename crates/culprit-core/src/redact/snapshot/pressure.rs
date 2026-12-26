@@ -1,5 +1,5 @@
 use super::{Snapshot, SnapshotShare};
-use crate::redact::{connection_outcomes, pressure, redact_activity_context_for_sharing, replication, resources};
+use crate::redact::{connection_outcomes, pressure, replication, resources};
 use crate::waits::PressureNative;
 use culprit_model::{error::Result, i18n::Message, own_facts::ShareRead};
 
@@ -92,7 +92,7 @@ impl SnapshotShare<'_> {
             |mut grants| {
                 grants.share_for_database(&self.original.server.database, |request| {
                     request.redact_for_grammar(grammar);
-                    redact_activity_context_for_sharing(request);
+                    request.hide_context_for_sharing();
                 })?;
                 Ok(grants)
             },
