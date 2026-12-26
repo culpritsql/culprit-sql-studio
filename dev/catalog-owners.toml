@@ -1871,6 +1871,7 @@ keys = [
   "outbox.diagnosis_refused_answer",
   "outbox.diagnosis_refused_clock",
   "outbox.diagnosis_refused_content",
+  "outbox.diagnosis_refused_forgotten",
   "outbox.diagnosis_refused_history",
   "outbox.diagnosis_refused_incident",
   "outbox.diagnosis_refused_quarantined",

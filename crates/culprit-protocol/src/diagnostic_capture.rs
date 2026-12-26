@@ -263,6 +263,9 @@ pub enum DiagnosisRefusal {
     /// The sample couldn't open one incident, or couldn't bring it up to date. An open one stays as it was, and the other
     /// incidents of the sample go on.
     Unfollowed { incident: String, rule: Option<String> },
+    /// The saved incidents had no room left, and this one had to go while the server was being asked about it. Nobody
+    /// uses that answer. What was found before stays in the archive.
+    Forgotten { incident: String },
 }
 
 impl DiagnosisRefusal {
@@ -286,6 +289,7 @@ impl DiagnosisRefusal {
             Self::Question { question, .. } => question,
             Self::Incident { .. } => "incident-not-planned",
             Self::Unfollowed { .. } => "incident-not-followed",
+            Self::Forgotten { .. } => "incident-forgotten",
         }
     }
 
@@ -298,7 +302,7 @@ impl DiagnosisRefusal {
             | Self::Question { rule, .. }
             | Self::Incident { rule, .. }
             | Self::Unfollowed { rule, .. } => rule.as_deref(),
-            Self::ClockWentBack | Self::HistoryMissing => None,
+            Self::ClockWentBack | Self::HistoryMissing | Self::Forgotten { .. } => None,
         }
     }
 
@@ -310,7 +314,7 @@ impl DiagnosisRefusal {
             | Self::Content { .. }
             | Self::Answer { .. }
             | Self::Quarantined { .. } => true,
-            Self::Question { .. } | Self::Incident { .. } | Self::Unfollowed { .. } => false,
+            Self::Question { .. } | Self::Incident { .. } | Self::Unfollowed { .. } | Self::Forgotten { .. } => false,
         }
     }
 
@@ -324,7 +328,8 @@ impl DiagnosisRefusal {
             | Self::Quarantined { .. }
             | Self::Question { .. }
             | Self::Incident { .. }
-            | Self::Unfollowed { .. } => false,
+            | Self::Unfollowed { .. }
+            | Self::Forgotten { .. } => false,
         }
     }
 

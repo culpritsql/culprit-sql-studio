@@ -320,6 +320,11 @@ impl Files {
             return Err(locate_error!(problem(OutboxProblem::Integrity)));
         }
         self.finish(reservation)?;
+        let forgotten = update.forgotten_questions(input.checkpoint.as_ref()).into_iter().map(|incident| {
+            let refusal = DiagnosisRefusal::Forgotten { incident: incident.to_owned() };
+            (input.connection.clone(), input.source.target.clone(), refusal)
+        });
+        self.losses.diagnoses.extend(forgotten);
         Ok(Commit::Step(HistoryStep::Saved(identity)))
     }
 
@@ -690,7 +695,12 @@ enum Commit {
 }
 
 fn make_room(update: &mut DiagnosticUpdate) -> bool {
-    json_size(&update.checkpoint, MAX_CHECKPOINT_BYTES).is_err() && forget_oldest(&mut update.checkpoint.episodes)
+    let mut has_forgotten = false;
+    while json_size(&update.checkpoint, MAX_CHECKPOINT_BYTES).is_err() && forget_oldest(&mut update.checkpoint.episodes)
+    {
+        has_forgotten = true;
+    }
+    has_forgotten
 }
 
 /// Room for what the file adds to each row. The encoder still admits every final row.

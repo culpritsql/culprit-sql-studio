@@ -3630,6 +3630,10 @@ fleet` has no metrics. It reports the same event, and `samples` in it is the cou
 - `incident-not-followed`: the sample couldn't open one incident, or couldn't bring an open one up to date, which is a
   fault in Culprit. An open incident stays as it was. Everything else in the sample is diagnosed, and the next sample
   tries again. The event names the broken rule in `rule` and the newest incident that it hit in `incident`.
+- `incident-forgotten`: the saved incidents of a database had no room left, and an incident had to go while the server was
+  being asked about it. Nobody uses that answer. What was found before stays in the archive. Incidents that are over or
+  uncertain go first, so this only happens when none of those is left. The event names the newest such incident in
+  `incident`, and `samples` counts all of them.
 - Any other reason is the rule that the sample broke.
 
 A question or a diagnosis can need a sample that has left the outbox. The collector then reads it from the archive. Of a
@@ -3657,6 +3661,8 @@ you need the data. An archive that doesn't answer never leads there.
 
 An uncertain incident from before a server restart or a failover never ends by itself while its database is read. When the saved state of a
 database is full (4 MiB), the oldest quarter of its uncertain incidents leaves it. They stay uncertain in the archive.
+One that the server is being asked about stays until no other can go. Then the oldest of these leaves too, and the
+collector says so with the reason `incident-forgotten`, because nobody uses the answer.
 
 The incidents of a database that no connection of the collector reads any more end as `no-longer-observed`. That happens
 after somebody restored the database under another ID, for example, or took it out of the collector's settings. It doesn't mean that the

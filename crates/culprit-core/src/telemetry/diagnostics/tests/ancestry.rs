@@ -242,6 +242,55 @@ fn only_the_oldest_uncertain_incidents_can_leave_a_checkpoint_without_a_revision
     assert!(!forget_oldest(&mut full));
 }
 
+/// Its answer would reach nobody. So it stays while anybody else can go, and then the oldest goes alone and is named.
+#[test]
+fn an_incident_that_the_server_is_being_asked_about_makes_room_last() {
+    use crate::collector_diagnostics::DiagnosticUpdate;
+    let at = |second: i64| culprit_model::UtcInstant::parse(&format!("2026-11-14T08:00:{second:02}Z")).unwrap();
+    // The first two are being asked about, the last three are still observed.
+    let incidents = (0..8)
+        .map(|index| {
+            let first = reference("baseline");
+            let signal = super::page_signal(&first, &format!("5:1:{}", index + 1));
+            let mut incident = DiagnosticEpisode::start(super::activity_scope(), signal, at(index), first).unwrap();
+            incident.lifecycle = if index < 5 { DiagnosticLifecycle::Uncertain } else { DiagnosticLifecycle::Active };
+            if index < 2 {
+                incident.analysis = DiagnosticAnalysisStatus::Collecting;
+            }
+            incident
+        })
+        .collect::<Vec<_>>();
+    let keeping = |kept: &[usize]| DiagnosticUpdate {
+        step_id: digest(b"make room"),
+        analyzed_at: at(9),
+        checkpoint: DiagnosticCheckpoint {
+            controller_version: DIAGNOSTIC_CONTROLLER_VERSION,
+            target: incidents[0].scope.target.clone(),
+            input: reference("baseline").capture_ref(),
+            watch: None,
+            ended: vec![],
+            recorded: vec![],
+            episodes: kept.iter().map(|index| incidents[*index].clone()).collect(),
+        },
+        revisions: vec![],
+        historical_episodes: vec![],
+    };
+    let previous = keeping(&[0, 1, 2, 3, 4, 5, 6, 7]).checkpoint;
+    let mut full = previous.episodes.clone();
+    for (left, forgotten) in
+        [(&[0, 1, 4, 5, 6, 7][..], &[][..]), (&[0, 1, 5, 6, 7], &[]), (&[1, 5, 6, 7], &[0]), (&[5, 6, 7], &[0, 1])]
+    {
+        assert!(forget_oldest(&mut full));
+        let update = keeping(left);
+        assert_eq!(full, update.checkpoint.episodes);
+        assert!(update.checked_transition(Some(&previous)).is_ok(), "{left:?}");
+        let named = forgotten.iter().map(|index: &usize| incidents[*index].id.as_str()).collect();
+        assert_eq!(update.forgotten_questions(Some(&previous)), named, "{left:?}");
+    }
+    assert!(!forget_oldest(&mut full), "none of these may leave");
+    assert!(keeping(&[1, 2, 3, 4, 5, 6, 7]).checked_transition(Some(&previous)).is_err(), "others could have gone");
+}
+
 #[test]
 fn a_new_incident_finds_room_among_as_many_uncertain_ones_as_a_checkpoint_holds() {
     let start = culprit_model::UtcInstant::parse("2026-11-14T08:00:00Z").unwrap();

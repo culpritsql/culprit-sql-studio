@@ -486,7 +486,9 @@ impl ServiceReporter for Reporter<'_> {
             if let Some(rule) = refusal.rule().filter(|rule| *rule != refusal.reason()) {
                 event["rule"] = rule.into();
             }
-            if let DiagnosisRefusal::Incident { incident, .. } | DiagnosisRefusal::Unfollowed { incident, .. } = refusal
+            if let DiagnosisRefusal::Incident { incident, .. }
+            | DiagnosisRefusal::Unfollowed { incident, .. }
+            | DiagnosisRefusal::Forgotten { incident } = refusal
             {
                 event["incident"] = incident.as_str().into();
             }
@@ -533,6 +535,12 @@ impl ServiceReporter for Reporter<'_> {
                 incident = incident,
                 samples = culprit_model::format::count(samples as f64),
                 rule = refusal.rule().unwrap_or("unknown")
+            ),
+            DiagnosisRefusal::Forgotten { incident } => culprit_model::t!(
+                "outbox.diagnosis_refused_forgotten",
+                connection = connection,
+                incident = incident,
+                incidents = culprit_model::format::count(samples as f64)
             ),
         });
         Ok(())
@@ -1265,6 +1273,20 @@ mod tests {
             });
             assert_eq!(read_events(output), [expected]);
         }
+    }
+
+    #[test]
+    fn an_incident_that_had_to_go_while_the_server_was_asked_is_named() {
+        use super::*;
+        let refusal = DiagnosisRefusal::Forgotten { incident: "page-wait-1".into() };
+        let output = tempfile::tempfile().unwrap();
+        let out = Out::plain(Format::Json, Some(output.try_clone().unwrap()));
+        Reporter::new(&out).diagnosis_refused("orders", &refusal, 3).unwrap();
+        let expected = serde_json::json!({
+            "kind":"diagnosis-refused","connection":"orders","reason":"incident-forgotten","samples":3,
+            "incident":"page-wait-1"
+        });
+        assert_eq!(read_events(output), [expected]);
     }
 
     #[test]

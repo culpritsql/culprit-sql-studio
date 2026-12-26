@@ -182,6 +182,12 @@ impl<Source, Signal, Report, Focus: ReadFocus<Answer>, Answer: PartialEq>
         self.source_reads.recover_pending(self.lifecycle)
     }
 
+    /// The server is being asked about it, or its answer is here and nobody has looked at it yet.
+    pub fn awaits_answer(&self) -> bool {
+        self.analysis == DiagnosticAnalysisStatus::Collecting
+            || self.source_reads.iter().any(|stage| matches!(stage.state, SourceReadStageState::Collecting))
+    }
+
     /// Nobody reads its database any more, so it ends without a proof that the trouble is over. If the database is read
     /// again later, its trouble opens a new incident, because nobody saw what happened in between. Its questions end with
     /// this reason, except for one that is being read right now. An incident of a single capture has nothing else that

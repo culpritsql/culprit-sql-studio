@@ -83,11 +83,10 @@ impl<Episode: crate::CheckpointEpisode, Intent> DiagnosticCommit<Episode, Intent
     where
         Episode: RevisionEpisode,
     {
-        if episodes.len() > crate::MAX_DIAGNOSTIC_EPISODES {
-            crate::collector_diagnostics::forget_oldest(&mut episodes);
-        }
-        if episodes.len() > crate::MAX_DIAGNOSTIC_EPISODES {
-            return Err(DeliveryProblem::Capacity.error());
+        while episodes.len() > crate::MAX_DIAGNOSTIC_EPISODES {
+            if !crate::collector_diagnostics::forget_oldest(&mut episodes) {
+                return Err(DeliveryProblem::Capacity.error());
+            }
         }
         let checkpoint = crate::DiagnosticCheckpoint {
             controller_version: Episode::CONTROLLER_VERSION,

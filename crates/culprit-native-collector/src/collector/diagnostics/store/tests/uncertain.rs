@@ -6,7 +6,7 @@ use crate::collector::{
     outbox::Outbox,
 };
 use culprit_model::serialization::json_size;
-use culprit_protocol::MAX_DIAGNOSTIC_EPISODES;
+use culprit_protocol::{DiagnosisRefusal, MAX_DIAGNOSTIC_EPISODES};
 use std::collections::BTreeSet;
 use tokio_util::sync::CancellationToken;
 
@@ -38,6 +38,14 @@ fn bytes(value: &impl serde::Serialize) -> usize {
 /// One incident that was just seen, and older ones until hardly a byte is free. Returns the sample that saw it, and the
 /// older ones.
 async fn full_state(path: &std::path::Path, lifecycle: DiagnosticLifecycle) -> (String, Vec<DiagnosticEpisode>) {
+    full_state_of(path, |incident| incident.lifecycle = lifecycle).await
+}
+
+/// The same, with older ones as `change` leaves them.
+async fn full_state_of(
+    path: &std::path::Path,
+    change: impl Fn(&mut DiagnosticEpisode),
+) -> (String, Vec<DiagnosticEpisode>) {
     let mut files = Files::create(test_capture_admission(), path, OutboxLimits::default()).unwrap();
     // The second one opens the incident.
     for second in [0, 1] {
@@ -55,7 +63,7 @@ async fn full_state(path: &std::path::Path, lifecycle: DiagnosticLifecycle) -> (
     let seen = full.episodes[0].clone();
     let older = |index: usize, epoch: &str| {
         let mut incident = in_epoch(&seen, index as i64, epoch);
-        incident.lifecycle = lifecycle;
+        change(&mut incident);
         incident
     };
     let mut room = MAX_CHECKPOINT_BYTES - bytes(&full);
@@ -171,4 +179,35 @@ async fn a_question_makes_room_like_a_diagnosis_and_never_ends_the_run() {
             assert_eq!(after, before);
         }
     }
+}
+
+/// The server is being asked about every older incident. The limit holds all the same, so the oldest have to go. They
+/// go one by one until there is room, and the operator hears of each.
+#[tokio::test]
+async fn an_incident_that_the_server_is_being_asked_about_leaves_last_and_never_in_silence() {
+    let root = tempfile::tempdir().unwrap();
+    let path = root.path().join("outbox");
+    let (_, asked) = full_state_of(&path, |incident| incident.analysis = DiagnosticAnalysisStatus::Collecting).await;
+    let mut files = Files::open(test_capture_admission(), &path).unwrap();
+    files.recover().unwrap();
+    baseline(&mut files, vec![activity("42"), activity("43")], true, 3);
+    drop(files);
+
+    let mut outbox = Outbox::open(test_capture_admission(), &path).unwrap();
+    outbox.recover().await.unwrap();
+    assert_eq!(analyze_pending(&mut outbox, &policies(), &CancellationToken::new(), 1, None).await.unwrap(), 1);
+    let page = outbox.diagnostic_checkpoints(DIAGNOSTIC_CONTROLLER_VERSION, None, 2).await.unwrap();
+    let kept = page.checkpoints[0].episodes.iter().map(|incident| incident.id.as_str()).collect::<BTreeSet<_>>();
+    let gone = asked.iter().take_while(|incident| !kept.contains(incident.id.as_str())).count();
+    assert!((1..10).contains(&gone), "only as many as the new one needs: {gone}");
+    assert!(asked[gone..].iter().all(|incident| kept.contains(incident.id.as_str())), "only the oldest are gone");
+
+    // The next turn says it.
+    assert_eq!(analyze_pending(&mut outbox, &policies(), &CancellationToken::new(), 1, None).await.unwrap(), 0);
+    let refusals = outbox.delivery().newest_refusals().into_iter().collect::<Vec<_>>();
+    let [((connection, DiagnosisRefusal::Forgotten { incident }), count)] = &refusals[..] else {
+        panic!("{refusals:?}")
+    };
+    assert_eq!((connection.as_str(), *count), ("fixture", gone as u64));
+    assert!(asked[..gone].iter().any(|forgotten| forgotten.id == *incident));
 }

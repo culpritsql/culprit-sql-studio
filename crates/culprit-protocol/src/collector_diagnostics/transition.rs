@@ -36,7 +36,7 @@ fn indexed<E: RevisionEpisode>(checkpoint: &DiagnosticCheckpoint<E>) -> BTreeMap
     checkpoint.episodes.iter().map(|episode| (episode.history().id.as_str(), episode)).collect()
 }
 
-/// Every incident is kept as its last revision left it. Only the oldest of those that are over or uncertain may go.
+/// Every incident is kept as its last revision left it. Only the oldest of those that may go are missing.
 fn continues<E: RevisionEpisode>(expected: &BTreeMap<&str, &E>, saved: &BTreeMap<&str, &E>) -> bool {
     if saved.iter().any(|(id, episode)| expected.get(id) != Some(episode)) {
         return false;
@@ -48,31 +48,54 @@ fn continues<E: RevisionEpisode>(expected: &BTreeMap<&str, &E>, saved: &BTreeMap
         && kept.iter().filter_map(|episode| age(*episode)).all(|age| Some(age) > newest_gone)
 }
 
-/// What sorts the incidents that may go from the first to the last. One that is over and can come back goes before one
-/// that is uncertain. `None` for every other incident.
-fn age<E: RevisionEpisode>(episode: &E) -> Option<(bool, UtcInstant, &str)> {
+/// The incidents that may go when there is no room, from the first to the last.
+#[derive(Clone, Copy, PartialEq, Eq, PartialOrd, Ord)]
+enum MayGo {
+    /// It is over, and all that could happen is that it comes back.
+    Over,
+    Uncertain,
+    /// The server is being asked about it, and without the incident its answer reaches nobody.
+    Asked,
+}
+
+/// What sorts the incidents that may go. `None` for every other incident.
+fn age<E: RevisionEpisode>(episode: &E) -> Option<(MayGo, UtcInstant, &str)> {
     let history = episode.history();
-    let id = history.id.as_str();
-    match history.quiet_hours() {
-        Some(quiet) => Some((false, quiet.until, id)),
-        None => (history.lifecycle == DiagnosticLifecycle::Uncertain).then(|| (true, history.last_seen_at.clone(), id)),
-    }
+    let (may_go, since) = match history.quiet_hours() {
+        Some(quiet) => (MayGo::Over, quiet.until),
+        None if history.lifecycle == DiagnosticLifecycle::Uncertain => (MayGo::Uncertain, history.last_seen_at.clone()),
+        None => return None,
+    };
+    Some((if history.awaits_answer() { MayGo::Asked } else { may_go }, since, history.id.as_str()))
 }
 
 /// An uncertain incident of an earlier server start never ends, so in the long run these would take the room that a new
 /// incident needs. They stay uncertain in the archive. The oldest go first, and a quarter of the room at once, so that the
-/// next samples don't all have to do it. Before them go those that are over: they can't come back any more then. False when
-/// there are none.
+/// next samples don't all have to do it. Before them go those that are over: they can't come back any more then. One that
+/// the server is being asked about goes only when nobody else can, and then alone. False when there are none.
 pub fn forget_oldest<E: RevisionEpisode>(episodes: &mut Vec<E>) -> bool {
     let mut ages = episodes.iter().filter_map(age).collect::<Vec<_>>();
     ages.sort();
-    let count = (episodes.len() / 4).max(1);
+    let unasked = ages.partition_point(|(may_go, ..)| *may_go < MayGo::Asked);
+    let count = (episodes.len() / 4).clamp(1, unasked.max(1));
     let forgotten = ages.iter().take(count).map(|(_, _, id)| (*id).to_owned()).collect::<BTreeSet<_>>();
     episodes.retain(|episode| !forgotten.contains(&episode.history().id));
     !forgotten.is_empty()
 }
 
 impl<E: RevisionEpisode<Intent = I>, I: FocusIntent<Episode = E>> DiagnosticUpdate<E, I> {
+    /// The incidents that had to make room while the server was being asked about them. The answer reaches nobody.
+    pub fn forgotten_questions<'a>(&'a self, previous: Option<&'a DiagnosticCheckpoint<E>>) -> BTreeSet<&'a str> {
+        let mut last = previous.map(indexed).unwrap_or_default();
+        last.extend(self.revisions.iter().map(|revision| (revision.episode.history().id.as_str(), &revision.episode)));
+        let kept = indexed(&self.checkpoint);
+        let was_asked = |episode: &E| age(episode).is_some_and(|(may_go, ..)| may_go == MayGo::Asked);
+        last.into_iter()
+            .filter(|(id, episode)| was_asked(episode) && !kept.contains_key(id))
+            .map(|(id, _)| id)
+            .collect()
+    }
+
     pub fn checked_transition<'a>(
         &'a self,
         previous: Option<&'a DiagnosticCheckpoint<E>>,

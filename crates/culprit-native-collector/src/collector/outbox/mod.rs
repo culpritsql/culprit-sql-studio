@@ -109,7 +109,8 @@ struct Identity {
 pub(crate) struct Losses {
     /// The captures that turned out to be damaged.
     pub(crate) quarantined: Vec<runtime::QuarantinedCapture>,
-    /// The diagnoses that nobody can make any more: the connection, its database and why.
+    /// The diagnoses that nobody can make any more, and the incidents that had to go while the server was being asked
+    /// about them: the connection, its database and why.
     pub(crate) diagnoses: Vec<(String, culprit_protocol::CollectionTarget, culprit_protocol::DiagnosisRefusal)>,
 }
 
