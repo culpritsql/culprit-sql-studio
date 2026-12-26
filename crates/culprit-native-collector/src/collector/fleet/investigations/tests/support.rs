@@ -7,6 +7,7 @@ use culprit_core::telemetry::SnapshotInput;
 use culprit_mssql::request_work::page_waits::{
     PageReadOnce, PageWaitAddress, PageWaitRecheck, PageWaitRelation, PageWaitRequestState, PageWaitResolution,
 };
+use culprit_mssql::resources::pool::is_mssql_pool_shared_target;
 use culprit_mssql_portable::reports::focus::FocusSourceState;
 use culprit_protocol::activity::AskedChain;
 use culprit_protocol::recipes::{Asks, RecipeSubject, Trigger};
@@ -871,7 +872,11 @@ impl Harness {
         }
         capture_frame(&mut outbox, activity.clone()).await;
         let mut cost_source = fixture.source.clone();
-        cost_source.target = shared.as_ref().map_or(&source.target, |frame| &frame.source.target).clone();
+        let measured_on = shared.as_ref().map_or(&source.target, |frame| &frame.source.target);
+        // A capture of a pool has to prove its pool, and a made-up cost can't. So its reads are measured in a database.
+        if !is_mssql_pool_shared_target(measured_on) {
+            cost_source.target = measured_on.clone();
+        }
         let cost_record = investigation_cost_record(&cost_source);
         let cost = seal(&mut outbox, Frame { source: cost_source, records: vec![cost_record] }).await;
         let policies = DiagnosticPolicies::from_inventory(&inventory, "one").unwrap();
