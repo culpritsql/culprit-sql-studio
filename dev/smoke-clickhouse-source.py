@@ -677,6 +677,9 @@ def verify(image, provider_test, question_test, cli):
                                           "native_tests::question_about_a_cut_read_is_answered_for_a_login_without_extra_rights",
                                           "native_tests::question_about_the_read_of_another_login_stays_open")
                 verify_stopped_statement(db)
+                # It stops two more statements, so it comes after the check that counts them.
+                verify_lost_read_question(question_test, env, password,
+                                          "native_tests::a_statement_ends_with_its_caller_and_whoever_stays_is_told")
                 report_pressure_read_cost(db)
         verify_distributed_regression(db)
         verify_cpu_slot_contention(db)

@@ -16,6 +16,7 @@ use culprit_protocol::{
     connection::ConnectionSpec,
     lost_read::{RecordedSessions, SessionJournal},
 };
+use leaving::{Leaves, Leaving};
 use lost_read::Login::{self, Admin, Limited};
 use std::{
     collections::BTreeMap,
@@ -26,6 +27,9 @@ use std::{
 #[expect(dead_code, reason = "no time limit ends a hold of this engine")]
 #[path = "../../../../../tests/support/lost_read.rs"]
 mod lost_read;
+
+#[path = "../../../../../tests/support/leaving.rs"]
+mod leaving;
 
 fn server() -> u16 {
     lost_read::environment("CULPRIT_TEST_CLICKHOUSE_PORT").parse().unwrap()
@@ -77,6 +81,42 @@ async fn question_about_the_read_of_another_login_stays_open() {
     let read = async |port, journal| sleep(login(Admin, port), journal).await;
     let ask = async |who, sessions: &RecordedSessions| login(who, server()).lost_read(sessions).await;
     lost_read::a_login_that_cant_see_the_read_doesnt_end_it(server(), read, ask).await;
+}
+
+/// Both ways in which a person leaves a statement end it on the server. Whoever stays also learns that it has ended.
+#[tokio::test]
+#[ignore = "requires the owned ClickHouse fixture"]
+async fn a_statement_ends_with_its_caller_and_whoever_stays_is_told() {
+    const ENDLESS: &str =
+        "SELECT count() AS culprit_endless FROM numbers(1000000000000) WHERE cityHash64(number) % 1000 = 7";
+    // A login sees its own statements in this list.
+    const LIST: &str = "SELECT count() > 0 AS running FROM system.processes \
+                        WHERE query LIKE '%culprit_endless%' AND query NOT LIKE '%system.processes%'";
+    let observer = login(Limited, server());
+    let runs = async || observer.run(LIST, 1).await.unwrap().rows == [[1]];
+    let until_runs = async |expected: bool| {
+        let reached = async {
+            while runs().await != expected {
+                tokio::time::sleep(Duration::from_millis(20)).await;
+            }
+        };
+        let waited = tokio::time::timeout(Duration::from_secs(5), reached).await;
+        waited.unwrap_or_else(|_| panic!("never saw running = {expected}"));
+    };
+    for leaves in [Leaves::AtOnce, Leaves::WithTheAnswer] {
+        let provider = Arc::new(login(Limited, server()));
+        let owner = provider.clone();
+        let leaving = Leaving::start(leaves, async move { owner.run(ENDLESS, 10).await });
+        until_runs(true).await;
+        if leaving.leave(ENDLESS).await {
+            assert!(!runs().await, "the server has said that it ended");
+            assert_eq!(provider.source_shutdown(), SourceShutdown::Quiescent);
+            assert_eq!(provider.run("SELECT 7", 10).await.unwrap().rows, [[7]], "the next one runs");
+        } else {
+            until_runs(false).await;
+            assert_eq!(provider.source_shutdown(), SourceShutdown::Unconfirmed, "nobody waited for the proof");
+        }
+    }
 }
 
 /// The fixture runs a long read of a table in `orders`, and a statement that wants to change that table waits for it.
