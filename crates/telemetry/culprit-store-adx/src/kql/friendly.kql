@@ -385,13 +385,16 @@ union (Stored | where not(IsOver) | project EpisodeId),
 
 
 .create-or-alter function $NIncidentCounts(asof:datetime) {
-let Rows=materialize($NEpisodeRows(($NPossiblyOpen(asof)),asof));
+let Candidates=materialize($NPossiblyOpen(asof));
+let Rows=materialize($NEpisodeRows(Candidates,asof));
 let Open=materialize($NNewestStates(Rows)
     | where Lifecycle !in ($ENDED)
-    | project ResourceId,EpisodeId,LastNewsAt,IsFollowed=LastNewsAt >= asof-$UNREAD_AFTER_DAYS*1d);
-let Census=materialize($NEpisodeCensus((Rows | where EpisodeId in ((Open | where IsFollowed | project EpisodeId)))));
-let Since=toscalar(Census | summarize min(LastShownAt));
-let Shown=Census
+    | extend IsFollowed=LastNewsAt >= asof-$UNREAD_AFTER_DAYS*1d);
+// SaidAt is the last publication of the highest revision. An older revision can arrive later.
+let Since=toscalar(Open | summarize minif(SaidAt,IsFollowed));
+let Followed=materialize(Rows
+    | join kind=leftsemi (Open | where IsFollowed) on ResourceId,TargetId,OriginalScopeId,OriginalSource,EpisodeId,ControllerVersion);
+let Shown=$NEpisodeCensus(Followed)
     | lookup kind=leftouter ($NIncompleteIncidents(Since,asof)) on ResourceId
     | where SelectedInterpretation and (isnull(LastIncompleteAt) or LastIncompleteAt < LastShownAt)
     | summarize Heads=count(),Active=countif(Lifecycle == "active"),Uncertain=countif(Lifecycle == "uncertain"),UnavailableFirst=countif(not(HasFirstOriginal)) by ResourceId;

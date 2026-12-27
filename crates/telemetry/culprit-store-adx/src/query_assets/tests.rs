@@ -83,7 +83,7 @@ fn first_observation_consistency_precedes_its_window_and_is_shared_by_heads_aler
     let function =
         |name: &str| definitions.iter().find(|command| command.contains(&format!("function {name}("))).unwrap();
     let (counts, status) = (function("PilotIncidentCounts"), function("PilotStatusRows"));
-    assert!(counts.contains("PilotEpisodeCensus((Rows ") && status.contains("PilotIncidentCounts(asof)"));
+    assert!(counts.contains("PilotEpisodeCensus(Followed)") && status.contains("PilotIncidentCounts(asof)"));
     let census = definitions.iter().find(|command| command.contains("function PilotEpisodeCensus(")).unwrap();
     assert!(census.contains("PilotOriginalRevisionCensus(Rows)"));
     assert!(original.contains("PilotOriginalRevisionCensus(Rows)"));
@@ -297,8 +297,13 @@ fn status_uses_one_compact_episode_census_and_names_each_database_once() {
     };
     let (status, counts) = (definition("StatusRows"), definition("IncidentCounts"));
     assert_eq!(status.matches("PilotIncidentCounts(asof)").count(), 1);
-    assert_eq!(counts.matches("PilotEpisodeCensus((Rows ").count(), 1);
-    assert_eq!(counts.matches("PilotEpisodeRows((PilotPossiblyOpen(asof)),asof)").count(), 1);
+    assert_eq!(counts.matches("PilotEpisodeCensus(Followed)").count(), 1);
+    assert_eq!(counts.matches("PilotPossiblyOpen(asof)").count(), 1);
+    assert_eq!(counts.matches("PilotEpisodeRows(Candidates,asof)").count(), 1);
+    assert!(counts.contains("let Since=toscalar(Open | summarize minif(SaidAt,IsFollowed))"));
+    assert!(counts.contains(
+        "join kind=leftsemi (Open | where IsFollowed) on ResourceId,TargetId,OriginalScopeId,OriginalSource,EpisodeId,ControllerVersion"
+    ));
     for command in [status, counts] {
         assert!(!command.contains("PilotHeads(") && !command.contains("PilotConsistentOriginals("));
         assert!(!command.contains("arg_max"));
