@@ -143,3 +143,65 @@ fn a_locked_relation_without_a_name_is_told_by_its_native_ids() {
     let QueueSubject::Proven(name) = point().resource.unwrap().subject() else { panic!("the server names it") };
     assert_eq!(name.render(), "native relation 12345 in database OID 42");
 }
+
+#[test]
+fn the_native_point_must_describe_the_waiter_and_its_requested_relation_lock() {
+    use culprit_protocol::activity::{ActivityLock, LockWait};
+    let native = point();
+    let mut lock = LockWait::<PostgresLockPoint> {
+        session: "42".into(),
+        mode: Some("AccessShareLock".into()),
+        resource: Some("relation".into()),
+        object: None,
+        index: None,
+        native: None,
+    };
+    assert!(native.is_valid_for_lock(&key("42"), &lock));
+    assert!(!native.is_valid_for_lock(&key("44"), &lock));
+    lock.resource = Some("transactionid".into());
+    assert!(!native.is_valid_for_lock(&key("42"), &lock));
+    lock.resource = Some("relation".into());
+    lock.mode = Some("RowShareLock".into());
+    assert!(!native.is_valid_for_lock(&key("42"), &lock));
+}
+
+#[test]
+fn the_queue_requires_one_matching_backend_and_only_reports_conflicting_grants() {
+    use culprit_protocol::blocking::queue::QueueLock;
+    let mut native = point();
+    native.blockers[0].granted_modes.push(PostgresRelationLockMode::AccessExclusive);
+    let queue = native.queue_point().unwrap();
+    assert!(queue.participant_matches);
+    assert_eq!(queue.blockers[0].conflicting_granted_modes, ["AccessExclusiveLock"]);
+    native.single_backend = false;
+    assert!(!native.queue_point().unwrap().participant_matches);
+}
+
+#[test]
+fn a_native_session_dependency_requires_the_same_owner_and_no_pending_lock() {
+    use culprit_model::blocking::OutputBlockingIssue;
+    use culprit_protocol::{
+        activity::NativeBlockingOwnerContext,
+        blocking::output::{OutputBlockingDependency, OutputLock},
+    };
+    let mut native = point();
+    let blocker = &mut native.blockers[0];
+    let owner = blocker.owner();
+    blocker.output_context = Some(NativeBlockingOwnerContext {
+        owner: owner.clone(),
+        actor: blocker.actor.clone(),
+        statement: None,
+        native_wait: None,
+        wait_ms: None,
+        current_requests: None,
+        complete_request_population: false,
+    });
+    blocker.waiting_mode = None;
+    assert!(native.is_valid_for(&key("42")));
+    let unrelated = ActivityWaitOwner::Session { id: "44".into(), generation: None };
+    assert!(native.output_for(&unrelated).unwrap().is_none());
+    let dependency = native.output_for(&owner).unwrap().unwrap();
+    assert_eq!(dependency.kind, OutputBlockingDependency::NativeSession);
+    native.blockers[0].waiting_mode = Some(PostgresRelationLockMode::RowShare);
+    assert!(matches!(native.output_for(&owner), Err(OutputBlockingIssue::PointChanged)));
+}
