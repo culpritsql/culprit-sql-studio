@@ -75,6 +75,7 @@ pub(super) fn evidence(case: SessionCensusCase) -> (CollectionDescription, Vec<T
                         thread_name: Some("thread/sql/one_connection".into()),
                         last_statement_ms: None,
                         unseen_owners: Default::default(),
+                        unnamed_waiters: None,
                     }))),
                 })),
                 blocking_status: ActivityBlockingStatus::Unknown,

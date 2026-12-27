@@ -79,6 +79,7 @@ fn postgres() -> (CollectionDescription, Vec<TelemetryRecord>) {
     deadlock.sql_state = "40P01".into();
     let DefinitionPayload::Available { text, .. } = &deadlock.statement else { unreachable!() };
     deadlock.deadlock = Some(PostgresLogDeadlock {
+        id: culprit_model::Digest::sha256(b"deadlock"),
         processes: vec![
             PostgresLogDeadlockProcess {
                 process_id: "539".into(),
