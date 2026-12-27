@@ -888,3 +888,24 @@ fn secondary_shortages_never_change_a_refusal_or_survive_a_canceled_read() {
     assert_eq!(pool.pressure.rests_until(worker_only), seconds(65));
     assert_eq!(pool.pressure.refusals(), [(&Load::Server, Some(Workers), 1)]);
 }
+
+#[test]
+fn a_live_question_cannot_reserve_a_reader_until_the_shortage_has_expired() {
+    let fleet = single_target(180);
+    let (mut scheduler, mut state) = initialize(&fleet);
+    baseline(&mut scheduler, &mut state, 0);
+    let mut question = job(&fleet, "live-wait", "statement");
+    question.live = Some(LiveRequest { before_polls: true, ..seen_waiting(60) });
+    enqueue(&mut scheduler, &mut state, question.clone(), 60);
+    let check = LoadCheck { high: vec![shortage(Pool, DataReads, 12)], ..LoadCheck::default() };
+    let exempt = AskedRead { uses: NOTHING, ..background(&question.target) };
+    scheduler.resources.get_mut(&question.resource).unwrap().learn(OutcomeKind::Complete, &check, exempt, seconds(60));
+
+    assert!(scheduler.take(seconds(107)).unwrap().is_none());
+    assert_eq!(scheduler.wait(seconds(107)), seconds(1));
+    let Work::Focused(asked) = reserve(&mut scheduler, &mut state, 108) else { panic!("waiting request") };
+    assert_eq!(asked.key, question.key);
+    // Expiry only allows a fresh check. A refusal from that source still backs the question off.
+    settle(&mut scheduler, &mut state, 109, Outcome::Pressure, &refused_for(Pool, Some(DataReads)));
+    assert_eq!(refusals(&state, &question.resource), [1]);
+}
