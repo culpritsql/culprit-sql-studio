@@ -85,7 +85,8 @@ fn assert_the_copy_withholds_what_is_private(revision: &DiagnosticRevision, ques
 #[tokio::test]
 async fn the_archive_shows_nothing_private_of_any_question_and_reads_its_own_copy() {
     for question in SourceReadQuestion::all() {
-        for mut runtime in incidents_that_ask(question).await {
+        for incident in incidents_that_ask(question) {
+            let mut runtime = incident.await;
             runtime.fixture.backend.source_read_result = None;
             runtime.fixture.backend.focus_refusal = Some(ErrorCode::PermissionDenied);
             assert!(runtime.enroll().await, "nobody asks {question:?}");
