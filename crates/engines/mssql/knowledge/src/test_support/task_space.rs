@@ -4,17 +4,18 @@ use crate::request_work::{
     original::REQUEST_PLAN,
     task_space::{TaskRequestCheck, TaskRequestState, TaskSpaceIdentity, TaskSpaceObservation},
 };
-use culprit_model::Counter;
+use culprit_model::{Counter, plan::DefinitionPayload};
 use serde::{Serialize, de::DeserializeOwned};
 use serde_json::json;
 
 const GIBIBYTE: u64 = 1 << 30;
 
 /// The request of session 42 ran the same statement before and after the server counted, with as many gibibytes for each
-/// kind of object.
+/// kind of object. The row names the statement only because its text could be read.
 pub fn keeping<Request: Serialize + DeserializeOwned>(user: u64, internal: u64) -> TaskSpaceObservation<Request> {
     let mut request = serde_json::to_value(workers::request::<serde_json::Value>("42")).unwrap();
     request["statement_identity"] = json!(statement::identity(0));
+    request["statement"] = json!(DefinitionPayload::from_redacted_text("SELECT id FROM dbo.items ORDER BY id".into()));
     let check = |at: &str| Some(TaskRequestCheck { observed_at: at.into(), state: TaskRequestState::SameStatement });
     let pages = |gibibytes: u64| Some(Counter::new(gibibytes * GIBIBYTE / 8192 + 5));
     TaskSpaceObservation {

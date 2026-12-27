@@ -10,8 +10,10 @@ use crate::{
     facts::{EngineFact, MssqlFact},
     telemetry::{TaskSpaceObservation, native_read_context::tests::read_context, observe_diagnostic_original},
 };
+use culprit_model::DatabaseIdentity;
 use culprit_mssql::{source_read::named_statement::NamedStatement, test_support::task_space};
 use culprit_mssql_portable::capture::{MssqlDataset, MssqlQuestion};
+use culprit_portable_roster::engine_ids::MSSQL;
 
 const QUESTION: SourceReadQuestion = SourceReadQuestion::Mssql(MssqlQuestion::StatementDefinitions);
 
@@ -27,7 +29,8 @@ fn read(task: &TaskSpaceObservation) -> (CollectionDescription, DiagnosticEviden
         sources: vec![StateSourceCoverage::observed(task.source.clone(), 1, true)],
     };
     let source = CollectionDescription {
-        target: context.target,
+        // The task's request runs in this one.
+        target: DatabaseIdentity::server(MSSQL, "db", "owned.invalid", 1433, None).into(),
         partition: context.partition,
         source: task.source.clone(),
         continuity: SourceContinuity::Unverified,

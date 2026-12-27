@@ -54,7 +54,7 @@ mod tests {
         };
         let compare = compare_plans().render();
         let short = "This request had run for 6.0 s when the poll saw it. Culprit records which plan a request uses only \
-                     after 10 s, so nobody can look at the plan of this one.";
+                     after 10.0 s, so nobody can look at the plan of this one.";
         assert_eq!(said(Some(6_000), true), format!("{short} {compare}"));
         for (ran, gone) in [(Some(6_000), false), (Some(10_000), true), (None, true)] {
             assert_eq!(said(ran, gone), compare, "{ran:?} {gone}");
