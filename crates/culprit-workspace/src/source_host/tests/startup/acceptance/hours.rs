@@ -134,17 +134,23 @@ async fn late_numbers_correct_the_incident_but_only_the_recorded_query_can_claim
 
     works(&collector, left_until(600)).await;
     let with_the_hour = incident(&collector, "Lock-wait").await;
-    collector.servers.lock().unwrap().get_mut(SHOP).unwrap().hours.as_mut().unwrap().hours[0] = work(4_849);
-    // Until everything of a step has arrived, a quarter of an hour goes by.
+    assert!(!has_plan_text(&collector, CLOSES_DAYS).await, "only the plan ID is known at first");
+    // Make both changes visible before the scheduled reread, 15 minutes after the hour closes.
+    {
+        let mut servers = collector.servers.lock().unwrap();
+        let hours = servers.get_mut(SHOP).unwrap().hours.as_mut().unwrap();
+        hours.hours[0] = work(4_849);
+        hours.shows_plans = true;
+    }
     works(&collector, left_until(2_700)).await;
     let corrected = incident(&collector, "Lock-wait").await;
-    assert!(!has_plan_text(&collector, CLOSES_DAYS).await, "only the plan ID is known");
-    collector.servers.lock().unwrap().get_mut(SHOP).unwrap().hours.as_mut().unwrap().shows_plans = true;
-    works(&collector, 3_600).await;
-    let with_the_plan = incident(&collector, "Lock-wait").await;
+    // At 45 minutes a known, deferred plan body may still be retried. A server that gave no size or digest at
+    // reconciliation left no body to retry. The collector does not poll a settled interval for new definitions.
     assert!(has_plan_text(&collector, CLOSES_DAYS).await, "the plan text reached the warehouse");
+    works(&collector, 3_600).await;
+    let after_restart = incident(&collector, "Lock-wait").await;
 
-    let all = [&first, &with_the_hour, &corrected, &with_the_plan];
+    let all = [&first, &with_the_hour, &corrected, &after_restart];
     for next in all {
         assert_eq!(next["EpisodeId"], first["EpisodeId"], "one case");
         assert_eq!(string(next, "AttributionStatus"), "statement-confirmed");
@@ -178,12 +184,20 @@ async fn late_numbers_correct_the_incident_but_only_the_recorded_query_can_claim
 /// A plan identity in the counters alone does not establish that the XML reached the warehouse.
 async fn has_plan_text(collector: &Collector, query: Query) -> bool {
     let (query_id, plan_id) = (query.id.to_string(), query.plan.to_string());
-    collector.delivered().await.plans.iter().any(|row| {
-        string(row, "Database") == SHOP
-            && string(row, "NativeQueryId") == query_id
-            && string(row, "NativePlanId") == plan_id
-            && string(row, "PlanPayloadState") == "available"
-            && row["PlanPayloadSha256"].as_str().is_some_and(|digest| digest.len() == 64)
+    let delivered = collector.delivered().await;
+    let mut matching = delivered
+        .plans
+        .iter()
+        .filter(|row| {
+            string(row, "Database") == SHOP
+                && string(row, "NativeQueryId") == query_id
+                && string(row, "NativePlanId") == plan_id
+        })
+        .peekable();
+    assert!(matching.peek().is_some(), "no plan identity for query {query_id}, plan {plan_id}");
+    matching.any(|row| {
+        string(row, "PlanPayloadState") == "available"
+            && row["PlanPayloadSha256"].as_str().is_some_and(culprit_model::valid_digest)
     })
 }
 
