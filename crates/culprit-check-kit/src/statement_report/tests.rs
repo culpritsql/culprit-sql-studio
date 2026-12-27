@@ -113,40 +113,72 @@ fn at(time: &str) -> UtcInstant {
     UtcInstant::parse(&format!("2030-05-06T{time}Z")).unwrap()
 }
 
-/// What the report and the ranking say about these statements of one hour. Each has its SQL, if the server gave it, and
-/// its counters.
-fn read(
-    statements: &[(Option<&str>, Vec<StatementCounter>)],
-) -> (Vec<QueryStat>, Vec<RecordedWork>, Vec<RecordedWork>) {
-    let until = at("11:00:00");
-    let member = SharedResourceIdentity {
-        engine: Tally::ENGINE,
+mod admission;
+mod totals;
+
+/// A server that identifies each member, attributes statements to their origin and counts parallel workers.
+#[derive(Clone, Copy)]
+struct Attributed;
+
+impl CountedServer for Attributed {
+    const ENGINE: EngineId = Tally::ENGINE;
+    const SOURCE: &'static str = Tally::SOURCE;
+    const SCOPE: MeasurementScope = Tally::SCOPE;
+    const HAS_ROLE: bool = false;
+    const KEPT_PLANS: Option<KeptPlans> = None;
+    type Statements = Tally;
+    type Owner<'a> = Option<&'a SharedResourceIdentity>;
+    type Costs = f64;
+
+    fn owner(sample: &StatementCounterSample) -> Result<Self::Owner<'_>> {
+        Ok(sample.member.as_ref())
+    }
+
+    fn costs(totals: &[StatementCounter]) -> Option<f64> {
+        amount(totals, "examined")
+    }
+
+    fn parallel_workers(totals: &[StatementCounter]) -> Option<ParallelWorkerCounts> {
+        let count = |name| totals.iter().find(|counter| counter.key == named(name))?.total.integer().map(Counter::new);
+        Some(ParallelWorkerCounts { requested: count("requested")?, launched: count("launched")? })
+    }
+}
+
+fn member(engine: EngineId) -> SharedResourceIdentity {
+    SharedResourceIdentity {
+        engine,
         kind: SharedResourceKind::Instance,
         namespace: NativeIdentity::new("instance"),
         native: NativeIdentity::new("one-server"),
-    };
-    let context = NativeReadContext {
-        target: DatabaseIdentity::server(Tally::ENGINE, "shop", "fixture.invalid", 5432, None).into(),
-        partition: SourcePartition::InstanceLocal { member: Some(member), epoch: Some("first-start".into()) },
+    }
+}
+
+fn context(engine: EngineId, until: &UtcInstant) -> NativeReadContext {
+    NativeReadContext {
+        target: DatabaseIdentity::server(engine.clone(), "shop", "fixture.invalid", 5432, None).into(),
+        partition: SourcePartition::InstanceLocal { member: Some(member(engine)), epoch: Some("first-start".into()) },
         observed_from: until.as_str().into(),
         observed_until: until.as_str().into(),
         database_writable: None,
-    };
-    let samples: Vec<_> = statements
-        .iter()
-        .enumerate()
-        .map(|(id, (_, totals))| StatementCounterSample {
-            member: None,
-            scope: Tally::SCOPE,
-            identity: NativeQueryIdentity { query_id: id.to_string(), qualifiers: BTreeMap::new() },
-            observed_at: until.clone(),
-            // Without a start, the server can have counted the statement anew in between.
-            reset: ResetMarker::At(at("10:30:00").as_str().into()),
-            totals: totals.clone(),
-            distributions: vec![],
-        })
-        .collect();
-    let rows: Vec<_> = samples
+    }
+}
+
+fn sample(id: usize, until: &UtcInstant, totals: &[StatementCounter]) -> StatementCounterSample {
+    // Without a start, the server can have counted the statement anew in between.
+    let started = UtcInstant::from_millis(until.millis() - 30 * 60 * 1000).unwrap();
+    StatementCounterSample {
+        member: None,
+        scope: Tally::SCOPE,
+        identity: NativeQueryIdentity { query_id: id.to_string(), qualifiers: BTreeMap::new() },
+        observed_at: until.clone(),
+        reset: ResetMarker::At(started.as_str().into()),
+        totals: totals.to_vec(),
+        distributions: vec![],
+    }
+}
+
+fn rows(samples: &[StatementCounterSample]) -> Vec<StatementCounterRow<'_>> {
+    samples
         .iter()
         .enumerate()
         .map(|(position, sample)| StatementCounterRow {
@@ -155,23 +187,38 @@ fn read(
             sample,
             earlier: Some(&EarlierTotals::Absent),
         })
-        .collect();
-    let all = StatementPopulation {
+        .collect()
+}
+
+fn population(from: UtcInstant, until: &UtcInstant, statements: u32) -> StatementPopulation {
+    StatementPopulation {
         scope: Tally::SCOPE,
         observed_at: until.clone(),
         reset: ResetMarker::Unknown,
         removals: Some(Counter::new(0)),
-        statements: samples.len() as u32,
+        statements,
         totals: vec![],
         since: Some(StatementsSince {
-            observed_at: at("10:00:00"),
+            observed_at: from,
             removals: Some(Counter::new(0)),
             totals: vec![],
             unchanged: 0,
             unlisted: UnlistedStatements::none(),
             nested: UnlistedStatements::none(),
         }),
-    };
+    }
+}
+
+/// What the report and the ranking say about these statements of one hour. Each has its SQL, if the server gave it, and
+/// its counters.
+fn read(
+    statements: &[(Option<&str>, Vec<StatementCounter>)],
+) -> (Vec<QueryStat>, Vec<RecordedWork>, Vec<RecordedWork>) {
+    let until = at("11:00:00");
+    let context = context(Tally::ENGINE, &until);
+    let samples: Vec<_> = statements.iter().enumerate().map(|(id, (_, totals))| sample(id, &until, totals)).collect();
+    let rows = rows(&samples);
+    let all = population(at("10:00:00"), &until, samples.len() as u32);
     let capture = StatementCapture { source: Tally::SOURCE, context: &context, rows: &rows, all: Some(&all) };
     let point = CounterPoint::<Tally>::guarded(capture).unwrap();
     let texts = statements.iter().map(|(sql, _)| sql.map(|sql| DefinitionPayload::from_redacted_text(sql.into())));
