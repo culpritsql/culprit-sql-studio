@@ -1635,8 +1635,7 @@ fn engine_contributions_drive_sharding_settings_applicability_and_the_reads_of_e
         missing_parts: None,
         counters_since: Some("2026-10-01T12:00:00Z".into()),
     });
-    // Where each node counts for itself, the read of all of them has to succeed. A saved capture has none, because its
-    // analysis added up the nodes.
+    // Where each node counts for itself, the read of all of them has to succeed.
     let policy = EvidencePolicy { per_node_index_usage_source: Some("cluster-index-usage"), ..Default::default() };
     let own = EngineEvidence::declared(policy);
     for (read, is_known) in [

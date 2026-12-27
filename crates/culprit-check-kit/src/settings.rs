@@ -293,8 +293,8 @@ pub fn watched_days<'a, P, C, V, W>(
     profile: &Profile,
 ) -> Option<f64> {
     if let Some(source) = per_node_index_usage_source {
-        // Neither the server's start nor its statements say since when all nodes have counted. A saved capture has no such
-        // read, because its analysis adds up what each node said.
+        // Neither the server's start nor its statements say since when all nodes have counted. The analysis of a saved
+        // capture records this read once it knows what each node said.
         let is_lost = source_outcome(sources, source)
             .is_some_and(|read| !matches!(read.state, SourceState::Collected | SourceState::Empty));
         if is_lost {

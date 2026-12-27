@@ -1,7 +1,7 @@
 //! For how long nobody read the indexes of a saved capture. The rule adds it up from what the captures before it knew, also
 //! those of the other members of a cluster.
-use super::Result;
 use super::own::{captures_of, read_of};
+use super::{Result, RetainedCoverage};
 use crate::{
     Observation, ObservationBody, SnapshotDraft as Snapshot,
     evidence::NativeProjection,
@@ -10,7 +10,7 @@ use crate::{
 use culprit_checks::ledger::{self, SavedIndex};
 use culprit_evidence::original_projection::catalog::provenance::CatalogProvenance;
 use culprit_model::{
-    Capability, MissingCapability,
+    Capability, MissingCapability, SourceId, SourceOutcome, SourceState,
     coverage::{OtherMember, OtherMembers},
     finding::CatalogObjectRef,
     i18n::MessageValue,
@@ -57,6 +57,13 @@ pub(super) fn count_unread(
     if counted.unknown.is_empty() && all_listed {
         snapshot.set_index_usage_scope(Some(reads.scope));
         snapshot.server.deliver(Capability::IndexUsage);
+        // A scan asks all members in one read. Here, their captures say the same together.
+        let of_all = crate::own_policies(&snapshot.server.engine).evidence.per_node_index_usage_source;
+        if let Some(source) = of_all.filter(|_| others.is_some()) {
+            let source = SourceId::parse(source)?;
+            let outcome = SourceOutcome { source, state: SourceState::Collected, reason: None };
+            RetainedCoverage::record(&mut snapshot.sources, outcome);
+        }
     } else {
         snapshot.server.lose(missing_members(&counted.unknown, all_listed));
     }
