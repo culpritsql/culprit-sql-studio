@@ -16,18 +16,20 @@ pub fn engine_report_in(
 ) -> Result<CollectedResourceAnalysis<EngineReport>> {
     let unsupported = || DeliveryProblem::UnsupportedSchema.error();
     let source = capture.source();
-    let access = RetainedAccess::resolve(roster, source.target.engine())?;
-    // A capture of something else may be perfectly valid. Nobody opens its rows to find that out.
-    if let Some(history) = kind.history() {
+    // First establish whether the capture answers the question. A different dataset is still a valid capture,
+    // even when the host does not have the engine that supplied it.
+    let explain = if let Some(history) = kind.history() {
         history.accepts(&source.target)?;
         source.observation.samples().ok_or_else(unsupported)?;
         validate_capture(capture)?;
-        let report = explain_original_history(kind, &capture.verified_original()?, access)?;
-        return Ok(capture.with_report(report));
-    }
-    let header = source.observation.snapshot().ok_or_else(unsupported)?;
-    kind.saved().ok_or_else(unsupported)?.accepts(&source.target, header)?;
-    require_dataset(capture, header.dataset)?;
-    let report = explain_original(kind, &capture.verified_original()?, access)?;
+        explain_original_history
+    } else {
+        let header = source.observation.snapshot().ok_or_else(unsupported)?;
+        kind.saved().ok_or_else(unsupported)?.accepts(&source.target, header)?;
+        require_dataset(capture, header.dataset)?;
+        explain_original
+    };
+    let access = RetainedAccess::resolve(roster, source.target.engine())?;
+    let report = explain(kind, &capture.verified_original()?, access)?;
     Ok(capture.with_report(report))
 }
