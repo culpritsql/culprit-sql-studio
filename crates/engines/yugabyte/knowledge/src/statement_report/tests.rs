@@ -134,6 +134,10 @@ fn a_report_names_its_node_and_shows_what_its_statements_did_in_the_storage() {
     assert_eq!(costs, [Some(work.clone())]);
     let retries = StatementRetryCounts { total: None, conflicts: Some(Counter::new(10)), read_restarts: None };
     assert_eq!(work.query_retries("43", identity), Some((node_member(NODE).unwrap(), retries)));
+    assert!(!work.counts_retries("43", identity));
+    let zero = DocdbStatementMetrics { retries: Some(Counter::new(0)), ..Default::default() };
+    assert!(zero.counts_retries("43", identity));
+    assert!(!zero.counts_retries("42", identity));
     assert!(partial);
     let gap = CollectedAnalysisLimit::MissingQueryDefinition;
     assert!(limitations.iter().any(|limit| limit.reason == gap), "42 has no text");

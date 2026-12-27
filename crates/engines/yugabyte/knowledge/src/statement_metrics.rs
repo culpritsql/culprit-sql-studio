@@ -240,6 +240,11 @@ impl DocdbStatementMetrics {
         (metrics != Self::default()).then_some(metrics)
     }
 
+    /// A subset such as conflict retries cannot establish the total for this query.
+    pub(crate) fn counts_retries(&self, query_id: &str, identity: &NativeQueryIdentity) -> bool {
+        self.query_retries(query_id, identity).is_some_and(|(_, counts)| counts.total.is_some())
+    }
+
     pub fn query_retries(
         &self,
         query_id: &str,
