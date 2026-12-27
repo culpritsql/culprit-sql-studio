@@ -13,9 +13,10 @@ use culprit_read::NativePagedCapture;
 use std::sync::Mutex;
 
 const AZURE: Server = Server::AzureDatabase(Availability::NotApplicable);
-const WHO_HOLDS_A_LOCK: &str = "mssql.blocking";
+const LOCK_DETAILS: &str = "mssql.blocking";
+const PARTICIPANT_SQL: &str = "mssql.blocking-statements";
 const WHICH_PART_OF_THE_LOG: &str = "mssql.hyperscale-log-components";
-const ABOUT_THE_LOG: [&str; 2] = [WHO_HOLDS_A_LOCK, WHICH_PART_OF_THE_LOG];
+const ABOUT_THE_LOG: [&str; 2] = [PARTICIPANT_SQL, WHICH_PART_OF_THE_LOG];
 const LOG_WRITES: &str = "avg_log_write_percent";
 /// The statement that asks how busy the database is.
 const LOAD: &str = "sys.dm_db_resource_stats";
@@ -32,7 +33,9 @@ async fn ask(id: &str, load: Vec<Rec>) -> (Result<()>, Vec<String>) {
     let mut answers: Vec<Answer> = vec![(&[LOAD], load)];
     answers.extend(match read.reader() {
         capture_recipes::Reader::Logical(kind) => streamed::logical_answers(AZURE, kind, 1),
-        _ => blocking::answers(AZURE),
+        capture_recipes::Reader::BlockingStatements => blocking::statement_answers(AZURE),
+        capture_recipes::Reader::Blocking => blocking::answers(AZURE),
+        _ => panic!("missing answers for {id}"),
     });
     let server = Arc::new(Mutex::new(AZURE.answering(answers)));
     let asked = server.clone();
@@ -54,11 +57,17 @@ async fn ask(id: &str, load: Vec<Rec>) -> (Result<()>, Vec<String>) {
             };
             (ended.await, capture.close().await)
         }
-        _ => {
+        capture_recipes::Reader::BlockingStatements => {
+            let question = blocking::statement_question(AZURE).await;
+            let mut capture = provider.open_declared(read, question, &budget, None).unwrap();
+            (capture.observe().await.map(drop), capture.close().await)
+        }
+        capture_recipes::Reader::Blocking => {
             let question = blocking::question(AZURE).await;
             let mut capture = provider.open_declared(read, question, &budget, None).unwrap();
             (capture.observe().await.map(drop), capture.close().await)
         }
+        _ => panic!("missing question for {id}"),
     };
     assert_eq!(shutdown, SourceShutdown::Quiescent);
     let sent = server.lock().unwrap().sent.clone();
@@ -83,7 +92,15 @@ async fn both_questions_about_the_log_go_out_while_it_is_full() {
     }
 }
 
-/// The log is full as well, and still it is the other load that is named.
+#[tokio::test]
+async fn the_full_lock_read_waits_for_both_the_log_and_data_io() {
+    ask(LOCK_DETAILS, vec![load(&[])]).await.0.unwrap();
+    for metric in [LOG_WRITES, "avg_data_io_percent"] {
+        stopped_by(LOCK_DETAILS, &[(metric, 100.0)], metric).await;
+    }
+}
+
+/// No statement after the check may be sent when the limiting resource is busy.
 async fn stopped_by(id: &str, high: &[(&str, f64)], named: &str) {
     let (ended, sent) = ask(id, vec![load(high)]).await;
     let error = ended.unwrap_err();
@@ -115,7 +132,7 @@ async fn neither_question_goes_out_while_the_data_reads_are_at_their_limit() {
 async fn only_the_question_about_the_lock_goes_out_while_the_workers_are_at_their_limit_too() {
     const WORKERS: &str = "max_worker_percent";
     let high = [(LOG_WRITES, 100.0), (WORKERS, 50.0)];
-    goes_out(WHO_HOLDS_A_LOCK, &high).await;
+    goes_out(PARTICIPANT_SQL, &high).await;
     stopped_by(WHICH_PART_OF_THE_LOG, &high, WORKERS).await;
 }
 

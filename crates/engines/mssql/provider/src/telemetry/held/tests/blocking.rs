@@ -10,7 +10,7 @@ use culprit_mssql_knowledge::activity::reads::roster::fixture::position;
 use culprit_mssql_knowledge::{
     activity::{
         blocking::{BlockingLookup, BlockingRead},
-        reads::held::telemetry::participants::BlockingRequest,
+        reads::held::telemetry::{blocking_statements::StatementRequest, participants::BlockingRequest},
     },
     session::SqlServerSession,
 };
@@ -233,20 +233,26 @@ pub(super) async fn script(read: &CaptureRead, server: Server) -> Captured {
     capture(read, question(server).await, session, sources).await
 }
 
-/// A fresh authority and pressure check precede a single query for the recorded client text.
-pub(super) async fn statements(read: &CaptureRead, server: Server) -> Captured {
-    use culprit_mssql_knowledge::activity::{
-        blocking::statements::SOURCE,
-        reads::held::{blocking::RecordedWork, telemetry::blocking_statements::StatementRequest},
-    };
+pub(super) async fn statement_question(server: Server) -> StatementRequest {
+    use culprit_mssql_knowledge::activity::reads::held::blocking::RecordedWork;
     use culprit_protocol::activity::ChainMember;
     let mut lookup = question(server).await.lookup;
     let client = crate::activity::rows::record(&server.reports(&waiter())).unwrap().unwrap().facts;
     lookup.recorded = vec![RecordedWork::of(&ChainMember::of(&client)).unwrap()];
+    StatementRequest(lookup)
+}
+
+pub(super) fn statement_answers(server: Server) -> Vec<Answer> {
     let mut replies = answers(server);
     let response = replies.iter_mut().find(|(matches, _)| matches.contains(&"sys.dm_exec_sql_text(")).unwrap();
     response.1 = vec![details(0, "SELECT id FROM dbo.orders")];
-    capture(read, StatementRequest(lookup), server.answering(replies), |read| {
+    replies
+}
+
+/// A fresh authority and pressure check precede a single query for the recorded client text.
+pub(super) async fn statements(read: &CaptureRead, server: Server) -> Captured {
+    use culprit_mssql_knowledge::activity::blocking::statements::SOURCE;
+    capture(read, statement_question(server).await, server.answering(statement_answers(server)), |read| {
         assert_eq!(read.texts.answers.len(), 1);
         assert!(read.texts.answers[0].has_text());
         vec![SOURCE.to_string()]
