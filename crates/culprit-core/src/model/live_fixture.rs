@@ -12,7 +12,7 @@ pub fn waits_for_query_memory(holder_sql: &str) -> ActivityCensusRead {
     let recorded = include_str!(concat!(env!("CARGO_MANIFEST_DIR"), "/../../fixtures/session-census.sample.json"));
     let mut recorded: Value = serde_json::from_str(recorded).unwrap();
     let mut read = recorded["mars"]["read"].take();
-    let queue = json!(culprit_model::NativeIdentity::new("pool-2-large"));
+    let queue = json!({ "identity": culprit_model::NativeIdentity::new("pool-2-large"), "is_concluded": false });
     let has = |bytes: &str| {
         json!({
             "transaction_id": null, "nest_level": null, "statement_handle": null, "statement_context": null,
