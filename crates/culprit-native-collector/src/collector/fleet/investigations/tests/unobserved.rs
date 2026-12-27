@@ -6,7 +6,10 @@ use super::{
 };
 use crate::{
     capture_fixtures::investigations::investigation_fixture,
-    collector::fleet::{FleetJournal, FleetRunner, test_support},
+    collector::{
+        fleet::{FleetJournal, FleetRunner, test_support},
+        outbox::Outbox,
+    },
 };
 use culprit_core::telemetry::*;
 use culprit_model::{
@@ -15,7 +18,7 @@ use culprit_model::{
 };
 use culprit_protocol::{
     DiagnosticAnalysisStatus, DiagnosticLifecycle, FleetCollectionEvent, SourcePartition,
-    diagnostic_revision::ReadLacks,
+    collector_fleet::DiagnosticAnalysisIssue, diagnostic_revision::ReadLacks,
 };
 use std::time::Duration;
 use tokio_util::sync::CancellationToken;
@@ -121,47 +124,63 @@ fn another_copy(server: &SourcePartition) -> SourcePartition {
     SourcePartition::InstanceLocal { member: Some(member), epoch }
 }
 
+/// Without those that are over. One whose server nobody reads any more keeps its place for some hours, so that the next
+/// one can name it.
+async fn ongoing_incidents(outbox: &Outbox) -> Vec<DiagnosticEpisode> {
+    let kept = open_incidents(outbox).await.into_iter();
+    kept.filter(|incident| !incident.lifecycle.has_ended()).collect()
+}
+
+/// None of these connections has a poll, so nobody can ask what the incident asks. It says that once, however many
+/// processes come after each other, and nothing else is new.
+fn says_only_that_nobody_can_ask(open: &DiagnosticEpisode, before: &DiagnosticEpisode) {
+    assert_eq!(open.issue, Some(DiagnosticAnalysisIssue::NoRoute));
+    assert_eq!((open.is_news(), open.told_before()), (true, Some(before.revision)));
+    assert_eq!((open.lifecycle, &open.unseen_end), (before.lifecycle, &before.unseen_end));
+    assert_eq!((&open.latest, &open.last_seen_at), (&before.latest, &before.last_seen_at));
+}
+
 /// Another copy is read every minute, which says nothing about this one.
 #[tokio::test(start_paused = true)]
 async fn the_incident_of_a_server_that_is_read_every_two_hours_waits_for_two_planned_reads() {
     let mut runtime = incident_of_a_server().await;
-    let [before] = open_incidents(&runtime.fixture.outbox).await.try_into().expect("one incident");
+    let [before] = ongoing_incidents(&runtime.fixture.outbox).await.try_into().expect("one incident");
     let (database, server) = (before.scope.target.database().unwrap().clone(), before.scope.partition.clone());
     let other = another_copy(&server);
     let both = vec![("seldom", 120, server), ("often", 1, other.clone())];
     fleet_reads_on(&mut runtime.fixture, (database.clone(), both), 90, None).await;
-    let [open] = open_incidents(&runtime.fixture.outbox).await.try_into().expect("its next read isn't due yet");
-    assert_eq!((open.revision, open.lifecycle), (before.revision, before.lifecycle));
+    let [open] = ongoing_incidents(&runtime.fixture.outbox).await.try_into().expect("its next read isn't due yet");
+    says_only_that_nobody_can_ask(&open, &before);
 
     // Now this connection leads to the other copy too.
     std::fs::remove_dir_all(runtime.fixture._directory.path().join("other-fleet")).unwrap();
     let both = vec![("seldom", 120, other.clone()), ("often", 1, other)];
     fleet_reads_on(&mut runtime.fixture, (database.clone(), both.clone()), 110, None).await;
-    assert_eq!(open_incidents(&runtime.fixture.outbox).await.len(), 1, "one planned read has missed it");
+    assert_eq!(ongoing_incidents(&runtime.fixture.outbox).await.len(), 1, "one planned read has missed it");
     std::fs::remove_dir_all(runtime.fixture._directory.path().join("other-fleet")).unwrap();
     fleet_reads_on(&mut runtime.fixture, (database, both), 260, None).await;
-    assert!(open_incidents(&runtime.fixture.outbox).await.is_empty(), "both have");
+    assert!(ongoing_incidents(&runtime.fixture.outbox).await.is_empty(), "both have");
 }
 
 /// A failover leads its connection to another copy, and nothing proves that this one took over.
 #[tokio::test(start_paused = true)]
 async fn the_incident_of_a_server_ends_an_hour_after_another_one_answers_for_its_database() {
     let mut runtime = incident_of_a_server().await;
-    let [before] = open_incidents(&runtime.fixture.outbox).await.try_into().expect("one incident");
+    let [before] = ongoing_incidents(&runtime.fixture.outbox).await.try_into().expect("one incident");
     let (database, server) = (before.scope.target.database().unwrap().clone(), before.scope.partition.clone());
     let other = another_copy(&server);
     let leads_to = |server: &SourcePartition| (database.clone(), vec![("fixture", 5, server.clone())]);
     fleet_reads_on(&mut runtime.fixture, leads_to(&server), 90, None).await;
     for _ in 0..2 {
         fleet_reads_on(&mut runtime.fixture, leads_to(&other), 45, None).await;
-        let [open] = open_incidents(&runtime.fixture.outbox)
+        let [open] = ongoing_incidents(&runtime.fixture.outbox)
             .await
             .try_into()
             .expect("each process waits for an hour of its own");
-        assert_eq!((open.revision, open.lifecycle), (before.revision, before.lifecycle), "nothing is known of it");
+        says_only_that_nobody_can_ask(&open, &before);
     }
     fleet_reads_on(&mut runtime.fixture, leads_to(&other), 75, None).await;
-    assert!(open_incidents(&runtime.fixture.outbox).await.is_empty());
+    assert!(ongoing_incidents(&runtime.fixture.outbox).await.is_empty());
 
     let written = runtime.transitions(&before.latest.capture).await.into_iter().flatten();
     let ended = written.max_by_key(|revision| revision.episode.revision).unwrap().episode;
@@ -173,7 +192,7 @@ async fn the_incident_of_a_server_ends_an_hour_after_another_one_answers_for_its
 
     // Its server answers again, and the trouble is still there.
     runtime.baseline_again().await;
-    let [again] = open_incidents(&runtime.fixture.outbox).await.try_into().expect("it is read again");
+    let [again] = ongoing_incidents(&runtime.fixture.outbox).await.try_into().expect("it is read again");
     assert_ne!(again.id, before.id, "nobody saw what happened in between");
     assert_eq!(again.earlier.as_ref().map(|earlier| &earlier.id), Some(&before.id));
 }

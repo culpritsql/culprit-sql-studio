@@ -42,6 +42,9 @@ impl<S: Synthesizer> Synthesizer for Rules<S> {
     }
 }
 
+/// What a reader has before anybody asks: the first poll opened the incident, and the second one saw it again.
+const POLLS: [(u64, Option<u64>); 2] = [(1, None), (2, Some(1))];
+
 /// One incident that asks who has the workers, and what a reader got of it.
 struct Asked {
     runtime: Runtime,
@@ -66,7 +69,7 @@ impl Asked {
         let [incident] = owed(&runtime).await.try_into().expect("one incident");
         let mut asked = Self { runtime, incident: incident.id.clone(), seen, fail, analysis, published: Vec::new() };
         asked.analyze().await;
-        assert_eq!(asked.told().len(), 1, "a reader knows the incident before anybody asks");
+        assert_eq!(asked.told(), POLLS);
         asked
     }
 
@@ -157,7 +160,8 @@ async fn told_if_it_starts_again_after(restart_after: Option<usize>) -> (Vec<(u6
 #[tokio::test]
 async fn a_busy_server_is_news_once_and_so_is_its_answer_however_often_the_collector_asks_and_starts_again() {
     let (told, stored) = boxed(|| told_if_it_starts_again_after(None)).await;
-    let [(1, None), (put_off, Some(1)), (answered, Some(before))] = told.as_slice() else { panic!("{told:?}") };
+    let [polls @ .., (put_off, Some(2)), (answered, Some(before))] = told.as_slice() else { panic!("{told:?}") };
+    assert_eq!(polls, POLLS);
     assert_eq!(before, put_off, "an answer names the last revision that a reader has, not the last step");
     assert!(answered - put_off > 3, "a second try began and ended between them: {told:?}");
     // Between the start of a try and its end, and between a step that nobody was told and the next news.
@@ -182,7 +186,7 @@ async fn what_never_reached_a_reader_comes_with_the_next_step_although_that_says
     for loss in [Loss::AnalysisFailed, Loss::Damaged, Loss::SetAside] {
         let mut asked = boxed(Asked::new).await;
         boxed(|| asked.begin()).await;
-        assert_eq!(asked.told().len(), 1, "that a question runs is no news");
+        assert_eq!(asked.told(), POLLS, "that a question runs is no news");
         asked.fail.store(loss == Loss::AnalysisFailed, Ordering::SeqCst);
         boxed(|| asked.end(true)).await;
         asked.fail.store(false, Ordering::SeqCst);
