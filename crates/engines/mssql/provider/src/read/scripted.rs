@@ -60,6 +60,8 @@ impl Reader {
 
 pub type ScanReply = (std::result::Result<Vec<NativeRow>, ReadError>, Option<SourceShutdown>);
 pub type ScanHandler = Arc<dyn Fn(&str, &[Parameter], usize) -> ScanReply + Send + Sync>;
+type BatchReply = (ReadResult<Vec<Vec<NativeRow>>>, Option<SourceShutdown>);
+pub type BatchHandler = Arc<dyn Fn(&str, &[Parameter], &[usize]) -> BatchReply + Send + Sync>;
 
 pub fn provider(
     host: &str,
@@ -87,6 +89,16 @@ pub fn provider_in_environment(
 }
 
 pub fn scan_provider(host: &str, port: u16, handler: ScanHandler) -> Result<MssqlProvider> {
+    let single = move |sql: &str, parameters: &[Parameter], limits: &[usize]| {
+        let [limit] = limits else { return (Err(ReadError::Stopped(CollectionStop::InvalidPage)), None) };
+        let (reply, shutdown) = handler(sql, parameters, *limit);
+        (reply.map(|rows| vec![rows]), shutdown)
+    };
+    batch_provider(host, port, Arc::new(single))
+}
+
+/// A script handles one dispatch at a time, including statements with several results.
+pub fn batch_provider(host: &str, port: u16, handler: BatchHandler) -> Result<MssqlProvider> {
     install_slot(host, port, Environment::Development, Slot(SlotKind::Scan(handler)))
 }
 
@@ -122,7 +134,7 @@ fn install_slot(host: &str, port: u16, environment: Environment, slot: Slot) -> 
 
 enum SlotKind {
     Single(Mutex<Option<Reader>>),
-    Scan(ScanHandler),
+    Scan(BatchHandler),
 }
 
 pub(crate) struct Slot(SlotKind);
@@ -137,13 +149,7 @@ impl Slot {
         let measured = matches!(self.0, SlotKind::Scan(_));
         let reader = match &self.0 {
             SlotKind::Single(slot) => slot.lock().unwrap().take(),
-            SlotKind::Scan(handler) => Some(Reader::Stream(Box::new(RoutedRead {
-                handler: handler.clone(),
-                queries: 0,
-                shutdown: SourceShutdown::Quiescent,
-                held: Held::new(1),
-                streamed: vec![],
-            }))),
+            SlotKind::Scan(handler) => Some(Reader::Stream(Box::new(RoutedRead::new(handler.clone())))),
         };
         Session {
             reader,
@@ -158,12 +164,18 @@ impl Slot {
 }
 
 struct RoutedRead {
-    handler: ScanHandler,
+    handler: BatchHandler,
     queries: u32,
     shutdown: SourceShutdown,
     held: Held,
     /// The answer to a statement whose rows are read as they arrive. They all arrive at once.
     streamed: Vec<Rec>,
+}
+
+impl RoutedRead {
+    fn new(handler: BatchHandler) -> Self {
+        Self { handler, queries: 0, shutdown: SourceShutdown::Quiescent, held: Held::new(1), streamed: vec![] }
+    }
 }
 
 #[async_trait::async_trait]
@@ -176,9 +188,19 @@ impl SqlServerSession for RoutedRead {
     }
 
     async fn query(&mut self, sql: &str, parameters: Vec<Parameter>, row_limit: usize) -> ReadResult<Vec<Rec>> {
+        let [rows] = culprit_mssql_knowledge::session::results(self, sql, parameters, [row_limit]).await?;
+        Ok(rows)
+    }
+
+    async fn query_results(
+        &mut self,
+        sql: &str,
+        parameters: Vec<Parameter>,
+        row_limits: &[usize],
+    ) -> ReadResult<Vec<Vec<Rec>>> {
         self.queries += 1;
         self.held.before_query(None)?;
-        let (result, shutdown) = (self.handler)(sql, &parameters, row_limit);
+        let (result, shutdown) = (self.handler)(sql, &parameters, row_limits);
         self.held.after_query(&result, None);
         if shutdown == Some(SourceShutdown::Unconfirmed) {
             self.shutdown = SourceShutdown::Unconfirmed;
@@ -500,6 +522,27 @@ mod tests {
             Err(ReadError::Source(error)) => CollectionStop::from_error(&error),
             Ok(_) => panic!("expected stopped read"),
         }
+    }
+
+    #[tokio::test]
+    async fn a_routed_batch_keeps_empty_results_and_shuts_down_after_a_late_error() {
+        let handler: BatchHandler = Arc::new(|_, _, limits| match limits {
+            [3, 1] => (Ok(vec![vec![], vec![text_row("second")]]), None),
+            [1, 1] => (Err(ReadError::Stopped(CollectionStop::TimedOut)), Some(SourceShutdown::Unconfirmed)),
+            _ => panic!("unexpected batch limits {limits:?}"),
+        });
+        let mut reader = RoutedRead::new(handler);
+        let [first, second] =
+            culprit_mssql_knowledge::session::results(&mut reader, "/* culprit */ SELECT 1; SELECT 2", vec![], [3, 1])
+                .await
+                .unwrap();
+        assert!(first.is_empty());
+        assert_eq!(second.len(), 1);
+        assert_eq!(reader.queries(), 1);
+        let failed = reader.query_results("/* culprit */ SELECT 1; SELECT 2", vec![], &[1, 1]).await;
+        assert_eq!(stop_of(failed), CollectionStop::TimedOut);
+        assert_eq!(reader.queries(), 2);
+        assert_eq!(reader.close().await, SourceShutdown::Unconfirmed);
     }
 
     struct ToggleApproval(Arc<AtomicBool>);

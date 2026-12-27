@@ -19,6 +19,12 @@ use std::collections::BTreeMap;
 mod participants;
 pub(crate) use participants::{client_query, client_texts, participant_texts};
 
+/// A scripted server can distinguish the preliminary read from the one that also resolves module names.
+#[cfg(feature = "native-test-support")]
+pub fn asks_for_client_text(sql: &str) -> bool {
+    sql == client_query()
+}
+
 #[cfg(test)]
 mod tests;
 

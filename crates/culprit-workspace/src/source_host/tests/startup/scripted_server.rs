@@ -100,7 +100,7 @@ pub(super) const ENTERPRISE: i64 = 3;
 /// One answer of the server, or its refusal.
 pub(super) type Reply = std::result::Result<Vec<NativeRow>, ScriptError>;
 
-/// The answer to the statement that looks for the subject, and then one for each further statement of the same read.
+/// One reply per result set, in dispatch order. A batch consumes all its replies in a single call.
 pub(super) type Answers = fn(&Server, &[SqlParameter], DateTime<Utc>) -> Vec<Reply>;
 
 /// What the server answers to one investigation. A poll that finds a fitting request is what starts it.
@@ -286,7 +286,12 @@ impl Server {
         )
     }
 
-    fn answer(&mut self, sql: &str, parameters: &[SqlParameter]) -> Reply {
+    fn answer(
+        &mut self,
+        sql: &str,
+        parameters: &[SqlParameter],
+        results: usize,
+    ) -> std::result::Result<Vec<Vec<NativeRow>>, ScriptError> {
         let now = clock::now();
         let before = self.statements.last().map_or("", |(sql, _)| sql.as_str());
         let script = self.scripts.iter().copied().find(|script| (script.asks)(before, sql));
@@ -303,14 +308,13 @@ impl Server {
         if sql.contains("/activity/row") && sql.contains("0 AS no_current_request") {
             self.find_writers(parameters, now);
         }
-        if let Some(reply) = self.followup.pop_front() {
-            if reply.is_err() {
-                // A refused statement ends its read.
-                self.followup.clear();
-            }
-            return reply.map(|rows| rows.iter().map(|row| self.row(row, now)).collect());
+        if self.followup.is_empty() {
+            return Ok(vec![self.unscripted(sql, parameters, now)]);
         }
-        Ok(self.unscripted(sql, parameters, now))
+        let replies: std::result::Result<Vec<_>, _> = self.followup.drain(..results.min(self.followup.len())).collect();
+        let sets = replies.inspect_err(|_| self.followup.clear())?;
+        let observed = |row: &NativeRow| self.row(row, now);
+        Ok(sets.iter().map(|rows| rows.iter().map(observed).collect()).collect())
     }
 
     /// What an idle server answers to the check of its load. `None` for any other statement.
@@ -502,10 +506,10 @@ fn installed(servers: &Servers) -> ProviderRegistration {
     let servers = servers.clone();
     let factory = move |connection: &ConnectionSpec, _: crate::ProviderReadContext| {
         let (servers, database) = (servers.clone(), connection.database.clone().unwrap());
-        let answer: scripted::ScanHandler = Arc::new(move |sql, parameters, _| {
-            (servers.lock().unwrap().get_mut(&database).unwrap().answer(sql, parameters), None)
+        let answer: scripted::BatchHandler = Arc::new(move |sql, parameters, limits| {
+            (servers.lock().unwrap().get_mut(&database).unwrap().answer(sql, parameters, limits.len()), None)
         });
-        Ok(culprit_mssql_host::test_support::bind(scripted::scan_provider("fixture.invalid", 1433, answer)?))
+        Ok(culprit_mssql_host::test_support::bind(scripted::batch_provider("fixture.invalid", 1433, answer)?))
     };
     registration(Arc::new(factory), hour, deadlocks)
 }

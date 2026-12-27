@@ -1,6 +1,6 @@
 //! A server that is short of one thing, and what a whole collector still asks it.
 //!
-//! The incident is there because of the shortage, so somebody has to answer it while it lasts. Each question goes out
+//! A shortage must leave room for the safe part of its investigation. Each question goes out
 //! once as the first one that notices the shortage, and once after another read was refused and the others wait.
 
 use super::investigation_case::{GENERAL, after_the_counters_of_requests, general};
@@ -19,6 +19,7 @@ use std::{collections::BTreeMap, sync::Mutex};
 const SHOP: &str = "shop";
 /// A new collector calls each schedule like its read.
 const POLL: &str = "mssql.activity";
+const PARTICIPANTS: &str = "mssql.blocking-statements";
 const BLOCKING: &str = "mssql.blocking";
 const WORKERS: &str = "mssql.worker-starvation";
 const MEMORY: &str = "mssql.focused-request-memory";
@@ -35,6 +36,11 @@ fn scripts() -> Vec<Script> {
     let work = |before: &str, sql: &str| sql.contains("work_elapsed_ms") && !after_the_counters_of_requests(before);
     vec![
         Script { recipe: GENERAL, asks: work, answers: general },
+        Script {
+            recipe: PARTICIPANTS,
+            asks: |_, sql| culprit_mssql::statement_texts::asks_for_client_text(sql),
+            answers: no_answer,
+        },
         Script { recipe: BLOCKING, asks: |_, sql| sql.contains("/heads/head"), answers: no_answer },
         Script { recipe: WORKERS, asks: |_, sql| sql.contains("worker_row_kind"), answers: no_answer },
         Script { recipe: MEMORY, asks: |_, sql| sql.contains("resource_grantee_count"), answers: no_answer },
@@ -46,7 +52,7 @@ fn waiting(question: &str) -> Wait {
     let one = |kind, page, ms, owner| Wait { session: 301, kind, page, ms, has_statement: true, owner };
     match question {
         GENERAL => one("OLEDB", "", SLOW_MS, Owner::Nobody),
-        BLOCKING => one("LCK_M_X", "KEY: 7:72057594047234048 (8194443284a0)", LASTING_MS, Owner::Login),
+        PARTICIPANTS | BLOCKING => one("LCK_M_X", "KEY: 7:72057594047234048 (8194443284a0)", LASTING_MS, Owner::Login),
         WORKERS => one("THREADPOOL", "", LASTING_MS, Owner::Nobody),
         MEMORY => one("RESOURCE_SEMAPHORE", "", LASTING_MS, Owner::Nobody),
         other => panic!("{other} has no incident here"),
@@ -119,13 +125,16 @@ async fn each_shortage_is_explained_while_it_lasts_also_if_other_reads_wait_for_
         (AZURE, Cpu, GENERAL),
         (AZURE, Workers, WORKERS),
         (AZURE, DataReads, GENERAL),
-        (AZURE, LogWrites, BLOCKING),
+        (AZURE, LogWrites, PARTICIPANTS),
         (ENTERPRISE, Cpu, GENERAL),
         (ENTERPRISE, Workers, WORKERS),
         (ENTERPRISE, MemoryGrants, MEMORY),
     ] {
         for others_wait in [false, true] {
             let asked = asked(edition, short_of(edition, resource), question, others_wait).await;
+            if resource == LogWrites {
+                assert!(!asked.contains(&BLOCKING), "the full lock read can write to the log");
+            }
             assert!(asked.contains(&question), "{resource:?} on {edition}, others wait: {others_wait}: {asked:?}");
         }
     }
@@ -140,7 +149,7 @@ async fn pending_io_limits_both_data_and_log_on_a_server_of_its_own() {
         let work = asked(ENTERPRISE, pending(), GENERAL, others_wait).await;
         assert!(work.contains(&GENERAL), "others wait: {others_wait}: {work:?}");
         let locks = asked(ENTERPRISE, pending(), BLOCKING, others_wait).await;
-        assert!(!locks.contains(&BLOCKING), "others wait: {others_wait}: {locks:?}");
+        assert!(!locks.contains(&PARTICIPANTS) && !locks.contains(&BLOCKING), "others wait: {others_wait}: {locks:?}");
     }
 }
 
@@ -154,9 +163,15 @@ async fn a_shortage_that_a_question_adds_to_and_a_load_that_nobody_knows_still_s
     for edition in [AZURE, ENTERPRISE] {
         for others_wait in [false, true] {
             let busy = asked(edition, short_of(edition, Cpu), BLOCKING, others_wait).await;
-            assert!(!busy.contains(&BLOCKING), "{edition}, others wait: {others_wait}: {busy:?}");
+            assert!(
+                !busy.contains(&PARTICIPANTS) && !busy.contains(&BLOCKING),
+                "{edition}, others wait: {others_wait}: {busy:?}"
+            );
             let unmeasured = asked(edition, unknown(edition), BLOCKING, others_wait).await;
-            assert!(!unmeasured.contains(&BLOCKING), "{edition}, others wait: {others_wait}: {unmeasured:?}");
+            assert!(
+                !unmeasured.contains(&PARTICIPANTS) && !unmeasured.contains(&BLOCKING),
+                "{edition}, others wait: {others_wait}: {unmeasured:?}"
+            );
         }
         for question in [GENERAL, WORKERS, MEMORY] {
             let asked = asked(edition, unknown(edition), question, true).await;
