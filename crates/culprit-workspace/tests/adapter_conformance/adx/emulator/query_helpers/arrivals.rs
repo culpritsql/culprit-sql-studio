@@ -125,7 +125,7 @@ impl<'a> Copies<'a> {
         let analysis = format!(
             "CaseId=NCase,Score=NScore,OriginalObservedUntil={ended},InputReadComplete=NWhole,RowOrdinal=NPlace"
         );
-        let at = |time: &str| format!("format_datetime({time},\"yyyy-MM-ddTHH:mm:ssZ\")");
+        let at = |time: &str| format!("tostring({time})");
         let own = [
             r#"PublicationId=NRange,HasJudgedSourceId=true,JudgedSourceId=NSource,ConclusiveChecks=NJudged,Batches=replace_string(Batches,'"rows":1,',strcat('"rows":',tostring(NCases),','))"#.to_owned(),
             format!(
