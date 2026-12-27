@@ -73,3 +73,11 @@ fn both_sources_of_the_system_tables_belong_to_clickhouse_alone() {
     assert!(reserves(CLICKHOUSE_NODE_SOURCE));
     assert!(!reserves("settings"));
 }
+
+#[test]
+fn a_capture_for_one_request_cannot_be_read_as_the_whole_database() {
+    let mut read = read_of(&last_minute("node"));
+    assert!(described::<SavedRow>(&read, None).is_ok());
+    read.bare = false;
+    assert!(described::<SavedRow>(&read, None).is_err());
+}

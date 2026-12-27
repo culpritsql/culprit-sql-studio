@@ -254,6 +254,19 @@ mod tests {
     };
 
     #[test]
+    fn a_counted_failure_says_how_often_it_happened_only_once() {
+        let mut point = crate::test_capture::failed_insert();
+        let ClickHouseObservation::Failure(row) = &mut point else { unreachable!() };
+        row.counted = Some(crate::evidence::ClickHouseCountedFailures { failures: 7, runs: 12 });
+        let cases = select_cases(None::<&Workload>, &[&point]);
+        let [case] = cases.as_slice() else { panic!("one group for one failed insert") };
+        assert_eq!(case.observations, 7);
+        let said = words(case).summary;
+        assert!(said.contains("7 of its 12 runs"), "{said}");
+        assert_eq!(said, point.summary_message().render());
+    }
+
+    #[test]
     fn a_query_that_waited_had_the_trouble_and_one_that_wrote_to_disk_made_it() {
         let part = |event, value, query| {
             let request = ClickHouseRequestIdentity {

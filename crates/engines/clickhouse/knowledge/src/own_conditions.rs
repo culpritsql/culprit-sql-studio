@@ -217,3 +217,6 @@ fn observation<'a, Row>(row: &RowView<'a, ClickhouseFact, Row>) -> Option<&'a Cl
     let ClickhouseFact::Observation(point) = row.own? else { return None };
     Some(point)
 }
+
+#[cfg(test)]
+mod tests;

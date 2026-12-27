@@ -30,4 +30,6 @@ pub mod wait_policy;
 pub mod who;
 
 #[cfg(test)]
+mod test_capture;
+#[cfg(test)]
 mod tests;

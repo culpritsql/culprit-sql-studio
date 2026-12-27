@@ -155,3 +155,22 @@ fn observations<'s>(facts: &OwnFacts<'s, ClickhouseFact>) -> impl Iterator<Item 
 fn has_observations(facts: &OwnFacts<'_, ClickhouseFact>) -> bool {
     observations(facts).next().is_some()
 }
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::test_capture::failed_insert;
+
+    #[test]
+    fn native_checks_need_a_point_from_the_system_tables() {
+        let captured = ClickhouseFact::Observation(Box::new(failed_insert()));
+        let request = ClickhouseFact::CurrentRequestWork(Box::new(crate::evidence::request_work()));
+        let observed = |facts| OwnFacts { observed: facts, recorded: None, failures: vec![] };
+        for check in ClickhouseFact::CHECKS {
+            let can_judge = check.observed.unwrap();
+            assert!(!can_judge(&observed(vec![])));
+            assert!(!can_judge(&observed(vec![&request])));
+            assert!(can_judge(&observed(vec![&request, &captured])));
+        }
+    }
+}
