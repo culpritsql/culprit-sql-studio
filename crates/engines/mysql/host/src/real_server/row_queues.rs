@@ -1,6 +1,8 @@
 //! Everybody who waits for one row is one incident, which names who has it and what that session ran.
 use super::*;
-use culprit_protocol::{ActivityWaitOwner, activity::PreviousRequest, collector_fleet::ActivityPolicy};
+use culprit_protocol::{
+    ActivityWaitOwner, MAX_BLOCKING_PARTICIPANTS, activity::PreviousRequest, collector_fleet::ActivityPolicy,
+};
 use std::{collections::BTreeSet, time::Duration};
 use support::{Conn, Queryable};
 use tokio::task::JoinSet;
@@ -12,6 +14,9 @@ mod table_queues;
 
 /// The server is told to do without InnoDB's lists while more than 200 wait.
 const TOO_MANY_FOR_THE_LIST: usize = 220;
+
+/// So whoever has the row has to come first in the answer to a question.
+const MORE_THAN_AN_ANSWER_NAMES: usize = MAX_BLOCKING_PARTICIPANTS as usize + 5;
 
 /// Somebody who changed a row and does nothing more, and everybody who waits for that row.
 struct Queue {
@@ -76,6 +81,18 @@ fn poll() -> CollectionRequest {
 
 fn who_blocks_whom(focus: DiagnosticFocus) -> CollectionRequest {
     let DiagnosticFocus::Blocking { focus, .. } = focus else { panic!("who blocks whom") };
+    CollectionRequest { selection: CollectionSelection::focused_blocking(*focus), ..poll() }
+}
+
+/// The same question about another session of the poll that the incident began in.
+fn about(session: u32, polled: &Captured, focus: DiagnosticFocus) -> CollectionRequest {
+    let DiagnosticFocus::Blocking { mut focus, .. } = focus else { panic!("who blocks whom") };
+    let is_it = |row: &TelemetryRecord| matches!(row, TelemetryRecord::Activity(row) if row.key.session.id == session.to_string());
+    let at = polled.records.iter().position(|record| is_it(&record.record)).unwrap();
+    let TelemetryRecord::Activity(row) = &polled.records[at].record else { unreachable!() };
+    focus.parent = polled.reference(at).unwrap();
+    focus.statement_identity = row.statement_identity.clone();
+    focus.original = row.as_ref().clone();
     CollectionRequest { selection: CollectionSelection::focused_blocking(*focus), ..poll() }
 }
 
@@ -278,11 +295,11 @@ async fn whoever_has_a_row_and_waits_for_another_one_is_named_and_not_somebody_i
     tokio::time::sleep(Duration::from_millis(500)).await;
     line.wait(in_line, change(2));
     tokio::time::sleep(Duration::from_millis(500)).await;
-    for _ in 0..3 {
+    for _ in 0..MORE_THAN_AN_ANSWER_NAMES {
         line.add(&fixture, change(2)).await;
     }
     let mut captures = OwnedCaptures::new().unwrap();
-    let mut checkpoint: Option<DiagnosticCheckpoint> = None;
+    let (mut checkpoint, mut asked): (Option<DiagnosticCheckpoint>, _) = (None, 0);
     for sample in 1..=2 {
         tokio::time::sleep(Duration::from_millis(1_200)).await;
         let polled = fixture.capture_request(&mut captures, "a-chain", poll()).await;
@@ -293,8 +310,16 @@ async fn whoever_has_a_row_and_waits_for_another_one_is_named_and_not_somebody_i
         let update = incidents(&polled, checkpoint.as_ref());
         assert_eq!(update.checkpoint.episodes.len(), 1, "poll {sample}");
         assert_eq!(blamed(&update.checkpoint), head, "poll {sample}");
+        for (_, focus) in update.focuses {
+            let last = *line.waiters.last().unwrap();
+            let answer = fixture.capture_request(&mut captures, "a-chain", about(last, &polled, focus)).await;
+            let ahead = waits_for(&answer, &last.to_string());
+            assert!(ahead.is_superset(&blocker), "{ahead:?} without {blocker:?}, who has the row");
+            asked += 1;
+        }
         checkpoint = Some(update.checkpoint);
     }
+    assert!(asked > 0, "an incident asks who is in the way");
     live_shows_who_has_the_row(&fixture, std::slice::from_ref(&line), "a chain").await;
     line.end().await;
     control.query_drop("DROP TABLE culprit_queues").await.unwrap();
