@@ -4395,7 +4395,7 @@ directory ends with an error that names the file, its format and this page, and 
 3. **Update the warehouse** as described below. Six tables have changed. Do it only when every collector that writes to
    this warehouse has drained its delivery, because the old version can't deliver any more after it.
 4. **Choose an unused `persistence.generation` and an unused recovery prefix.** Keep the old ones for now: they may be
-   the only copy of what wasn't delivered.
+   the only copy of what wasn't delivered. [Review retired storage](archive-retirement.md) before reclaiming space.
 5. **Check `limits` in the configuration** if you changed them. The collector refuses to start with limits for its queue
    that one damaged capture would use up, and names the least that is enough. With the default read budget that is 7
    captures and 255 MiB, and with the shipped configuration 383 MiB for MySQL and MariaDB. The defaults, 8,192 captures
