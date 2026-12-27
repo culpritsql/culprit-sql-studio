@@ -139,3 +139,11 @@ fn the_error_counters_without_a_finding_are_the_ones_that_open_an_incident() {
     opens.insert(ARCHIVER_SOURCE);
     assert_eq!(left, opens);
 }
+
+#[test]
+fn plans_need_a_live_scan_but_their_statement_and_index_counters_can_be_retained() {
+    assert_eq!(PostgresAcquisition::live_requirement(Capability::QueryPlans), Some(OnlyLive::NoSavedPlans));
+    for captured in [Capability::StatementStats, Capability::TableStats, Capability::IndexUsage] {
+        assert_eq!(PostgresAcquisition::live_requirement(captured), None);
+    }
+}

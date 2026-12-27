@@ -103,6 +103,13 @@ const CHECKPOINT_COUNTS: [CheckpointCounts; 2] = [
 /// PostgreSQL counts its deadlocks beside the sessions of a database.
 const COUNTED_DEADLOCKS: DeclaredSource = DeclaredSource { name: DEADLOCKS, ..SESSIONS };
 
+impl PostgresAcquisition {
+    /// PostgreSQL saves statement statistics without their plans.
+    fn live_requirement(capability: Capability) -> Option<OnlyLive> {
+        (capability == Capability::QueryPlans).then_some(OnlyLive::NoSavedPlans)
+    }
+}
+
 /// What only a scan of PostgreSQL has a place for.
 pub enum PostgresParts {}
 
@@ -161,7 +168,7 @@ where
     }
 
     fn only_live(capability: Capability) -> Option<OnlyLive> {
-        (capability == Capability::QueryPlans).then_some(OnlyLive::NoSavedPlans)
+        PostgresAcquisition::live_requirement(capability)
     }
 
     fn index_reads() -> Option<SavedIndexReads> {
