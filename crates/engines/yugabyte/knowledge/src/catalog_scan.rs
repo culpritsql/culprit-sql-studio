@@ -542,7 +542,7 @@ pub fn project_archived_index(
     properties: &BTreeMap<String, String>,
     table_oid: &str,
     texts: crate::family::retained_catalog::IndexTexts,
-    columns: &BTreeMap<(String, u32), String>,
+    columns: &crate::family::retained_catalog::ColumnNames<'_>,
     reads: Option<NodeReads>,
 ) -> Option<IndexStat> {
     use crate::family::{catalog as family_catalog, retained_catalog::recorded_flag};

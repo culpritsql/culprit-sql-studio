@@ -57,6 +57,8 @@ pub struct ShownCatalog {
     pub rows: CatalogRows<TableStat, IndexStat>,
     /// The positions of the captures that the engine can't read.
     pub unread: Vec<usize>,
+    /// How many of the indexes have a column whose name isn't in these captures.
+    pub indexes_without_names: usize,
 }
 
 /// What only one engine can do with the selected captures.
@@ -294,7 +296,11 @@ where
             let records = capture.records().iter().map(|row| &row.row().record);
             let read = self.catalog_read(CatalogUse::Shown, capture.source(), records, capture.is_read_complete());
             match read.and_then(|read| Catalog::<Own>::project(&mut left, &read)) {
-                Ok(projected) => projected.into_iter().for_each(|projected| shown.rows.show(projected)),
+                Ok(None) => {}
+                Ok(Some(projected)) => {
+                    shown.indexes_without_names += projected.indexes_without_names();
+                    shown.rows.show(projected);
+                }
                 Err(_) => shown.unread.push(at),
             }
         }

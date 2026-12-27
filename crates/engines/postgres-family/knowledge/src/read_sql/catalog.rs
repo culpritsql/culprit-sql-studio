@@ -730,13 +730,13 @@ pub fn archived_index_opclasses(
     )
 }
 
+/// `name` is asked for the number of each column that isn't an expression. Without an answer there is no index.
 pub(crate) fn resolve_index_columns(
-    table_oid: &str,
     key_nums: &[i32],
     key_count: usize,
     options: &[i32],
     expressions: Option<&str>,
-    col_names_by_oid: &std::collections::BTreeMap<(String, u32), String>,
+    name: impl Fn(u32) -> Option<String>,
 ) -> Option<(Vec<String>, Vec<String>)> {
     if !(1..=key_nums.len()).contains(&key_count)
         || key_nums.iter().any(|&attnum| attnum < 0)
@@ -752,7 +752,7 @@ pub(crate) fn resolve_index_columns(
             // Two indexes with the same expressions have the same label, so their keys still compare.
             format!("({}:{pos})", expressions.filter(|label| !label.is_empty())?)
         } else {
-            col_names_by_oid.get(&(table_oid.to_owned(), attnum as u32))?.clone()
+            name(u32::try_from(attnum).ok()?)?
         };
         if pos < key_count {
             let desc = (options[pos] & 1) == 1;
@@ -776,18 +776,19 @@ mod retained_index_tests {
             (("42".into(), 2), "amount".into()),
             (("73".into(), 3), "unrelated".into()),
         ]);
+        let name = |number: u32| columns.get(&("42".to_owned(), number)).cloned();
         assert_eq!(
-            resolve_index_columns("42", &[1, 0, 2], 2, &[1, 0], Some("[expression]#1"), &columns),
+            resolve_index_columns(&[1, 0, 2], 2, &[1, 0], Some("[expression]#1"), name),
             Some((vec!["tenant_id DESC".into(), "([expression]#1:1)".into()], vec!["amount".into()])),
         );
-        assert!(resolve_index_columns("42", &[3], 1, &[0], None, &columns).is_none());
-        assert!(resolve_index_columns("42", &[1], 1, &[], None, &columns).is_none());
+        assert!(resolve_index_columns(&[3], 1, &[0], None, name).is_none());
+        assert!(resolve_index_columns(&[1], 1, &[], None, name).is_none());
     }
 
     #[test]
     fn expression_keys_require_the_original_expression_identity() {
         for digest in [None, Some("")] {
-            assert!(resolve_index_columns("42", &[0], 1, &[0], digest, &BTreeMap::new()).is_none());
+            assert!(resolve_index_columns(&[0], 1, &[0], digest, |_| None).is_none());
         }
     }
 }

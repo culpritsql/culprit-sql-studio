@@ -157,10 +157,17 @@ impl<Own> From<&WithOwn<IndexStat, Own>> for CatalogObjectRef {
 pub enum ProjectedCatalogRow<Table = TableStat, Index = IndexStat> {
     Table(Box<Table>),
     Index(Box<Index>),
+    /// `?` stands for each column whose name nobody read. Only [`CatalogUse::Shown`](crate::saved_catalog::CatalogUse)
+    /// brings one, because no check can compare such an index.
+    IndexWithoutNames(Box<Index>),
     Column(ColumnInfo),
     ForeignKey(ForeignKey),
     Constraint(ConstraintIssue),
-    ConstraintName { schema: String, table: String, name: String },
+    ConstraintName {
+        schema: String,
+        table: String,
+        name: String,
+    },
     Statistics(StatisticsInfo),
     Sequence(SequenceCapacity),
 }
@@ -173,7 +180,7 @@ where
     pub fn object_reference(&self) -> CatalogObjectRef {
         match self {
             Self::Table(table) => table.as_ref().into(),
-            Self::Index(index) => index.as_ref().into(),
+            Self::Index(index) | Self::IndexWithoutNames(index) => index.as_ref().into(),
             Self::Column(column) => column.into(),
             Self::ForeignKey(key) => CatalogObjectRef::ForeignKey {
                 schema: key.schema.clone(),
@@ -234,6 +241,10 @@ impl<Table, Index> ProjectedCatalog<Table, Index> {
         output
     }
 
+    pub fn indexes_without_names(&self) -> usize {
+        self.rows.iter().filter(|(_, row)| matches!(row, ProjectedCatalogRow::IndexWithoutNames(_))).count()
+    }
+
     /// The same rows, each index with what its engine reads in the original at that position.
     pub fn with_own_indexes<Own>(
         self,
@@ -241,11 +252,13 @@ impl<Table, Index> ProjectedCatalog<Table, Index> {
     ) -> ProjectedCatalog<Table, WithOwn<Index, Option<Own>>> {
         use ProjectedCatalogRow as Row;
         let attach = |(positions, row): (Vec<usize>, Row<Table, Index>)| {
+            let with_own = |index: Box<Index>| {
+                let native = positions.first().and_then(|position| own(*position, &index));
+                Box::new(WithOwn { row: *index, native })
+            };
             let row = match row {
-                Row::Index(index) => {
-                    let native = positions.first().and_then(|position| own(*position, &index));
-                    Row::Index(Box::new(WithOwn { row: *index, native }))
-                }
+                Row::Index(index) => Row::Index(with_own(index)),
+                Row::IndexWithoutNames(index) => Row::IndexWithoutNames(with_own(index)),
                 Row::Table(table) => Row::Table(table),
                 Row::Column(column) => Row::Column(column),
                 Row::ForeignKey(key) => Row::ForeignKey(key),

@@ -208,6 +208,11 @@ pub enum WarehouseWindowGap {
     NotVisibleYet {
         capture: DiagnosticCaptureRef,
     },
+    /// So many indexes of the catalog have `?` in place of a column, because the window has no complete read of the
+    /// columns of their tables.
+    IndexColumnsNotRead {
+        indexes: u32,
+    },
     /// The answer leaves out so many damaged rows of the archive.
     DamagedRows {
         damaged: DamagedRows,
@@ -439,6 +444,10 @@ impl WarehouseWindowGap {
             Self::UnavailableAnalysisInputs { .. } => culprit_model::t!("window.reader.unavailable_inputs"),
             Self::IncompletePublishedAnalysis { .. } => culprit_model::t!("window.reader.incomplete"),
             Self::NotVisibleYet { .. } => culprit_model::t!("window.reader.not_visible_yet"),
+            Self::IndexColumnsNotRead { indexes } => {
+                let count = culprit_model::format::count(f64::from(*indexes));
+                culprit_model::t!("window.reader.index_columns_not_read", n = *indexes, count = count)
+            }
             Self::DamagedRows { damaged } => damaged.explanation(),
         }
     }

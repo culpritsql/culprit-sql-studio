@@ -46,9 +46,13 @@ impl<'a> SchemaHeads<'a> {
         let Some(engine) = self.0.first().map(|head| head.capture.source().target.engine()) else { return Ok(None) };
         self.0.sort_by_key(|head| head.dataset == SnapshotDataset::Indexes);
         let captures = self.0.iter().map(|head| head.capture).collect::<Vec<_>>();
-        let ShownCatalog { rows, unread } = captures_of(&engine).shown_catalog(&captures);
+        let ShownCatalog { rows, unread, indexes_without_names } = captures_of(&engine).shown_catalog(&captures);
         for at in unread {
             name_unexplained(captures[at], gaps)?;
+        }
+        if indexes_without_names > 0 {
+            let indexes = u32::try_from(indexes_without_names).unwrap_or(u32::MAX);
+            gaps.push(WarehouseWindowGap::IndexColumnsNotRead { indexes });
         }
         let observed_at = self.0.into_iter().filter_map(|head| head.bounds).map(|(_, until)| until).max();
         let CatalogRows { tables, indexes, columns, foreign_keys, .. } = rows;

@@ -45,7 +45,9 @@ impl<Table, Index> CatalogRows<Table, Index> {
     pub(super) fn insert<T: Into<Table>, I: Into<Index>>(&mut self, row: ProjectedCatalogRow<T, I>) {
         match row {
             ProjectedCatalogRow::Table(table) => self.tables.push((*table).into()),
-            ProjectedCatalogRow::Index(index) => self.indexes.push((*index).into()),
+            ProjectedCatalogRow::Index(index) | ProjectedCatalogRow::IndexWithoutNames(index) => {
+                self.indexes.push((*index).into());
+            }
             ProjectedCatalogRow::Column(column) => self.columns.push(column),
             ProjectedCatalogRow::ForeignKey(key) => self.foreign_keys.push(key),
             ProjectedCatalogRow::Constraint(issue) => self.record_issue(issue),

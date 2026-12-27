@@ -25,6 +25,7 @@ const HIDES_FINDINGS: Readonly<Record<WindowGap, boolean>> = {
   "unavailable-analysis-inputs": true,
   "incomplete-published-analysis": true,
   "not-visible-yet": true,
+  "index-columns-not-read": false, // no finding rests on the list of indexes
   "damaged-rows": true, // any of them can hold the finding
 };
 

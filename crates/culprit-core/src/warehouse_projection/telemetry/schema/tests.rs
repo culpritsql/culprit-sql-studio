@@ -1,4 +1,4 @@
-use super::SchemaHeads;
+use super::{SchemaHeads, WarehouseWindowGap};
 use crate::{
     Observation, ObservationBody,
     evidence::EvidenceCapture,
@@ -147,4 +147,18 @@ async fn a_window_shows_the_catalog_of_every_engine_and_never_hides_that_an_inde
     assert_eq!(index.columns, ["email"]);
     assert_eq!(catalog.columns.iter().map(|column| column.name.as_str()).collect::<Vec<_>>(), ["email"]);
     assert_eq!(catalog.observed_at, Some(UtcInstant::parse("2020-01-01T10:00:01Z").unwrap()));
+}
+
+/// No schedule of the collector reads the columns of PostgreSQL, so most windows are like this one.
+#[tokio::test]
+async fn a_window_lists_an_index_whose_columns_nobody_read_and_says_that_their_names_are_missing() {
+    let (dataset, family) = (SnapshotDataset::Indexes, EvidenceFamily::OperationalSamples);
+    let capture = capture(dataset, "pg_stat_user_indexes", partial_index(), family).await;
+    let mut heads = SchemaHeads::default();
+    heads.consider(&capture, &capture.source().observation.envelope().native_clock());
+    let mut gaps = Vec::new();
+    let catalog = heads.catalog(&mut gaps).unwrap().expect("a window with an index");
+    let [index] = catalog.indexes.as_slice() else { panic!("one index") };
+    assert_eq!((index.name.as_str(), index.columns.concat()), ("ix_active", "?".to_owned()));
+    assert!(matches!(gaps.as_slice(), [WarehouseWindowGap::IndexColumnsNotRead { indexes: 1 }]), "{gaps:?}");
 }

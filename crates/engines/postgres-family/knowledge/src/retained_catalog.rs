@@ -10,9 +10,30 @@ use culprit_protocol::{
     saved_catalog::CatalogUse,
     synthesis_catalog::{SavedNumbers, SavedObject, TableNumber},
 };
-use std::collections::BTreeMap;
+use std::{cell::Cell, collections::BTreeMap};
 
 type AttributeNames = BTreeMap<(String, u32), String>;
+
+/// An index knows its columns only by their numbers. Another read of the catalog has their names, if somebody made it.
+pub struct ColumnNames<'a> {
+    known: &'a AttributeNames,
+    used: CatalogUse,
+    missed: Cell<bool>,
+}
+
+impl<'a> ColumnNames<'a> {
+    pub fn new(known: &'a AttributeNames, used: CatalogUse) -> Self {
+        Self { known, used, missed: Cell::new(false) }
+    }
+
+    /// `None` leaves the index out.
+    fn of(&self, table_oid: &str, number: u32) -> Option<String> {
+        self.known.get(&(table_oid.to_owned(), number)).cloned().or_else(|| {
+            self.missed.set(true);
+            self.used.withheld()
+        })
+    }
+}
 
 /// Original catalog vectors share an ordinal. Dropping a bad element would shift
 /// sort flags or promote an included column into the searchable key.
@@ -27,18 +48,17 @@ pub struct IndexColumns<'a> {
 }
 
 impl IndexColumns<'_> {
-    pub fn resolve(self, table_oid: &str, names: &AttributeNames) -> Option<(Vec<String>, Vec<String>)> {
+    pub fn resolve(self, table_oid: &str, names: &ColumnNames<'_>) -> Option<(Vec<String>, Vec<String>)> {
         let attributes = original_vector(self.attributes)?;
         if self.attribute_count.is_some_and(|count| count.parse::<usize>().ok() != Some(attributes.len())) {
             return None;
         }
         catalog::resolve_index_columns(
-            table_oid,
             &attributes,
             self.key_count.parse().ok()?,
             &original_vector(self.options)?,
             self.expressions,
-            names,
+            |number| names.of(table_oid, number),
         )
     }
 }
@@ -129,11 +149,12 @@ impl Relations {
     /// An absent predicate and an unavailable predicate are distinct. A digest alone
     /// proves a partial index exists but cannot authorize treating it as unfiltered.
     /// A finding names the keys of an index, so an expression among them gets a label in place of its digest.
+    /// Whoever only looks at the indexes also gets one whose columns nobody read.
     pub fn indexes<'a>(
         &self,
         used: CatalogUse,
         rows: impl IntoIterator<Item = Option<&'a NativeCatalogCounters>>,
-        mut project: impl FnMut(&NativeCatalogCounters, IndexTexts, &AttributeNames) -> Option<IndexStat>,
+        mut project: impl FnMut(&NativeCatalogCounters, IndexTexts, &ColumnNames<'_>) -> Option<IndexStat>,
     ) -> Projection {
         let mut hidden = HiddenValues::default();
         Projection::from_rows(rows, |native| {
@@ -144,11 +165,13 @@ impl Relations {
             };
             let expressions =
                 native.catalog.digests.get("expressions").map(|digest| hidden.label("expression", digest));
-            let index = project(native, IndexTexts { filter, expressions }, &self.names)?;
+            let names = ColumnNames::new(&self.names, used);
+            let index = project(native, IndexTexts { filter, expressions }, &names)?;
             if index.name.is_empty() || index.table.is_empty() || index.schema.is_empty() || index.columns.is_empty() {
                 return None;
             }
-            Some(Row::Index(Box::new(index)))
+            let row = if names.missed.get() { Row::IndexWithoutNames } else { Row::Index };
+            Some(row(Box::new(index)))
         })
     }
 }
@@ -189,8 +212,8 @@ pub fn checks<'a>(
 #[cfg(test)]
 mod tests {
     use super::{
-        AttributeNames, CatalogUse, DefinitionIdentity, DefinitionKind, IndexColumns, NativeCatalogDefinition,
-        Relations, Row, foreign_keys,
+        AttributeNames, CatalogUse, ColumnNames, DefinitionIdentity, DefinitionKind, IndexColumns,
+        NativeCatalogDefinition, Relations, Row, foreign_keys,
     };
     use culprit_model::NativeIdentity;
 
@@ -239,7 +262,8 @@ mod tests {
 
     #[test]
     fn original_vectors_keep_ordinals_and_refuse_malformed_or_displaced_keys() {
-        let names = AttributeNames::from([(("42".into(), 1), "owner_id".into()), (("42".into(), 2), "total".into())]);
+        let known = AttributeNames::from([(("42".into(), 1), "owner_id".into()), (("42".into(), 2), "total".into())]);
+        let names = ColumnNames::new(&known, CatalogUse::Judged);
         let original = IndexColumns {
             attributes: "1 0 2",
             key_count: "2",
@@ -266,6 +290,29 @@ mod tests {
         let single =
             IndexColumns { attributes: "1", key_count: "1", attribute_count: None, options: "0", expressions: None };
         assert_eq!(single.resolve("42", &names), Some((vec!["owner_id".into()], vec![])));
+    }
+
+    /// A check compares the keys of two indexes, so it never gets one without a name.
+    #[test]
+    fn only_a_person_gets_an_index_with_a_mark_for_the_name_that_nobody_read() {
+        let known = AttributeNames::from([(("42".into(), 1), "owner_id".into())]);
+        let index = IndexColumns {
+            attributes: "1 2 3",
+            key_count: "2",
+            attribute_count: Some("3"),
+            options: "0 1",
+            expressions: None,
+        };
+        let resolved = |used| {
+            let names = ColumnNames::new(&known, used);
+            (index.resolve("42", &names), names.missed.get())
+        };
+        let shown = (vec!["owner_id".into(), "? DESC".into()], vec!["?".into()]);
+        assert_eq!(resolved(CatalogUse::Shown), (Some(shown), true));
+        assert_eq!(resolved(CatalogUse::Judged), (None, true));
+        let first = IndexColumns { attributes: "1", key_count: "1", attribute_count: Some("1"), options: "0", ..index };
+        let names = ColumnNames::new(&known, CatalogUse::Shown);
+        assert_eq!((first.resolve("42", &names), names.missed.get()), (Some((vec!["owner_id".into()], vec![])), false));
     }
 
     #[test]

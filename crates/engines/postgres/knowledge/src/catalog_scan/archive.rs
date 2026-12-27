@@ -241,6 +241,21 @@ mod tests {
         }
     }
 
+    /// The collector reads the columns more seldom than the indexes, so a short window can have only the indexes.
+    #[test]
+    fn an_index_whose_columns_nobody_read_is_there_for_a_person_and_for_no_check() {
+        let mut index = recorded_index();
+        index.catalog.properties.insert("native_keys".into(), "1".into());
+        let read = |used| Archive::default().indexes(used, [Some(&index)]);
+        let shown = read(CatalogUse::Shown);
+        let [(positions, Row::IndexWithoutNames(index))] = shown.rows.as_slice() else { panic!("the index") };
+        assert!(shown.complete);
+        assert_eq!((positions.as_slice(), index.name.as_str()), (&[0][..], "by_total"));
+        assert_eq!(index.columns, ["? DESC"]);
+        let judged = read(CatalogUse::Judged);
+        assert!(judged.rows.is_empty() && !judged.complete);
+    }
+
     #[test]
     fn a_known_but_unavailable_predicate_never_becomes_an_unfiltered_index() {
         let mut sample = recorded_index();

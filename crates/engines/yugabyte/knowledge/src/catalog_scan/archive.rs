@@ -83,7 +83,7 @@ mod tests {
     use super::{
         Archive, CatalogUse, DocdbIndex, IndexStat, NativeCatalogCounters, NodeReads, Row, project_archived_index,
     };
-    use crate::family::retained_catalog::IndexTexts;
+    use crate::family::retained_catalog::{ColumnNames, IndexTexts};
     use culprit_model::{
         MeasurementScope, NativeIdentity, catalog::NativeCatalogDefinition, native_counters::NativeCounterSet,
     };
@@ -184,7 +184,9 @@ mod tests {
     fn a_recorded_index_says_which_of_its_columns_are_hashed() {
         let index = |keys: &[&str]| {
             let properties = recorded_index("sales").catalog.properties;
-            let (texts, names) = (IndexTexts { filter: None, expressions: Some("x".into()) }, Default::default());
+            let texts = IndexTexts { filter: None, expressions: Some("x".into()) };
+            let known = Default::default();
+            let names = ColumnNames::new(&known, CatalogUse::Judged);
             let index = project_archived_index(&properties, "17", texts, &names, None).unwrap();
             IndexStat { columns: keys.iter().map(|key| (*key).into()).collect(), ..index }
         };

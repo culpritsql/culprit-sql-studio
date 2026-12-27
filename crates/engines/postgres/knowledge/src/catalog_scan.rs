@@ -650,7 +650,7 @@ pub fn project_archived_index(
     properties: &BTreeMap<String, String>,
     table_oid: &str,
     texts: crate::family::retained_catalog::IndexTexts,
-    columns: &BTreeMap<(String, u32), String>,
+    columns: &crate::family::retained_catalog::ColumnNames<'_>,
     counter: impl Fn(&str) -> Option<f64>,
 ) -> Option<IndexStat> {
     let prop = |name| properties.get(name).cloned().unwrap_or_default();
