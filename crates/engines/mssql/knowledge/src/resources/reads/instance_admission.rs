@@ -3,7 +3,7 @@
 use super::admission::without_sample;
 pub use crate::resources::instance::pressure::InstancePressurePoint;
 use crate::resources::instance::pressure::instance_pressure_sql;
-use crate::session::{ReadError, ReadResult, SqlServerSession};
+use crate::session::{ReadResult, SqlServerSession};
 use culprit_model::MeasurementScope::Server;
 use culprit_protocol::CollectionStop;
 

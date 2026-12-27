@@ -1,7 +1,7 @@
 use super::*;
 use crate::resources::reads::history::fixture::instance_pressure_row;
 use crate::row::{NativeRow, Val, replace};
-use crate::session::scripted::FakeRead;
+use crate::session::{ReadError, scripted::FakeRead};
 use culprit_model::LimitedResource::{self, Cpu, DataReads, LogWrites, MemoryGrants, ServerMemory, Workers};
 use culprit_protocol::recipes::ReadUse;
 
