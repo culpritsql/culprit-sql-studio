@@ -28,6 +28,9 @@ import time
 
 ROOT = Path(__file__).resolve().parent.parent
 IMAGE = "mcr.microsoft.com/mssql/server:2022-latest"
+# Match the CPUs SQL Server sees to the container quota. A quota alone can leave it reporting the entire Docker host,
+# which makes a saturated container appear idle when the harness computes CPU utilization.
+PROCESSORS = 4
 TEST = "native_captures::investigation_cost::every_declared_read_is_sent_through_its_installed_source"
 # The collector's own budget, as its chart ships it.
 BUDGET = {name: int(value) for name, value in re.findall(
@@ -102,7 +105,8 @@ class Server:
     def __enter__(self):
         if not self.attached:
             subprocess.run(["docker", "run", "--detach", "--pull=never", "--name", self.name, "--platform", "linux/amd64",
-                            "--cpus", "4", "--memory", "4g", "-p", "127.0.0.1::1433", "-e", "ACCEPT_EULA", "-e", "MSSQL_PID",
+                            "--cpus", str(PROCESSORS), "--cpuset-cpus", f"0-{PROCESSORS - 1}", "--memory", "4g",
+                            "-p", "127.0.0.1::1433", "-e", "ACCEPT_EULA", "-e", "MSSQL_PID",
                             "-e", "MSSQL_SA_PASSWORD", "-e", "MSSQL_AGENT_ENABLED", "-e", "MSSQL_MEMORY_LIMIT_MB", self.image],
                            check=True, stdout=subprocess.DEVNULL,
                            env={**os.environ, "ACCEPT_EULA": "Y", "MSSQL_PID": "Developer", "MSSQL_AGENT_ENABLED": "true",
@@ -464,7 +468,7 @@ def send(server, harness, reads, rounds, login="sa"):
     """Run the native test once, and return what each read answered."""
     settings = {"port": server.port, "database": "measured", "login": login, "rounds": rounds, "budget": BUDGET,
                 "reads": reads, "targets": targets(server), "window": window(server),
-                "statements": statements(server) if NAMING in reads else []}
+                "statements": statements(server) if reads.get(NAMING) else []}
     for _ in range(3):
         done = subprocess.run([harness, TEST, "--exact", "--ignored", "--nocapture"], capture_output=True, text=True,
                               env={**os.environ, "CULPRIT_KEYCHAIN": "off", "CULPRIT_LANG": "en",
