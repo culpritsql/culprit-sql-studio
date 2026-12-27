@@ -1,29 +1,10 @@
 use super::*;
+use crate::original_projection::test_support::history;
 use culprit_model::{
-    DatabaseIdentity, EngineId, TelemetryInterval, identity::NativeIdentity,
-    runtime_measurement::NativeDefinitionReference,
+    DatabaseIdentity, EngineId, identity::NativeIdentity, runtime_measurement::NativeDefinitionReference,
 };
-use culprit_protocol::{IntervalRecording, QueryHistoryPopulationBinding, QueryIdGeneration};
 
 const ENGINE: EngineId = EngineId::from_static("test-owner");
-
-fn history(hour: u32) -> QueryHistoryDescription {
-    QueryHistoryDescription {
-        recording: IntervalRecording::Throughout,
-        query_ids: QueryIdGeneration::InTarget,
-        acquisition_owner: None,
-        population_binding: QueryHistoryPopulationBinding::Unpartitioned,
-        population_catalog: None,
-        interval: TelemetryInterval {
-            native_id: format!("interval-{hour}"),
-            from: format!("2030-05-06T{hour:02}:00:00Z"),
-            until: format!("2030-05-06T{:02}:00:00Z", hour + 1),
-        },
-        waits: None,
-        dimensions: Default::default(),
-        native_properties: Default::default(),
-    }
-}
 
 /// A run of this query with this plan. Together with the runs of its other plans, unless they are counted apart.
 fn ran(query: &str, plan: &str, outcome: &str, together: bool) -> NativeMeasurementKey {

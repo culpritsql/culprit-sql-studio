@@ -375,3 +375,6 @@ impl<'a, Row: RetainedRecord> SelectedCatalog<'a, Row> {
         self.left_out.is_empty()
     }
 }
+
+#[cfg(test)]
+mod tests;

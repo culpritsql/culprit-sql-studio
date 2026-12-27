@@ -291,3 +291,36 @@ where
         self.original.reference(position)
     }
 }
+
+#[cfg(test)]
+mod original_tests {
+    use super::*;
+    use crate::original_projection::test_support::{Capture, Dataset, Domain};
+
+    #[test]
+    fn the_nearest_companion_must_be_the_requested_list_from_the_same_view() {
+        let work = Capture::snapshot(Dataset::StatementCounters, 7);
+        let texts = Capture::snapshot(Dataset::StatementDefinitions, 1).definitions(&["one"]);
+        let plans = Capture::snapshot(Dataset::RetainedPlans, 4);
+        let mut other = Capture::snapshot(Dataset::StatementDefinitions, 5);
+        other.header().sources[0].source = "different-view".into();
+        let work = work.original();
+        let (texts, plans, other) = (texts.original(), plans.original(), other.original());
+        let all = [&work, &texts, &plans, &other];
+        let definitions = Companion::Definitions.select(&work, "statements", &all).unwrap().unwrap();
+        assert_eq!(definitions.capture(), texts.capture());
+        assert!(Companion::Definitions.select(&work, "absent", &all).unwrap().is_none());
+    }
+
+    #[test]
+    fn a_reopened_definition_needs_a_complete_delivery_and_the_exact_native_query() {
+        let saved = Capture::snapshot(Dataset::StatementDefinitions, 1).definitions(&["one"]);
+        let mut original = saved.original();
+        assert_eq!(definitions_of::<_, Domain>(&original).unwrap().len(), 1);
+        original.rows.clear();
+        assert!(definitions_of::<_, Domain>(&original).is_err());
+        let mut different = saved;
+        different.change_definition(|text| text.identity.query_id = "another".into());
+        assert!(definitions_of::<_, Domain>(&different.original()).is_err());
+    }
+}

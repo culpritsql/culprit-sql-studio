@@ -1,28 +1,8 @@
 //! A catalog can speak for another capture only where its owner can vouch for the same database.
 use super::*;
-use crate::original_projection::test_support::context;
+use crate::original_projection::test_support::{Dataset, NoNativeDataset, context};
 use culprit_model::NativeIdentity;
-use culprit_protocol::{CollectionSubject, RetainedPointFamily, TelemetryStream};
 
-#[derive(Clone, Copy, PartialEq, Eq)]
-enum NoNativeDataset {}
-
-impl NativeDatasetRules for NoNativeDataset {
-    fn validate_plain_subject(self, _: &CollectionSubject) -> culprit_model::Result<()> {
-        match self {}
-    }
-    fn streams(self) -> &'static [TelemetryStream] {
-        match self {}
-    }
-    fn permits_plain_capture(self) -> bool {
-        match self {}
-    }
-    fn retained_point_family(self) -> Option<RetainedPointFamily> {
-        match self {}
-    }
-}
-
-type Dataset = DatasetFields<NoNativeDataset>;
 const DATABASE: CatalogPolicy = CatalogPolicy::NOTHING_SAVED;
 const CLUSTER: CatalogPolicy = CatalogPolicy { shares_cluster_catalog: true, ..DATABASE };
 

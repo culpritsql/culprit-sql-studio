@@ -161,3 +161,42 @@ where
         )
     }
 }
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::original_projection::test_support::{Capture, Dataset};
+    use culprit_protocol::CollectionTarget;
+
+    #[test]
+    fn only_the_newest_history_of_this_database_can_name_its_queries() {
+        let primary = Capture::snapshot(Dataset::Tables, 4);
+        let old = Capture::history(1);
+        let recent = Capture::history(5);
+        let later = Capture::snapshot(Dataset::Tables, 6);
+        let mut other = Capture::history(7);
+        let CollectionTarget::Database(route) = &mut other.source.context.target else { unreachable!() };
+        route.database = "inventory".into();
+        let primary = primary.original();
+        let (old, recent, other, later) = (old.original(), recent.original(), other.original(), later.original());
+        for ordered in [[&old, &recent], [&recent, &old]] {
+            let originals = [&primary, ordered[0], ordered[1], &later, &other];
+            let selected = SelectedOriginals::check(&originals).unwrap();
+            assert_eq!(history_beside(&selected).unwrap().unwrap().capture(), recent.capture());
+        }
+        let none = [&primary, &other, &later];
+        assert!(history_beside(&SelectedOriginals::check(&none).unwrap()).unwrap().is_none());
+    }
+
+    #[test]
+    fn a_plan_in_the_same_read_is_not_a_query_definition() {
+        let saved = Capture::history(3).with_plan().definitions(&["started"]);
+        let original = saved.original();
+        let selection = original.query_definitions().unwrap().unwrap();
+        let evidence = selection.evidence();
+        let [text] = evidence.rows else { panic!("one query definition") };
+        assert_eq!(evidence.selected_rows, 1);
+        assert_eq!(text.definition.identity.query_id, "started");
+        assert_eq!(text.reference, original.reference(1).unwrap());
+    }
+}
