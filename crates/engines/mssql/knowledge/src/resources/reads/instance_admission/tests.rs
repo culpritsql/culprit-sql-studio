@@ -83,7 +83,7 @@ async fn every_native_pressure_dimension_refuses_optional_work_independently() {
         // The server's own flags have no limit of Culprit's.
         let limit = (!metric.ends_with("_low")).then_some(*value as f64);
         assert_eq!((reading.value, reading.limit), (Some(*value as f64), limit), "each stands at its limit");
-        assert_eq!((reader.calls.len(), reader.passed_loads.as_slice()), (1, [].as_slice()));
+        assert_eq!((reader.calls.len(), reader.measured_loads.passed.as_slice()), (1, [].as_slice()));
     }
 }
 
@@ -110,8 +110,8 @@ async fn a_server_that_is_short_of_one_resource_answers_the_reads_that_add_nothi
         let answered = admit_instance_resources(&mut reader).await.is_ok();
         assert_eq!(answered, !resources.iter().any(|resource| NOTHING.adds_to(*resource)), "{changes:?}");
         let full = |load: &&culprit_model::MeasuredLoad| resources.contains(&load.resource);
-        assert_eq!(reader.passed_loads.iter().find(full), None, "{changes:?}");
-        assert_eq!(reader.passed_loads.len(), if answered { 6 - resources.len() } else { 0 });
+        assert_eq!(reader.measured_loads.passed.iter().find(full), None, "{changes:?}");
+        assert_eq!(reader.measured_loads.passed.len(), if answered { 6 - resources.len() } else { 0 });
         for resource in [Workers, DataReads, LogWrites, MemoryGrants] {
             let mut reader = FakeRead::new(vec![Ok(vec![row.clone()])]).declaring(uses(resource));
             let expected = answered && !resources.contains(&resource);

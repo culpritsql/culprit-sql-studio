@@ -1,14 +1,15 @@
 //! Bounded, engine-aware accounting shared by owned native readers. No driver or scheduling dependencies.
 use crate::ReadProgress;
 use culprit_model::{
-    MeasuredLoad, Result,
+    Result,
     dialect::GrammarProfile,
     error::{StoppedRead, StoppedStatement, TimeLimit},
     plan::{DefinitionPayload, PayloadUnavailable, digest},
 };
 use culprit_protocol::{
     CollectionStop, MAX_READ_TEMPLATE_PREVIEW_BYTES, MAX_READ_TEMPLATE_TEXT_BYTES, MAX_READ_TEMPLATES,
-    ReadQueryMetrics, ReadStopCount, StatementTiming, read_metrics::ClientReadMetrics,
+    ReadQueryMetrics, ReadStopCount, StatementTiming,
+    read_metrics::{ClientReadMetrics, ReadLoads},
 };
 use std::{
     collections::BTreeMap,
@@ -39,18 +40,8 @@ struct State {
     untracked: u32,
     shortest: Option<Duration>,
     last: Option<LastStatement>,
-    passed_loads: Vec<MeasuredLoad>,
+    measured_loads: ReadLoads,
     templates: BTreeMap<String, Accumulator>,
-}
-impl State {
-    /// Each page asks again, and each load is named once.
-    fn passed_loads(&mut self, loads: &[MeasuredLoad]) {
-        for load in loads {
-            if !self.passed_loads.contains(load) {
-                self.passed_loads.push(*load);
-            }
-        }
-    }
 }
 #[derive(Clone)]
 struct LastStatement {
@@ -178,10 +169,10 @@ impl ReadMetricsRecorder {
             metric.slowest = Some((elapsed, timing));
         }
     }
-    /// The source measured these loads, and they were low enough to go on.
-    pub fn passed_loads(&self, loads: &[MeasuredLoad]) {
+    /// Record every scope the source checked, including resources this read does not need.
+    pub fn measured_loads(&self, loads: ReadLoads) {
         if let Ok(mut state) = self.state.lock() {
-            state.passed_loads(loads);
+            state.measured_loads.record(loads);
         }
     }
     /// The last statement, if it failed, and the stop that its reader asked for. Without one the server ended it.
@@ -239,7 +230,7 @@ impl ReadMetricsRecorder {
             connection_work: None,
             active_tasks: state.active,
             untracked_tasks: state.untracked,
-            passed_loads: state.passed_loads.clone(),
+            measured_loads: state.measured_loads.clone(),
             templates,
         })
     }

@@ -385,9 +385,9 @@ impl<R: QualificationSession> SqlServerSession for QualificationRead<R> {
         self.owner.as_ref().map_or(ReadUse::EVERYTHING, SqlServerSession::declared_use)
     }
 
-    fn passed_loads(&mut self, loads: &[culprit_model::MeasuredLoad]) {
+    fn measured_loads(&mut self, loads: culprit_protocol::read_metrics::ReadLoads) {
         if let Some(owner) = &mut self.owner {
-            owner.passed_loads(loads);
+            owner.measured_loads(loads);
         }
     }
 

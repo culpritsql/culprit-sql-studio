@@ -86,7 +86,7 @@ pub(crate) async fn loads_of_each_check() -> [Vec<MeasuredLoad>; 3] {
     admit_pool_resources(&mut pool).await.unwrap();
     let mut server = FakeRead::new(vec![Ok(vec![instance_pressure_row()])]);
     instance_admission::admit_instance_resources(&mut server).await.unwrap();
-    [database.passed_loads, pool.passed_loads, server.passed_loads]
+    [database.measured_loads.passed, pool.measured_loads.passed, server.measured_loads.passed]
 }
 
 /// An idle pool on a server that is so busy.
@@ -111,13 +111,13 @@ async fn a_check_names_the_loads_that_it_measured_only_if_the_read_goes_on() {
 
     let mut busy = FakeRead::new(vec![Ok(vec![idle_database(Val::Float(78.0))])]);
     assert!(admit_resources(&mut busy).await.is_err());
-    assert_eq!(busy.passed_loads, [], "its database is idle, but the read didn't go on");
+    assert_eq!(busy.measured_loads.passed, [], "its database is idle, but the read didn't go on");
     let mut busy = FakeRead::new(vec![Ok(vec![pool_on(78.0)])]);
     assert!(admit_pool_resources(&mut busy).await.is_err());
-    assert_eq!(busy.passed_loads, []);
+    assert_eq!(busy.measured_loads.passed, []);
     let mut report = FakeRead::new(vec![Ok(vec![instance_pressure_row()])]);
     instance_admission::read_instance_pressure(&mut report).await.unwrap();
-    assert_eq!(report.passed_loads, [], "it reports the numbers, whatever they are");
+    assert_eq!(report.measured_loads.passed, [], "it reports the numbers, whatever they are");
 }
 
 const NOTHING: ReadUse =
@@ -128,7 +128,7 @@ async fn checked(uses: ReadUse, load: &[(&str, Val)]) -> (ReadResult<()>, Vec<Me
     let row = replace(&idle_database(Val::Float(0.5)), load);
     let mut reader = FakeRead::new(vec![Ok(vec![row])]).declaring(uses);
     let ended = admit_resources(&mut reader).await;
-    (ended, reader.passed_loads)
+    (ended, reader.measured_loads.passed)
 }
 
 fn reading(refused: ReadResult<()>) -> PressureReading {

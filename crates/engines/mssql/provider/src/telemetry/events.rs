@@ -294,7 +294,7 @@ pub(super) mod tests {
             assert_eq!(CollectionStop::from_error(&refused), CollectionStop::Pressure);
             let reading = refused.diagnostic().unwrap().pressure.as_ref().unwrap();
             assert_eq!((reading.scope, reading.metric.as_deref(), reading.value), (scope, Some(metric), Some(90.0)));
-            assert_eq!(source.read.session().passed_loads, []);
+            assert_eq!(source.read.session().measured_loads.passed, []);
             let calls = &source.read.session().calls;
             assert_eq!(calls.len(), 5);
             // One row each. The ring with the events is another statement.

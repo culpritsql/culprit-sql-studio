@@ -24,7 +24,7 @@ pub async fn admit_resources<R: SqlServerSession>(reader: &mut R) -> ReadResult<
     let latest = latest.ok_or_else(|| without_sample(Database, None))?;
     let values = |metric: Metric| (metric.scope(), latest.sample.value(metric));
     let passed = admit_values(reader.declared_use(), Database, latest.age_seconds(), values)?;
-    reader.passed_loads(&passed);
+    reader.measured_loads(culprit_protocol::read_metrics::ReadLoads::passed(passed));
     Ok(())
 }
 
@@ -78,7 +78,7 @@ pub async fn admit_pool_resources(reader: &mut impl SqlServerSession) -> ReadRes
     let passed = admit_values(reader.declared_use(), Pool, age, |metric| {
         sample.metric_for_column(metric.native_column()).map_or((Pool, None), |metric| (metric.scope, metric.value))
     })?;
-    reader.passed_loads(&passed);
+    reader.measured_loads(culprit_protocol::read_metrics::ReadLoads::passed(passed));
     Ok(())
 }
 

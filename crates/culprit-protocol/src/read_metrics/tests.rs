@@ -119,3 +119,40 @@ fn a_last_row_never_comes_before_the_first_and_a_time_is_never_negative() {
         assert_eq!(timing(first, last).is_valid(), valid, "{first:?} {last:?}");
     }
 }
+
+#[test]
+fn a_shortage_on_any_page_keeps_its_own_scope_without_claiming_room() {
+    use super::ReadLoads;
+    use culprit_model::{
+        LimitedResource::Workers,
+        MeasuredLoad,
+        MeasurementScope::{Database, Pool},
+        error::PressureReading,
+    };
+    let database = MeasuredLoad { scope: Database, resource: Workers };
+    let pool = MeasuredLoad { scope: Pool, resource: Workers };
+    let high = PressureReading {
+        scope: Database,
+        resource: Some(Workers),
+        metric: Some("max_worker_percent".into()),
+        value: Some(94.0),
+        limit: Some(90.0),
+        sample_age_seconds: Some(4),
+    };
+    let mut measured = ReadLoads::passed(vec![database, pool]);
+    measured.record(ReadLoads { passed: Vec::new(), high: vec![high.clone(), high.clone()] });
+    measured.record(ReadLoads::passed(vec![database, pool]));
+    assert_eq!(measured.passed, [pool]);
+    assert_eq!(measured.high, [high.clone()]);
+    assert!(measured.is_valid());
+    measured.passed.push(database);
+    assert!(!measured.is_valid());
+    measured.passed.clear();
+    measured.high.push(high);
+    assert!(!measured.is_valid());
+    measured.high.pop();
+    measured.high[0].value = Some(89.0);
+    assert!(!measured.is_valid());
+    measured.high[0].value = None;
+    assert!(!measured.is_valid());
+}

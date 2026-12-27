@@ -330,7 +330,7 @@ pub(super) fn completed_for(
 /// The loads that a read measured and that let it come to its end. Any other read proves nothing about them.
 fn passed_loads(manifest: &CollectionManifest) -> Vec<culprit_model::MeasuredLoad> {
     let complete = manifest.read_metrics.as_ref().filter(|_| manifest.status == CollectionStatus::Complete);
-    complete.map(|metrics| metrics.passed_loads.clone()).unwrap_or_default()
+    complete.map(|metrics| metrics.measured_loads.passed.clone()).unwrap_or_default()
 }
 pub(super) fn failure(job: &Job, work: FleetWork, error: Error, source_work: SourceWorkState) -> Result<WorkResult> {
     failure_for(job.into(), work, error, None, Some(source_work))

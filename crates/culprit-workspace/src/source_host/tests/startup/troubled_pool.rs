@@ -77,7 +77,10 @@ impl CaptureSource<BuiltinCaptureFiles> for Measured {
             connection_work: None,
             active_tasks: 0,
             untracked_tasks: 0,
-            passed_loads: vec![cpu_of(MeasurementScope::Database), cpu_of(MeasurementScope::Server)],
+            measured_loads: culprit_protocol::read_metrics::ReadLoads::passed(vec![
+                cpu_of(MeasurementScope::Database),
+                cpu_of(MeasurementScope::Server),
+            ]),
             templates: vec![],
             native_session_work: None,
         })

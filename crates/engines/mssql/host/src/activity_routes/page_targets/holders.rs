@@ -265,7 +265,7 @@ async fn sampled_native_coverage_is_allowed_but_a_failed_or_stopped_source_read_
         connection_work: None,
         active_tasks: 0,
         untracked_tasks: 0,
-        passed_loads: vec![],
+        measured_loads: Default::default(),
         native_session_work: None,
         templates: vec![ReadQueryMetrics {
             template_id: digest(b"original-native-read"),

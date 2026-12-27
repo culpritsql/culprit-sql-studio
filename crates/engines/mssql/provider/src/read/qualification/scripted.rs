@@ -77,8 +77,8 @@ impl SqlServerSession for ScriptedSession {
     fn observe_session_work(&mut self, observation: session_work::Observation) {
         self.work.observe(observation);
     }
-    fn passed_loads(&mut self, loads: &[culprit_model::MeasuredLoad]) {
-        self.metrics.passed_loads(loads);
+    fn measured_loads(&mut self, loads: culprit_protocol::read_metrics::ReadLoads) {
+        self.metrics.measured_loads(loads);
     }
 
     fn declared_use(&self) -> culprit_protocol::recipes::ReadUse {

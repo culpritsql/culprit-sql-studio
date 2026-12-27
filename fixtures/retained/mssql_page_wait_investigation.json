@@ -241,7 +241,10 @@
         "connection_work": null,
         "active_tasks": 0,
         "untracked_tasks": 0,
-        "passed_loads": [],
+        "measured_loads": {
+          "passed": [],
+          "high": []
+        },
         "templates": [
           {
             "template_id": "eabed4e58354b28f3af43f04ae4725a7eda0917a68a51a0c7724cacb307079e8",

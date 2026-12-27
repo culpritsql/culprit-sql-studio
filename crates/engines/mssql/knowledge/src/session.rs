@@ -229,8 +229,8 @@ pub trait SqlServerSession: Send {
     /// What the read on this session adds to, as its row says. The check of the load goes by it. A session around another
     /// one asks that one, and a read without a row uses everything.
     fn declared_use(&self) -> ReadUse;
-    /// The load check of this read measured these loads and lets it go on. A session around another one tells that one.
-    fn passed_loads(&mut self, _loads: &[culprit_model::MeasuredLoad]) {}
+    /// Forward observed loads, including shortages of resources this read does not use.
+    fn measured_loads(&mut self, _loads: culprit_protocol::read_metrics::ReadLoads) {}
     /// The next statements belong to this part of the read. An early end then names the part it stopped in.
     fn begin_step(&mut self, _step: ReadStep) {}
     fn engine(&self) -> culprit_model::Engine;

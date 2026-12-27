@@ -351,6 +351,7 @@ fn export_protocol_declarations() {
     crate::captured_snapshot::CapturedRecordReference::export(&config).unwrap();
     crate::captured_snapshot::CapturedSnapshotOrigin::export(&config).unwrap();
     crate::captured_snapshot::CapturedSnapshotPosition::export(&config).unwrap();
+    crate::read_metrics::ReadLoads::export(&config).unwrap();
     crate::read_metrics::ReadWorkMetrics::<()>::export(&config).unwrap();
     crate::read_metrics::ReadWorkSummary::<()>::export(&config).unwrap();
     crate::source_overhead::SourceAcquisitionSeal::export(&config).unwrap();

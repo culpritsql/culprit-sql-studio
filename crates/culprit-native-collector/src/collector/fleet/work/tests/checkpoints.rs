@@ -106,7 +106,7 @@ async fn only_a_complete_read_shows_that_a_load_has_room() {
         connection_work: None,
         active_tasks: 0,
         untracked_tasks: 0,
-        passed_loads: loads.to_vec(),
+        measured_loads: culprit_protocol::read_metrics::ReadLoads::passed(loads.to_vec()),
         templates: vec![],
         native_session_work: None,
     });

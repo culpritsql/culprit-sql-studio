@@ -763,8 +763,8 @@ impl SqlServerSession for ReadSession {
         self.uses
     }
 
-    fn passed_loads(&mut self, loads: &[culprit_model::MeasuredLoad]) {
-        self.metrics.passed_loads(loads);
+    fn measured_loads(&mut self, loads: culprit_protocol::read_metrics::ReadLoads) {
+        self.metrics.measured_loads(loads);
     }
 
     fn engine(&self) -> culprit_model::Engine {
@@ -1027,8 +1027,8 @@ mod tests {
             scope: culprit_model::MeasurementScope::Server,
             resource: culprit_model::LimitedResource::Cpu,
         };
-        ordinary.passed_loads(&[load]);
-        let recorded = ordinary.source_metrics().unwrap().client.passed_loads;
+        ordinary.measured_loads(culprit_protocol::read_metrics::ReadLoads::passed(vec![load]));
+        let recorded = ordinary.source_metrics().unwrap().client.measured_loads.passed;
         assert_eq!(recorded, [load], "its load check says what it measured");
         assert_eq!(ordinary.declared_use(), ReadUse::EVERYTHING, "it answers no declared read");
     }

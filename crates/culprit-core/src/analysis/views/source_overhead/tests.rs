@@ -44,7 +44,7 @@ fn evidence() -> SourceOverheadEvidence {
             native_session_work: None,
             active_tasks: 0,
             untracked_tasks: 40,
-            passed_loads: vec![],
+            measured_loads: Default::default(),
             templates: vec![metric("slower", 900.25), metric("faster", 20.0)],
         }),
     }

@@ -28,7 +28,7 @@ fn original() -> CapturedSourceAcquisition {
             native_session_work: None,
             active_tasks: 0,
             untracked_tasks: 0,
-            passed_loads: vec![],
+            measured_loads: Default::default(),
             templates: vec![ReadQueryMetrics {
                 template_id: digest(b"native template"),
                 statement: culprit_model::plan::DefinitionPayload::sql_with_grammar(

@@ -21,7 +21,7 @@ pub async fn read_instance_pressure<R: SqlServerSession>(reader: &mut R) -> Read
 pub async fn admit_instance_resources<R: SqlServerSession>(reader: &mut R) -> ReadResult<()> {
     let point = read_instance_pressure(reader).await?;
     let room = point.admit(reader.declared_use()).map_err(ReadError::Source)?;
-    reader.passed_loads(&room);
+    reader.measured_loads(culprit_protocol::read_metrics::ReadLoads::passed(room));
     Ok(())
 }
 

@@ -39,8 +39,8 @@ fn the_load_that_a_read_measured_is_told_to_the_session_below() {
         scope: culprit_model::MeasurementScope::Server,
         resource: culprit_model::LimitedResource::Cpu,
     };
-    reader.passed_loads(&[load]);
-    assert_eq!((reader.declared_use(), reader.session().passed_loads.as_slice()), (uses, [load].as_slice()));
+    reader.measured_loads(culprit_protocol::read_metrics::ReadLoads::passed(vec![load]));
+    assert_eq!((reader.declared_use(), reader.session().measured_loads.passed.as_slice()), (uses, [load].as_slice()));
 }
 
 #[tokio::test]

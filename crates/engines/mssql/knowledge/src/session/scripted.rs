@@ -104,7 +104,7 @@ pub struct FakeRead {
     replies: VecDeque<ReadResult<Vec<NativeRow>>>,
     pub calls: Vec<Call>,
     /// What the load checks of this read told its session.
-    pub passed_loads: Vec<culprit_model::MeasuredLoad>,
+    pub measured_loads: culprit_protocol::read_metrics::ReadLoads,
     uses: ReadUse,
     pub closed: u32,
     pub shutdown: SourceShutdown,
@@ -139,7 +139,7 @@ impl FakeRead {
         Self {
             replies: replies.into(),
             calls: Vec::new(),
-            passed_loads: Vec::new(),
+            measured_loads: Default::default(),
             uses: ReadUse::EVERYTHING,
             closed: 0,
             shutdown: SourceShutdown::Quiescent,
@@ -193,8 +193,8 @@ impl SqlServerSession for FakeRead {
     fn declared_use(&self) -> ReadUse {
         self.uses
     }
-    fn passed_loads(&mut self, loads: &[culprit_model::MeasuredLoad]) {
-        self.passed_loads.extend(loads);
+    fn measured_loads(&mut self, loads: culprit_protocol::read_metrics::ReadLoads) {
+        self.measured_loads.record(loads);
     }
 
     fn engine(&self) -> culprit_model::Engine {
@@ -262,8 +262,8 @@ impl SqlServerSession for &mut FakeRead {
     fn declared_use(&self) -> ReadUse {
         <FakeRead as SqlServerSession>::declared_use(self)
     }
-    fn passed_loads(&mut self, loads: &[culprit_model::MeasuredLoad]) {
-        <FakeRead as SqlServerSession>::passed_loads(self, loads);
+    fn measured_loads(&mut self, loads: culprit_protocol::read_metrics::ReadLoads) {
+        <FakeRead as SqlServerSession>::measured_loads(self, loads);
     }
     fn engine(&self) -> culprit_model::Engine {
         <FakeRead as SqlServerSession>::engine(self)

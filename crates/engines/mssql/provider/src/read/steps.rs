@@ -143,8 +143,8 @@ impl<R: NativeRead> SqlServerSession for Stepped<R> {
     fn declared_use(&self) -> culprit_protocol::recipes::ReadUse {
         self.session.declared_use()
     }
-    fn passed_loads(&mut self, loads: &[culprit_model::MeasuredLoad]) {
-        self.session.passed_loads(loads);
+    fn measured_loads(&mut self, loads: culprit_protocol::read_metrics::ReadLoads) {
+        self.session.measured_loads(loads);
     }
     fn engine(&self) -> culprit_model::Engine {
         self.session.engine()

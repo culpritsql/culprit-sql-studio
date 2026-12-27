@@ -89,7 +89,7 @@ fn evidence() -> SourceOverheadEvidence<(), NoSession> {
             native_session_work: None,
             active_tasks: 0,
             untracked_tasks: 40,
-            passed_loads: vec![],
+            measured_loads: Default::default(),
             templates: vec![metric("slower", 900.25), metric("faster", 20.0)],
         }),
     }
@@ -130,7 +130,7 @@ fn no_metrics_is_distinct_from_a_recorded_empty_template_set() {
         native_session_work: None,
         active_tasks: 0,
         untracked_tasks: 0,
-        passed_loads: vec![],
+        measured_loads: Default::default(),
         templates: vec![],
     });
     let empty = explain(&input).unwrap();
@@ -327,7 +327,7 @@ fn failed_route_acquisition_requires_original_client_bounds_and_cannot_borrow_na
         })),
         active_tasks: 0,
         untracked_tasks: 0,
-        passed_loads: vec![],
+        measured_loads: Default::default(),
         templates: vec![],
         native_session_work: None,
     };

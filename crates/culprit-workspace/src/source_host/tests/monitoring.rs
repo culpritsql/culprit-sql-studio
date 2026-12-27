@@ -177,7 +177,7 @@ impl CaptureSource<BuiltinCaptureFiles> for ProfileRead {
                 native_session_work: None,
                 active_tasks: 0,
                 untracked_tasks: 0,
-                passed_loads: vec![],
+                measured_loads: Default::default(),
                 templates: vec![],
             })
         } else {

@@ -134,8 +134,8 @@ async fn a_read_of_one_frame_names_the_part_in_which_its_declaration_was() {
         scope: culprit_model::MeasurementScope::Pool,
         resource: culprit_model::LimitedResource::Cpu,
     };
-    io.passed_loads(&[load]);
-    assert_eq!((io.declared_use(), io.session.passed_loads.as_slice()), (uses, [load].as_slice()));
+    io.measured_loads(culprit_protocol::read_metrics::ReadLoads::passed(vec![load]));
+    assert_eq!((io.declared_use(), io.session.measured_loads.passed.as_slice()), (uses, [load].as_slice()));
     for (step, took) in [(ReadStep::Describe, 100), (ReadStep::Page, 200)] {
         io.begin_step(step);
         tokio::time::advance(ms(took)).await;
