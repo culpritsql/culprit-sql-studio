@@ -569,6 +569,34 @@ mod tests {
     }
 
     #[test]
+    fn a_detector_without_a_reader_cannot_advertise_its_format() {
+        use std::sync::LazyLock;
+        static POLICY: LazyLock<PlanPolicy> = LazyLock::new(redact::test_plan_policy);
+        static DETECTOR: CodecRegistration<NoNativePlanFacts> = CodecRegistration {
+            tag: "detector-only",
+            label: culprit_model::catalog_key!("engine.plans.format.culprit"),
+            requires_statement_binding: false,
+            priority: 1,
+            detect: |_| Ok(Claim::NoMatch),
+            preflight: |_| Ok(()),
+            codec: None,
+        };
+        let registrations = [PlanRegistration {
+            id: POLICY.id,
+            policy: &POLICY,
+            codecs: std::slice::from_ref(&DETECTOR),
+            deadlocks: &[],
+            events: &[],
+            hooks: None,
+        }];
+        let scope = PlanScope { registrations: &registrations, ..empty_scope() };
+        let refused = read_plan_in("unrelated", PlanSource::Detect, true, scope, |_, _| {});
+        let error = refused.map(|_| ()).unwrap_err().into_error();
+        assert_eq!(error.message, t!("engine.plans.unrecognized.other"));
+        assert_eq!(error.hint, None);
+    }
+
+    #[test]
     fn unrecognized_input_needs_no_installed_codec() {
         assert!(detect_in("an unrelated document", PlanSource::Detect, true, empty_scope()).unwrap().is_none());
     }
