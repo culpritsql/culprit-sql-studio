@@ -72,6 +72,8 @@ pub enum Refusal {
     Unreadable,
     /// Nobody has shown that anything in it is wrong: this version doesn't know the form.
     OtherForm,
+    /// Nor here: this program was built without the engine that it came from. Another one can read it.
+    EngineMissing,
     /// Nor here: there is too much of it.
     TooLarge,
     /// Nobody has looked at it, because the captures before it took all the room that an analysis has.
@@ -86,6 +88,7 @@ impl Refusal {
             (Some(ErrorDetail::Delivery(DeliveryProblem::UnsupportedSchema)), _)
             | (Some(ErrorDetail::Outbox(OutboxProblem::UnsupportedFormat)), _)
             | (None, ErrorCode::Unsupported) => Self::OtherForm,
+            (Some(ErrorDetail::EngineMissing), _) => Self::EngineMissing,
             (Some(ErrorDetail::Delivery(DeliveryProblem::Capacity)), _)
             | (Some(ErrorDetail::Outbox(OutboxProblem::Capacity)), _) => Self::TooLarge,
             (Some(ErrorDetail::Outbox(OutboxProblem::NoRoom)), _) => Self::NoRoom,
@@ -101,7 +104,7 @@ impl Refusal {
     pub fn doubts_the_content(self) -> bool {
         match self {
             Self::Contradicts | Self::Unknown => true,
-            Self::Unreadable | Self::OtherForm | Self::TooLarge | Self::NoRoom => false,
+            Self::Unreadable | Self::OtherForm | Self::EngineMissing | Self::TooLarge | Self::NoRoom => false,
         }
     }
 
@@ -110,6 +113,7 @@ impl Refusal {
             Self::Contradicts => message!("view.case.without.because.contradicts"),
             Self::Unreadable => message!("view.case.without.because.unreadable"),
             Self::OtherForm => message!("view.case.without.because.other_form"),
+            Self::EngineMissing => message!("view.case.without.because.engine_missing"),
             Self::TooLarge => message!("view.case.without.because.too_large"),
             Self::NoRoom => message!("view.case.without.because.no_room"),
             Self::Unknown => message!("view.case.without.because.unknown"),

@@ -57,6 +57,8 @@ pub enum ErrorDetail {
     ConnectionNotFound,
     /// The list of saved connections can't be read, whatever name was asked for.
     ConnectionStoreUnreadable,
+    /// This program was built without the engine that the data belongs to. Nothing is wrong with the data.
+    EngineMissing,
     CollectionStopped(crate::error_detail::CollectionStop),
     Outbox(crate::error_detail::OutboxProblem),
     Delivery(crate::error_detail::DeliveryProblem),

@@ -41,9 +41,9 @@ impl EngineRefusal {
 impl From<EngineRefusal> for crate::Error {
     fn from(refusal: EngineRefusal) -> Self {
         match refusal {
-            EngineRefusal::UnknownEngine { tag } => {
-                Self::invalid(crate::message!("engine.connection.unknown_engine")).with_hint(tag.into_string())
-            }
+            EngineRefusal::UnknownEngine { tag } => Self::invalid(crate::message!("engine.connection.unknown_engine"))
+                .with_hint(tag.into_string())
+                .with_detail(crate::ErrorDetail::EngineMissing),
             EngineRefusal::DriverNotInstalled { id } | EngineRefusal::ParserNotInstalled { id } => {
                 Self::new(crate::ErrorCode::Unsupported, crate::message!("engine.plans.unrecognized.json"))
                     .with_hint(id.to_string())

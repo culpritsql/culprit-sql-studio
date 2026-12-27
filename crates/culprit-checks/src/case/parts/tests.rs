@@ -1,6 +1,6 @@
 use super::{CasePart, Refusal};
 use culprit_model::{
-    Error, ErrorCode,
+    EngineRefusal, Error, ErrorCode,
     error_detail::{CollectionStop, DeliveryProblem, OutboxProblem},
     message,
 };
@@ -35,6 +35,11 @@ fn every_part_says_what_is_missing_and_why() {
         (OutboxProblem::Integrity.error(), Refusal::Unreadable, "damaged or no longer there"),
         (OutboxProblem::MissingCapture.error(), Refusal::Unreadable, "damaged or no longer there"),
         (DeliveryProblem::UnsupportedSchema.error(), Refusal::OtherForm, "This version of Culprit can't read"),
+        (
+            EngineRefusal::unknown("fixture").into(),
+            Refusal::EngineMissing,
+            "a database engine that this program doesn't have",
+        ),
         (DeliveryProblem::Capacity.error(), Refusal::TooLarge, "too large"),
         (OutboxProblem::NoRoom.error(), Refusal::NoRoom, "is there, but this analysis had no room for it"),
         (Error::new(ErrorCode::Internal, "nobody knows"), Refusal::Unknown, "Culprit failed"),
@@ -55,7 +60,8 @@ fn what_nobody_could_read_says_nothing_against_the_content() {
     for in_doubt in [Refusal::Contradicts, Refusal::Unknown] {
         assert!(in_doubt.doubts_the_content(), "{in_doubt:?}");
     }
-    for unread in [Refusal::Unreadable, Refusal::OtherForm, Refusal::TooLarge, Refusal::NoRoom] {
+    let unread = [Refusal::Unreadable, Refusal::OtherForm, Refusal::EngineMissing, Refusal::TooLarge, Refusal::NoRoom];
+    for unread in unread {
         assert!(!unread.doubts_the_content(), "{unread:?}");
     }
 }

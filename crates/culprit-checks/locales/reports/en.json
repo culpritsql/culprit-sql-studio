@@ -571,6 +571,7 @@
   "view.case.who.unnamed_prepared": "A prepared transaction had the lock. Which one it was isn't known.",
   "view.case.who.workers": "No reading shows who had the workers while others waited for one.",
   "view.case.without.because.contradicts": "What was saved contradicts itself or belongs to something else.",
+  "view.case.without.because.engine_missing": "What was saved comes from a database engine that this program doesn't have.",
   "view.case.without.because.no_room": "What was saved is there, but this analysis had no room for it.",
   "view.case.without.because.other_form": "This version of Culprit can't read what was saved.",
   "view.case.without.because.too_large": "What was saved is too large for one answer.",

@@ -91,7 +91,8 @@ impl Ending {
             | ErrorDetail::SourceAdmissionBusy
             | ErrorDetail::SessionActionChanged
             | ErrorDetail::ConnectionNotFound
-            | ErrorDetail::ConnectionStoreUnreadable => None,
+            | ErrorDetail::ConnectionStoreUnreadable
+            | ErrorDetail::EngineMissing => None,
         }
     }
 }

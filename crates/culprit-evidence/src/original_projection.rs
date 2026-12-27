@@ -369,7 +369,14 @@ mod tests {
             let selection = selected().with_refused(&by_reader).unwrap();
             let index = references::ReferenceIndex::new(selection.all()).with_refused(selection.refused());
             assert_eq!(index.capture(&asked).err().unwrap().detail, why.detail);
-            assert_eq!(index.resolve(&refused.reference(0).unwrap()).err().unwrap().detail, why.detail);
+            let row = refused.reference(0).unwrap();
+            assert_eq!(index.resolve(&row).err().unwrap().detail, why.detail);
+            // This content under a scope that isn't its own: nobody may use it either, and the reason is known.
+            let elsewhere = "d".repeat(64);
+            let claimed = DiagnosticCaptureRef { source_scope_id: elsewhere.clone(), ..asked.clone() };
+            assert_eq!(index.capture(&claimed).err().unwrap().detail, why.detail);
+            let claimed = DiagnosticEvidenceRef { source_scope_id: elsewhere, ..row };
+            assert_eq!(index.resolve(&claimed).err().unwrap().detail, why.detail);
             assert_eq!(index.holds(&asked), is_intact);
             assert!(index.capture(here.original()).unwrap().is_some());
             // Another content under the same name is another capture, and nobody has said anything about that one.

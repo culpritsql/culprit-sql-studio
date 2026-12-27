@@ -35,7 +35,8 @@ impl Error {
                 | ErrorDetail::ActualPlanStatisticsUnavailable
                 | ErrorDetail::ActualPlanExecutionPopulationUnverified
                 | ErrorDetail::ActualPlanIdentityUnverified
-                | ErrorDetail::SessionActionChanged,
+                | ErrorDetail::SessionActionChanged
+                | ErrorDetail::EngineMissing,
             ) => false,
             None => match self.code {
                 ErrorCode::ConnectionFailed

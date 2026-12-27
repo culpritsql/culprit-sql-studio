@@ -2,7 +2,7 @@
 use super::{CaptureDomain, ExportCapture, OriginalProjection, OriginalProjectionRecord, invalid};
 use crate::analytical::evidence::{EvidenceCapture, EvidenceDomain, VerifiedEvidenceRecord};
 use culprit_model::{
-    CaptureIdentity, ErrorDetail, Result,
+    CaptureIdentity, ErrorDetail, OriginalDigest, Result,
     derived_diagnosis::DerivedContextIssue,
     error::ReadInterval,
     error_detail::{DeliveryProblem, OutboxProblem},
@@ -268,9 +268,13 @@ impl<'a, Row: RetainedRecord + 'a> ReferenceIndex<'a, Row> {
             || self.not_here.iter().any(|refused| refused.is_intact && refused.capture == *reference)
     }
 
-    /// Why nobody can have it, if its reader has refused it.
-    fn refusal(&self, is_it: impl Fn(&DiagnosticCaptureRef) -> bool) -> Option<culprit_model::Error> {
-        self.not_here.iter().find(|refused| is_it(&refused.capture)).map(|refused| refused.why.clone())
+    /// Why nobody can have this content, if its reader has refused it. Whoever asks for it under another scope gets the
+    /// same reason, and not that nobody has it.
+    fn refusal(&self, capture: &CaptureIdentity, manifest: &OriginalDigest) -> Option<culprit_model::Error> {
+        let is_it = |refused: &&RefusedOriginal| {
+            refused.capture.capture == *capture && refused.capture.manifest_sha256 == *manifest
+        };
+        self.not_here.iter().find(is_it).map(|refused| refused.why.clone())
     }
 
     fn selected(&self, capture: &CaptureIdentity) -> Result<Option<&IndexedCapture<'a, Row>>> {
@@ -291,7 +295,7 @@ impl<'a, Row: RetainedRecord + 'a> ReferenceIndex<'a, Row> {
             return Err(locate_error!(invalid()));
         }
         let Some(selected) = self.selected(&reference.capture)? else {
-            return self.refusal(|refused| refused == reference).map_or(Ok(None), Err);
+            return self.refusal(&reference.capture, &reference.manifest_sha256).map_or(Ok(None), Err);
         };
         if selected.original.original() != reference {
             return Err(locate_error!(invalid()));
@@ -348,7 +352,7 @@ impl<'a, Row: RetainedRecord + 'a> ReferenceIndex<'a, Row> {
             if !reference.is_valid() {
                 return Err(locate_error!(invalid()));
             }
-            return self.refusal(|refused| reference.belongs_to(refused)).map_or(Ok(None), Err);
+            return self.refusal(&reference.capture, &reference.manifest_sha256).map_or(Ok(None), Err);
         };
         Ok(selected.position(reference)?.map(|position| (selected.original, position)))
     }

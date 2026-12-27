@@ -7,7 +7,7 @@ use culprit_postgres_knowledge::family::activity_point::BackendSample;
 use super::{ChecksSynthesizer, EvidenceCapture, EvidenceFamily, Role, TakingPart, settings_source};
 use crate::capture_fixtures::ReadOnlyFixture;
 use culprit_core::telemetry::*;
-use culprit_model::Roster;
+use culprit_model::{EngineRefusal, Error, Roster};
 use culprit_model::{
     NativeActivityIdentity,
     derived_diagnosis::{
@@ -262,10 +262,11 @@ fn incident_claim(
 /// The incident stays and says that a part of its evidence is refused. What the foreign row recorded reaches neither the
 /// incident nor a finding.
 #[track_caller]
-fn assert_left_out(diagnosis: &DerivedDiagnosis, foreign: &ActivityObservation) {
+/// The poll that opened the incident is left out, and the incident says why.
+fn assert_left_out(diagnosis: &DerivedDiagnosis, foreign: &ActivityObservation, why: &Error) {
     diagnosis.validate().unwrap();
     let [incident] = diagnosis.incidents.as_slice() else { panic!("one incident") };
-    let says = culprit_checks::case::CasePart::Opening.missing(&DeliveryProblem::Integrity.error());
+    let says = culprit_checks::case::CasePart::Opening.missing(why);
     assert!(incident.entry.reasons.iter().any(|reason| reason.source() == Some(&says)), "{:?}", incident.entry.reasons);
     assert_eq!(incident.case.status, DerivedAttributionStatus::Unestablished);
     assert!(incident.case.participants.is_empty() && incident.case.claims.is_empty(), "{:?}", incident.case);
@@ -313,9 +314,13 @@ async fn an_exact_foreign_activity_receipt_cannot_contribute_to_an_incident() {
     let display = DerivedDisplayContext { connection_alias: "Orders".into(), environment: None, database_name: None };
     // Without the owner of a row, nobody can say what the row means. That costs its capture, and not the incident.
     let only_the_incidents = culprit_portable_roster::builtin_subset(&[culprit_portable_roster::engine_ids::MSSQL]);
-    for roster in [culprit_portable_roster::builtin_roster(), only_the_incidents.unwrap()] {
+    let programs = [
+        (culprit_portable_roster::builtin_roster(), DeliveryProblem::Integrity.error()),
+        (only_the_incidents.unwrap(), EngineRefusal::unknown("postgres").into()),
+    ];
+    for (roster, why) in programs {
         let reply = analyzer(roster).synthesize_captures(&primary, &[&activity], at, &display);
-        assert_left_out(&reply.unwrap(), actor);
+        assert_left_out(&reply.unwrap(), actor, &why);
     }
 }
 
@@ -421,10 +426,16 @@ async fn incident_contributors_must_share_the_scope_and_the_rows_typed_owner() {
         let display =
             DerivedDisplayContext { connection_alias: "Orders".into(), environment: None, database_name: None };
         let without_mysql = culprit_portable_roster::builtin_subset(&[culprit_portable_roster::engine_ids::POSTGRES]);
-        for roster in [culprit_portable_roster::builtin_roster(), without_mysql.unwrap()] {
+        let nobody_knows_its_rows =
+            if foreign_native { EngineRefusal::unknown("mysql").into() } else { DeliveryProblem::Integrity.error() };
+        let programs = [
+            (culprit_portable_roster::builtin_roster(), DeliveryProblem::Integrity.error()),
+            (without_mysql.unwrap(), nobody_knows_its_rows),
+        ];
+        for (roster, why) in programs {
             let result = analyzer(roster).synthesize_captures(&primary, &[&activity], at, &display).unwrap();
             if foreign_database || foreign_native {
-                assert_left_out(&result, actor);
+                assert_left_out(&result, actor, &why);
             } else {
                 assert!(result.incidents[0].only(Role::Affected).actor.is_some());
             }
