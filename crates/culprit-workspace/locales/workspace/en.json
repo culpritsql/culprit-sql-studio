@@ -290,6 +290,7 @@
   "engine.workspace.wait_sample_duration": "Choose a wait sample duration between {min} and {max} seconds.",
   "service.cli.about": "Run a background collector with durable recovery and independent delivery.",
   "service.cli.config": "Collector configuration JSON file.",
+  "service.cli.delivery_details": "Include successful delivery phase changes in the JSON event stream.",
   "service.cli.delivery_only": "Deliver archived telemetry without connecting to a source database or changing its ownership.",
   "service.cli.failed_range": "Delivery failed for range {range}.",
   "service.cli.init": "Initialize the remote recovery namespace. Provision cloud resources separately.",

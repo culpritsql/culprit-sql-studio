@@ -55,7 +55,12 @@ impl DeliveryChanges {
         std::mem::take(&mut self.healthy)
     }
 
-    pub(super) fn changed(&mut self, previous: Option<&DeliveryEntry>, result: &Result<DeliveryEntry>) -> bool {
+    pub(super) fn report(
+        &mut self,
+        previous: Option<&DeliveryEntry>,
+        result: &Result<DeliveryEntry>,
+        details: bool,
+    ) -> bool {
         if let Ok(now) = result
             && now.problem.is_none()
             && now.phase != DeliveryPhase::Quarantined
@@ -63,10 +68,11 @@ impl DeliveryChanges {
             let recovered =
                 previous.is_some_and(|before| before.problem.is_some() || before.phase == DeliveryPhase::Quarantined);
             let diagnosed = !self.diagnosed.is_empty() && self.diagnosed.remove(&key(previous)).is_some();
-            if previous.is_none_or(|before| before.phase != now.phase) {
+            let advanced = previous.is_none_or(|before| before.phase != now.phase);
+            if advanced {
                 self.healthy.record(now.phase);
             }
-            return recovered || diagnosed;
+            return recovered || diagnosed || (advanced && details);
         }
         let key = key(previous);
         match result {

@@ -54,6 +54,8 @@ pub(crate) enum ServiceCommand {
         source_quiescent: bool,
         #[arg(long,conflicts_with="max_work",help=culprit_model::t!("service.cli.delivery_only"))]
         delivery_only: bool,
+        #[arg(long, help=culprit_model::t!("service.cli.delivery_details"))]
+        delivery_details: bool,
         #[arg(long,value_parser=clap::value_parser!(u32).range(1..),help=culprit_model::t!("fleet.cli.limit"))]
         max_work: Option<u32>,
     },
@@ -97,9 +99,9 @@ pub(crate) async fn run(
             }
             Ok(0)
         }
-        ServiceCommand::Run { config, max_work, delivery_only, .. } => {
+        ServiceCommand::Run { config, max_work, delivery_only, delivery_details, .. } => {
             let mode = if delivery_only { SourceMode::DeliveryOnly } else { SourceMode::Collect };
-            finish_service_run(run_service(&runtime, &config, mode, max_work, out).await)
+            finish_service_run(run_service(&runtime, &config, mode, max_work, out, delivery_details).await)
         }
     }
 }
@@ -110,10 +112,11 @@ async fn run_service(
     mode: SourceMode,
     max_work: Option<u32>,
     out: &Out,
+    delivery_details: bool,
 ) -> Result<FleetSummary> {
     let config = CollectorConfig::from_file(path)?;
     let cancellation = CancellationToken::new();
-    let reporter = Reporter::new(out);
+    let reporter = Reporter::new(out).delivery_details(delivery_details);
     let result =
         crate::collection_shutdown::run(&cancellation, runtime.run(&config, mode, &cancellation, max_work, &reporter))
             .await;
@@ -130,11 +133,17 @@ fn finish_service_run(result: Result<FleetSummary>) -> Result<u8> {
 pub(crate) struct Reporter<'a> {
     out: &'a Out,
     delivery_changes: Mutex<DeliveryChanges>,
+    delivery_details: bool,
 }
 
 impl<'a> Reporter<'a> {
     pub(crate) fn new(out: &'a Out) -> Self {
-        Self { out, delivery_changes: Mutex::default() }
+        Self { out, delivery_changes: Mutex::default(), delivery_details: false }
+    }
+
+    fn delivery_details(mut self, enabled: bool) -> Self {
+        self.delivery_details = enabled;
+        self
     }
 
     fn flush(&self, status: Option<&ServiceStatus>) -> Result<()> {
@@ -634,7 +643,8 @@ impl ServiceReporter for Reporter<'_> {
         }
     }
     fn delivery(&self, previous: Option<&DeliveryEntry>, result: Result<DeliveryEntry>) -> Result<()> {
-        if !self.delivery_changes.lock().map_err(|_| output_failed())?.changed(previous, &result) {
+        if !self.delivery_changes.lock().map_err(|_| output_failed())?.report(previous, &result, self.delivery_details)
+        {
             return Ok(());
         }
         let range_id = previous.map(|entry| entry.range_id.as_str());
@@ -890,6 +900,28 @@ mod tests {
     }
 
     #[test]
+    fn detailed_delivery_emits_changed_successes_but_suppresses_duplicate_receipts() {
+        use super::*;
+        let output = tempfile::tempfile().unwrap();
+        let out = Out::plain(Format::Json, Some(output.try_clone().unwrap()));
+        let reporter = Reporter::new(&out).delivery_details(true);
+        let entry = DeliveryEntry {
+            range_id: "published-range".into(),
+            phase: DeliveryPhase::Published,
+            attempt: 1,
+            retry_at_ms: "0".into(),
+            problem: None,
+            quarantine_rule: None,
+            times: Default::default(),
+        };
+        reporter.delivery(None, Ok(entry.clone())).unwrap();
+        reporter.delivery(Some(&entry), Ok(entry.clone())).unwrap();
+        let events = read_events(output);
+        assert_eq!(events.len(), 1);
+        assert_eq!(events[0]["event"]["phase"], "published");
+    }
+
+    #[test]
     fn quarantine_and_recovery_are_visible_without_waiting_for_a_periodic_report() {
         use super::*;
         let output = tempfile::tempfile().unwrap();
@@ -931,37 +963,37 @@ mod tests {
         };
         let mut deferred = previous.clone();
         deferred.retry_at_ms = "5000".into();
-        assert!(!changes.changed(Some(&previous), &Ok(deferred)));
-        assert!(changes.changed(Some(&previous), &Err(DeliveryProblem::Transport.error())));
+        assert!(!changes.report(Some(&previous), &Ok(deferred), false));
+        assert!(changes.report(Some(&previous), &Err(DeliveryProblem::Transport.error()), false));
         previous.problem = Some(DeliveryProblem::Transport);
-        assert!(!changes.changed(Some(&previous), &Err(DeliveryProblem::Transport.error())));
+        assert!(!changes.report(Some(&previous), &Err(DeliveryProblem::Transport.error()), false));
         let diagnosed = culprit_model::locate_error!(DeliveryProblem::Transport.error(), "delivery.operation.deadline");
-        assert!(changes.changed(Some(&previous), &Err(diagnosed.clone())));
-        assert!(!changes.changed(Some(&previous), &Err(diagnosed)));
+        assert!(changes.report(Some(&previous), &Err(diagnosed.clone()), false));
+        assert!(!changes.report(Some(&previous), &Err(diagnosed), false));
         let changed = culprit_model::locate_error!(DeliveryProblem::Transport.error(), "delivery.operation.other");
-        assert!(changes.changed(Some(&previous), &Err(changed.clone())));
+        assert!(changes.report(Some(&previous), &Err(changed.clone()), false));
         let classified = |code| {
             use culprit_model::error::{FailureClass, IoFailure, StorageCode};
             changed.clone().with_class(FailureClass::Io { kind: IoFailure::Other, code: Some(StorageCode::Os(code)) })
         };
-        assert!(changes.changed(Some(&previous), &Err(classified(24))));
-        assert!(!changes.changed(Some(&previous), &Err(classified(24))));
-        assert!(changes.changed(Some(&previous), &Err(classified(23))));
+        assert!(changes.report(Some(&previous), &Err(classified(24)), false));
+        assert!(!changes.report(Some(&previous), &Err(classified(24)), false));
+        assert!(changes.report(Some(&previous), &Err(classified(23)), false));
         let throttled = |seconds| {
             DeliveryProblem::Transport.error().with_class(culprit_model::error::FailureClass::Http(
                 culprit_model::error::HttpFailure::Throttled { retry_after_seconds: Some(seconds) },
             ))
         };
-        assert!(changes.changed(Some(&previous), &Err(throttled(23))));
-        assert!(!changes.changed(Some(&previous), &Err(throttled(22))));
-        assert!(changes.changed(Some(&previous), &Err(DeliveryProblem::Integrity.error())));
+        assert!(changes.report(Some(&previous), &Err(throttled(23)), false));
+        assert!(!changes.report(Some(&previous), &Err(throttled(22)), false));
+        assert!(changes.report(Some(&previous), &Err(DeliveryProblem::Integrity.error()), false));
         let mut recovered = previous.clone();
         recovered.problem = None;
-        assert!(changes.changed(Some(&previous), &Ok(recovered)));
+        assert!(changes.report(Some(&previous), &Ok(recovered), false));
         let mut redriven = previous.clone();
         redriven.attempt += 1;
-        assert!(changes.changed(Some(&previous), &Ok(redriven)));
-        assert!(changes.changed(None, &Err(DeliveryProblem::Transport.error())));
+        assert!(changes.report(Some(&previous), &Ok(redriven), false));
+        assert!(changes.report(None, &Err(DeliveryProblem::Transport.error()), false));
     }
     #[test]
     fn delivery_error_events_add_the_quarantine_or_deadline_rule() {

@@ -39,7 +39,7 @@ struct Queues {
     undelivered: u64,
     delivery_pending: u32,
     delivery_quarantined: u32,
-    oldest_pending_collection_ms: Option<i64>,
+    oldest_pending_age_seconds: Option<i64>,
 }
 
 impl CollectorHealth {
@@ -56,7 +56,10 @@ impl CollectorHealth {
                 undelivered: delivery.count,
                 delivery_pending: delivery.backlog.pending,
                 delivery_quarantined: delivery.backlog.quarantined,
-                oldest_pending_collection_ms: delivery.backlog.oldest_pending_collection_ms,
+                oldest_pending_age_seconds: delivery.backlog.oldest_pending_collection_ms.map(|collected| {
+                    let now = crate::clock::now().timestamp_millis();
+                    now.saturating_sub(collected).max(0) / 1_000
+                }),
             }),
             _ => None,
         };
