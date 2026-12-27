@@ -14,7 +14,7 @@ use crate::{
 };
 use culprit_model::{
     DatabaseIdentity, Result, SourceFailure,
-    coverage::{UnreadAnswer, UnreadCount},
+    coverage::UnreadCount,
     error::{DeclaredRight, SourceRefusal},
     serialization::json_size,
 };
@@ -90,7 +90,7 @@ struct ObservedCatalog<L> {
     layout: L,
     statements: Statements,
     unread_counts: Vec<UnreadCount>,
-    unread_use: Option<UnreadAnswer>,
+    unread_use: Option<Box<SourceRefusal>>,
 }
 pub struct CatalogCapture<D: CatalogRecipe> {
     recipe: D,
@@ -197,7 +197,7 @@ impl<D: CatalogRecipe> crate::session::StreamDeclaration for CatalogCapture<D> {
             if is_kept {
                 if unread_use.is_none() && decoded.iter().any(CatalogRow::usage_withheld) {
                     let refusal = SourceRefusal::missing_right(authority.index_usage_right());
-                    *unread_use = Some(UnreadAnswer::Refused(Box::new(refusal)));
+                    *unread_use = Some(Box::new(refusal));
                 }
                 kept.extend(decoded);
             }

@@ -33,7 +33,7 @@ impl CatalogRecipe for Indexes {
 fn only_retained_indexes_with_withheld_usage_report_the_pool_right() {
     use super::{Authority, CatalogCapture, ObjectList, ObservedCatalog, Statements, fixture::known_objects};
     use crate::session::{StreamDeclaration, StreamTime};
-    use culprit_model::{DatabaseIdentity, coverage::UnreadAnswer, error::SourceRefusal};
+    use culprit_model::{DatabaseIdentity, error::SourceRefusal};
     use indexes::IndexState;
     use std::time::Duration;
 
@@ -42,7 +42,7 @@ fn only_retained_indexes_with_withheld_usage_report_the_pool_right() {
     let row = indexes::fixture::row();
     let objects = known_objects(read, [&row]).unwrap();
     let timing = StreamTime { statement: Duration::from_millis(1), capture: Duration::from_millis(10) };
-    let missing = UnreadAnswer::Refused(Box::new(SourceRefusal::missing_right(crate::rights::POOL_STATE)));
+    let missing = Box::new(SourceRefusal::missing_right(crate::rights::POOL_STATE));
     for (state, expected) in [(IndexState::Use, None), (IndexState::Size, Some(missing))] {
         let mut capture = CatalogCapture::new(Indexes, budget.clone(), "fixture.invalid".into(), 1433);
         capture.observed = Some(ObservedCatalog {

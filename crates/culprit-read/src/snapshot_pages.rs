@@ -62,7 +62,7 @@ impl SourceCount {
                     .with_part(part)
                     .with_failure(failure)
                     .with_unread_texts(unread_texts)
-                    .with_unread_use(unread_use)
+                    .with_unread_use(unread_use.map(culprit_model::coverage::UnreadAnswer::Refused))
                     .with_other_members(other_members)
                     .with_unproven_right(unproven_right))
             }

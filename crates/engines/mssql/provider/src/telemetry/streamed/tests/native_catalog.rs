@@ -310,10 +310,7 @@ async fn a_paged_table_list_keeps_its_tables_past_a_negative_row_count_and_count
 /// index.
 #[tokio::test]
 async fn a_login_without_the_role_on_the_server_gets_every_index_with_its_size_and_the_name_of_the_role() {
-    use culprit_model::{
-        coverage::UnreadAnswer,
-        error::{DeclaredRight, SourceRefusal},
-    };
+    use culprit_model::error::{DeclaredRight, SourceRefusal};
     use culprit_mssql_knowledge::catalog::{indexes::MssqlIndexUsage, reads::capture::indexes::Indexes};
     for refuses in [false, true] {
         let mut replies = azure_replies(CatalogRead::Indexes);
@@ -343,7 +340,7 @@ async fn a_login_without_the_role_on_the_server_gets_every_index_with_its_size_a
             panic!("no index is missing")
         };
         let role = SourceRefusal::missing_right(&[DeclaredRight::everywhere("##MS_ServerStateReader##")]);
-        assert_eq!(*unread_use, refuses.then(|| UnreadAnswer::Refused(Box::new(role))));
+        assert_eq!(*unread_use, refuses.then(|| Box::new(role)));
         assert_eq!(source.close().await, SourceShutdown::Quiescent);
     }
 }
