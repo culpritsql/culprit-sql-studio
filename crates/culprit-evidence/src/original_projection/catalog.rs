@@ -180,3 +180,6 @@ fn read_from(source: &CatalogScope<'_>, catalog: &CatalogScope<'_>, target: &Col
             && &owner.target == target
             && &owner.partition == catalog.partition)
 }
+
+#[cfg(test)]
+mod tests;

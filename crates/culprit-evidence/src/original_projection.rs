@@ -25,6 +25,8 @@ pub mod revisions;
 pub mod settings;
 pub mod state;
 pub mod statements;
+#[cfg(test)]
+mod test_support;
 pub mod wait_intervals;
 pub mod waits;
 pub mod window;
@@ -354,6 +356,17 @@ mod tests {
         let error = owners.inspect(&EngineId::from_static("extra-owner")).unwrap_err();
         let expected = culprit_model::Error::from(EngineRefusal::InvalidSource);
         assert_eq!(serde_json::to_value(error).unwrap(), serde_json::to_value(expected).unwrap());
+    }
+
+    #[test]
+    fn comparison_inputs_keep_their_original_positions_and_exclude_the_judged_capture() {
+        let fixtures = [fixture(1), fixture(2), fixture(3)];
+        let rows = fixtures.each_ref().map(|one| captured(one, 0));
+        let inputs = rows.each_ref();
+        let selection = SelectedOriginals { originals: &inputs, primary: inputs[0], refused: &[] };
+        assert_eq!(selection.primary().capture(), rows[0].capture());
+        let others: Vec<_> = selection.others().map(|(i, row)| (i, row.capture())).collect();
+        assert_eq!(others, [(1, rows[1].capture()), (2, rows[2].capture())]);
     }
 
     #[test]
