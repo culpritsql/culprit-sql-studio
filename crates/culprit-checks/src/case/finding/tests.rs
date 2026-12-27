@@ -395,6 +395,7 @@ fn a_query_whose_own_work_was_measured_is_confirmed_without_the_rest_of_its_stat
     finding.facts.query_part = Some(QueryPart::DidTheWork { basis: FamilyBasis::QueryHashOnly });
     let several = judged_as(&finding, Some(measured()));
     assert_eq!(several.status, Status::CandidatesOnly);
+    assert_eq!(several.impact.shares.len(), 1, "the counter is measured even though the SQL is uncertain");
     let Statement::Supported { support, .. } = only(&several).1 else { panic!("{several:?}") };
     assert_eq!(support[0].why, DerivedStatementSupport::MeasuredWork);
 }

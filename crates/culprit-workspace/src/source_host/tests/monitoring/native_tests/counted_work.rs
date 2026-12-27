@@ -3,6 +3,7 @@
 use super::super::super::product_read::{answers, list, opened_finding, printed, sql};
 use super::super::native_support::watch::Watch;
 use super::*;
+use culprit_model::derived_diagnosis::DerivedAttributionStatus;
 use culprit_postgres_provider::native_test_support::CountedWorkFixture;
 use culprit_protocol::derived_diagnosis::DerivedAnswerKind;
 
@@ -34,7 +35,8 @@ async fn normal_builtin_pg_counters_name_the_statement_that_did_most_of_the_work
             let statement = finding.statement.as_ref().unwrap();
             let queries = statement.queries.iter().map(|query| query.query_id.clone());
             assert_eq!(queries.collect::<Vec<_>>(), [fixture.statement_id().await]);
-            let share = &finding.case.impact.shares[0];
+            assert_eq!(finding.case.status, DerivedAttributionStatus::CandidatesOnly);
+            let [share] = finding.case.impact.shares.as_slice() else { panic!("{:?}", finding.case.impact) };
             assert!(share.ratio() > 0.5 && share.own > 0.0, "{share:?}");
         })
     })

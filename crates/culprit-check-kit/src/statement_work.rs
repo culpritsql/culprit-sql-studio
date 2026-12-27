@@ -67,7 +67,9 @@ pub(crate) fn found_in(scan: &Scan<'_>, queries: &[QueryRef], measure: WorkMeasu
     let workload = scan.base().fields().workload.as_ref()?;
     let query = workload.queries.iter().find(|query| query.id == only.id)?;
     let part = part(query, measure);
-    let did_it = part == QueryPart::DidTheWork { basis: FamilyBasis::VerifiedDefinition };
+    // A counter row measures work even if several SQL texts could have its hash.
+    // The part keeps the quality of that match for the verdict about the SQL.
+    let did_it = matches!(part, QueryPart::DidTheWork { .. });
     let run_time = (did_it && measure == WorkMeasure::Elapsed).then(|| share_of_run_time(workload, query)).flatten();
     Some(FoundWork { part, run_time })
 }
@@ -187,6 +189,33 @@ mod tests {
         };
         let basis = FamilyBasis::QueryHashOnly;
         assert_eq!(found(only_hash, WorkMeasure::Elapsed), Some(QueryPart::DidTheWork { basis }));
+    }
+
+    #[test]
+    fn one_hash_can_have_a_measured_share_without_proving_which_sql_ran() {
+        let hash = || Some(StatementId::HashOnly { hash: "0A".into(), schema: None });
+        let scan = || {
+            ScanFixture::healthy().query("41", "SELECT 1", |query| {
+                query.statement = hash();
+                query.total_time_ms = 300.0;
+            })
+        };
+        let named = |same| {
+            let admitted = scan()
+                .query("42", "SELECT 2", |query| {
+                    query.total_time_ms = 100.0;
+                    if same {
+                        query.statement = hash();
+                    }
+                })
+                .admit();
+            found_in(&admitted.scan(), &[one()], WorkMeasure::Elapsed).unwrap()
+        };
+        let single = named(false);
+        assert_eq!(single.part, QueryPart::DidTheWork { basis: FamilyBasis::QueryHashOnly });
+        let share = single.run_time.unwrap();
+        assert_eq!((share.own, share.whole), (300.0, 400.0));
+        assert!(named(true).run_time.is_none(), "one row cannot stand for a family of two");
     }
 
     #[test]
