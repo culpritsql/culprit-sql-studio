@@ -1778,13 +1778,14 @@ share it wait.
   server. It stops a read only if the read adds to that resource, and the wait that follows holds up only such reads.
   Every read uses CPU and memory of the server, so these two stop every read that asks for its load. What else a read
   uses was measured on a real server. One that nobody has measured counts as using everything.
-- The measurements are from SQL Server 2022 on a server of its own, that of `mssql.blocking` with 300 sessions behind one
-  lock. No elastic pool was measured. A read that the server hasn't seen for a while first gets a plan and reads up to 96
-  pages from the disk. That isn't counted, because the next one finds both in memory.
+- The measurements come from SQL Server 2022 on a standalone server. They include 300 sessions behind one lock.
+  The first two reads after flushing the caches can load plans and system pages. The receipt records those separately
+  from repeated reads. A cold replay of the full blocking investigation required up to 766 pages. The collector
+  keeps that investigation on hold during data I/O pressure. These measurements do not cover elastic pools.
 - A read that goes out in spite of a shortage doesn't end the wait of the others.
 - One investigation goes out during the wait for a busy CPU: what the running requests have done so far. It reads
-  counters that the server keeps in memory, and somebody has to say what keeps the CPU busy. On a test server that was 69
-  to 99 percent busy it took up to 35 ms of CPU, and up to 120 ms the first time.
+  counters that the server keeps in memory, and somebody has to say what keeps the CPU busy. On a test server that was 54
+  to 99 percent busy it took up to 23 ms of CPU, and up to 192 ms the first time.
 - A load that couldn't be measured stops every read that asks for it, whatever the read uses.
 - Elapsed time alone tells us nothing about load. After high CPU or a missing measurement, a read without its own
   load check waits until another read finds room. The small CPU investigation below can still run when CPU is high.
