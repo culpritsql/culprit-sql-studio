@@ -17,7 +17,8 @@ use culprit_protocol::{
     AnalyzedHour, MAX_SYNTHESIS_CAPTURES, ProjectedFindings, RefusedEvidence, ReplayOrigin, ReplaySource,
     SynthesisProjection,
     derived_diagnosis::{
-        DerivedDiagnosis, DerivedDiagnosisDescription, DerivedFinding, DerivedInputReference, DerivedLeftOut,
+        DerivedDiagnosis, DerivedDiagnosisDescription, DerivedFinding, DerivedIncident, DerivedInputReference,
+        DerivedLeftOut,
     },
     synthesis_output_budget::OutputBudget,
 };
@@ -83,15 +84,23 @@ where
     })
 }
 
+const NO_REVISIONS: DerivedOutputCoverage =
+    DerivedOutputCoverage::ContextUnavailable { reason: DerivedOutputGap::NoDiagnosticRevisions };
+
+/// Capture whether incident analysis ran before the output budget can leave out any of its rows.
+fn incident_output(incidents: Option<Vec<DerivedIncident>>) -> (DerivedOutputCoverage, Vec<DerivedIncident>) {
+    let coverage = if incidents.is_some() { DerivedOutputCoverage::Evaluated } else { NO_REVISIONS };
+    (coverage, incidents.unwrap_or_default())
+}
+
 fn publish<P: SynthesisProjection>(mut description: DerivedDiagnosisDescription, projection: P) -> Result<Replayed<P>> {
     let mut output = SynthesisOutput::<P>::empty(description.clone());
     let mut budget = OutputBudget::for_replay(&output)?;
     let mut evaluations = crate::evaluation::Evaluations::default();
     let projected = projection.project(&description, &mut evaluations)?;
     description.finding_evaluations = evaluations.finish();
-    if projected.incidents.is_some() {
-        description.output_coverage.incidents = DerivedOutputCoverage::Evaluated;
-    }
+    let (incident_coverage, incidents) = incident_output(projected.incidents);
+    description.output_coverage.incidents = incident_coverage;
     let (coverage, findings) = match projected.findings {
         ProjectedFindings::Evaluated(findings) => (DerivedOutputCoverage::Evaluated, findings),
         ProjectedFindings::Unavailable(reason) => (DerivedOutputCoverage::ContextUnavailable { reason }, Vec::new()),
@@ -99,7 +108,6 @@ fn publish<P: SynthesisProjection>(mut description: DerivedDiagnosisDescription,
         ProjectedFindings::AwaitsCheck(checks) => (DerivedOutputCoverage::AwaitsCheck { checks }, Vec::new()),
     };
     description.output_coverage.findings = coverage;
-    let incidents = projected.incidents.unwrap_or_default();
     // The header needs its room in any case, even if it had to name every row as left out.
     let checks = |findings: &[DerivedFinding<P::Finding>]| {
         findings.iter().map(|row| row.finding.check.to_string()).collect::<Vec<_>>()
@@ -194,7 +202,7 @@ where
         counts: DerivedDiagnosisCounts::default(),
         left_out: None,
         output_coverage: DerivedOutputCoverageSet {
-            incidents: unavailable(DerivedOutputGap::NoDiagnosticRevisions),
+            incidents: NO_REVISIONS,
             findings: unavailable(DerivedOutputGap::AnalysisSourceUnavailable),
             changes: unavailable(DerivedOutputGap::CatalogComparisonUnavailable),
         },
@@ -276,13 +284,27 @@ fn begins_to_fail(
 
 #[cfg(test)]
 mod tests {
-    use super::{MAX_SYNTHESIS_CAPTURES, RefusedOriginal, Replay, replay_captures_in};
+    use super::{MAX_SYNTHESIS_CAPTURES, RefusedOriginal, Replay, incident_output, replay_captures_in};
     use culprit_model::{
         CaptureIdentity, Error, Result,
+        derived_diagnosis::{DerivedOutputCoverage, DerivedOutputGap},
         error_detail::{CollectionStop, DeliveryProblem, OutboxProblem},
     };
     use culprit_protocol::DiagnosticCaptureRef;
     use std::cell::{Cell, RefCell};
+
+    #[test]
+    fn an_empty_incident_evaluation_is_distinct_from_missing_revisions() {
+        let (evaluated, clean) = incident_output(Some(Vec::new()));
+        let (unavailable, missing) = incident_output(None);
+        assert!(clean.is_empty());
+        assert!(missing.is_empty());
+        assert_eq!(evaluated, DerivedOutputCoverage::Evaluated);
+        assert_eq!(
+            unavailable,
+            DerivedOutputCoverage::ContextUnavailable { reason: DerivedOutputGap::NoDiagnosticRevisions }
+        );
+    }
 
     fn refuse(capture: &u32, why: Error) -> Result<RefusedOriginal> {
         let capture = DiagnosticCaptureRef {
