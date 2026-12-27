@@ -86,6 +86,7 @@ own_reports! {
     index_configuration => IndexConfiguration(Vec<culprit_mssql::catalog::indexes::configuration_report::IndexConfigurationReport>),
     indexed_views => IndexedViews(Vec<culprit_mssql::catalog::indexes::indexed_views_report::IndexedViewsReport>),
     performance_counters => PerformanceCounters(Vec<culprit_mssql::resources::performance::report::PerformanceCounterReport>),
+    request_memory => RequestMemory(Box<culprit_model::reports::memory_participants::MemoryParticipantsReport>),
     storage => Storage(Box<culprit_mssql::resources::space::report::StorageReport>),
     table_full_text => TableFullText(Box<culprit_mssql::catalog::tables::TableFullTextReport>),
     table_memory => TableMemory(Vec<culprit_mssql::operations::table_memory::TableMemoryReport>),

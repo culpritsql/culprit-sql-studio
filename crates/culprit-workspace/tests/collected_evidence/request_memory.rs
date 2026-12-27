@@ -1,12 +1,13 @@
 use super::fixture::Fixture;
 use crate::capture_fixtures::investigations::memory::focused_request_memory_evidence_with_peers;
 use crate::capture_fixtures::observations::request_memory_evidence;
+use crate::capture_fixtures::own_reports::request_memory as own;
 use crate::capture_fixtures::request_memory::maintenance_memory_evidence_cases;
 use crate::capture_fixtures::request_memory::request_memory_evidence_cases;
 use crate::capture_fixtures::request_memory::reservation_demand_evidence_cases;
 use culprit_core::{
-    EngineReport, EngineReportKind, SnapshotDraft as Snapshot, collected_resource_analysis::CollectedResourceAnalysis,
-    evidence::EvidenceCapture, telemetry::*,
+    SnapshotDraft as Snapshot, collected_resource_analysis::CollectedResourceAnalysis, evidence::EvidenceCapture,
+    telemetry::*,
 };
 use culprit_evidence::analytical::evidence::EvidenceFamily;
 use culprit_evidence::analytical::evidence::EvidenceGapReason;
@@ -18,33 +19,18 @@ use culprit_model::{
     plan::{DefinitionPayload, PayloadUnavailable},
     reports::memory_participants::MemoryParticipantsReport,
 };
-use culprit_mssql::own_reports::{MssqlReport, MssqlReportKind};
 use culprit_mssql::request_work::memory::ExecutionGrantState;
 use culprit_mssql_portable::reports::admission::GrantStatementRelationship;
 use culprit_portable_roster::engine_ids;
 use culprit_protocol::{CollectionTarget, SourcePartition, TelemetryStream};
-use culprit_workspace::collected_resources;
-
-fn grants(report: &EngineReport) -> Option<&MemoryParticipantsReport> {
-    if let EngineReport::Mssql(MssqlReport::RequestMemory(report)) = report { Some(report) } else { None }
-}
 
 fn scanned(sections: &culprit_core::SectionSet) -> MemoryParticipantsReport {
-    sections.engine_reports().find_map(grants).expect("a report about query memory").clone()
-}
-
-pub(crate) fn request_memory_in(
-    capture: &EvidenceCapture,
-    roster: &culprit_model::Roster,
-) -> culprit_model::Result<CollectedResourceAnalysis<MemoryParticipantsReport>> {
-    let kind = EngineReportKind::Mssql(MssqlReportKind::RequestMemory);
-    let read = collected_resources::engine_report_in(capture, roster, kind)?;
-    let report = grants(&read.report).expect("another report").clone();
-    Ok(CollectedResourceAnalysis { context: read.context, report })
+    own::section(sections).expect("a report about query memory").as_ref().clone()
 }
 
 pub(super) fn request_memory(capture: &EvidenceCapture) -> CollectedResourceAnalysis<MemoryParticipantsReport> {
-    request_memory_in(capture, &culprit_portable_roster::builtin_roster()).unwrap()
+    let read = own::replayed(capture);
+    CollectedResourceAnalysis { context: read.context, report: own::only(&read.report).clone() }
 }
 
 fn observations(rows: &[TelemetryRecord]) -> Vec<&ExecutionGrantObservation> {
@@ -490,7 +476,7 @@ async fn wrong_scope_database_dataset_and_observation_bounds_cannot_acquire_requ
                 .await
             }
         };
-        let error = request_memory_in(&capture, &culprit_portable_roster::builtin_roster()).unwrap_err();
+        let error = own::explain(&capture).unwrap_err();
         let problem = if matches!(shape, "shared-target" | "dataset" | "wrong-family") {
             DeliveryProblem::UnsupportedSchema
         } else {

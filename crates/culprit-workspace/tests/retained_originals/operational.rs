@@ -325,8 +325,7 @@ async fn a_mismatched_empty_header_is_refused_before_any_warehouse_row_is_reques
 
 #[tokio::test]
 async fn standalone_empty_failure_and_memory_reports_are_bound_to_the_original_source() {
-    use crate::capture_fixtures::own_reports::memory_failures;
-    use crate::collected_evidence::request_memory::request_memory_in;
+    use crate::capture_fixtures::own_reports::{memory_failures, request_memory};
     use culprit_core::retained_synthesis::collected_resources::{engine_report_in, native_failures_in};
 
     let full = culprit_portable_roster::builtin_roster();
@@ -342,18 +341,16 @@ async fn standalone_empty_failure_and_memory_reports_are_bound_to_the_original_s
         )
     };
     let empty = archive(source.clone(), vec![]).await;
-    let result = request_memory_in(&empty, &full).unwrap();
-    assert!(result.report.entries.is_empty());
+    let result = request_memory::replayed(&empty);
+    assert!(request_memory::only(&result.report).entries.is_empty());
     assert_eq!(result.context.source, source);
     assert_owner_refusal(
-        request_memory_in(&empty, &excluding).unwrap_err(),
+        engine_report_in(&empty, &excluding, request_memory::KIND).unwrap_err(),
         &excluding,
         culprit_portable_roster::engine_ids::MSSQL,
     );
 
-    let kind = culprit_core::LocalCaptureAnalysisKind::Engine(culprit_core::EngineReportKind::Mssql(
-        culprit_mssql::own_reports::MssqlReportKind::RequestMemory,
-    ));
+    let kind = request_memory::ANALYSIS;
     let local = CapturedRows::<culprit_core::Observation>::reconstruct(&empty.verified_original().unwrap()).unwrap();
     let owner = full.require(&local.as_read().description.target.engine()).unwrap();
     assert!(matches!(
