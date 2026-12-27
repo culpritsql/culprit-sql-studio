@@ -1752,7 +1752,12 @@ async fn a_catalog_that_nobody_can_interpret_costs_only_itself() {
         issues.retain(|issue| *issue != DerivedContextIssue::UnavailableOriginal);
         assert_eq!(*issues, without.description.context_issues);
         assert_eq!(reply.description.inputs, without.description.inputs);
-        let findings = |reply: &super::DerivedDiagnosis| serde_json::to_value(&reply.findings).unwrap();
-        assert_eq!(findings(&reply), findings(&without));
+        // The refusal changes the identity of the diagnosis. Only that link may change on its findings.
+        assert_ne!(reply.description.analysis_id, without.description.analysis_id);
+        let mut expected = without.findings.clone();
+        for finding in &mut expected {
+            finding.analysis_id.clone_from(&reply.description.analysis_id);
+        }
+        assert_eq!(reply.findings, expected);
     }
 }

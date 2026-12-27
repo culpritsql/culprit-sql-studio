@@ -180,9 +180,12 @@ async fn a_deadlock_has_the_whole_long_statement_and_gets_the_text_that_its_grap
     };
     let before = incident(&collector, "Deadlock").await;
     let [whole, unnamed] = ["81", "82"].map(|session| shown(&before, session));
-    let text = whole["sql"]["text"].as_str().unwrap();
-    assert!(text.len() > 4_096 && text.contains("pages_399 = ") && text.contains("WHERE id = "), "{text}");
-    assert!(!text.contains("98765"), "{text}");
+    let full_sql = whole["sql"]["text"].as_str().unwrap();
+    assert!(
+        full_sql.len() > 4_096 && full_sql.contains("pages_399 = ") && full_sql.contains("WHERE id = "),
+        "{full_sql}"
+    );
+    assert!(!full_sql.contains("98765"), "{full_sql}");
     assert_eq!(unnamed["query_hash"], CLOSES_DAYS.hash);
     assert!(unnamed["sql"]["text"].is_null(), "the batch isn't the statement: {unnamed:#?}");
     let batch = unnamed["code"].to_string();
@@ -216,8 +219,15 @@ async fn a_deadlock_has_the_whole_long_statement_and_gets_the_text_that_its_grap
     let pages = collector.told_about(SHOP, 2).await;
     let (_, case) = only_incident(&pages);
     assert_eq!(case.case.participants.entries.len(), 2);
-    let printed = printed(&pages);
-    for said in ["pages_399 = ", "UPDATE dbo.stock_days SET closed = "] {
-        assert!(printed.contains(said), "it doesn't say {said:?}:\n{printed}");
+    // The opened case has the whole statement. The list prints bounded excerpts of both.
+    for (session, expected) in [("81", full_sql), ("82", text)] {
+        let [DerivedParticipantStatement::InRing { statement, .. }] = case.session(session).statements.as_slice()
+        else {
+            panic!("one statement in the deadlock for session {session}")
+        };
+        assert_eq!(statement.sql.whole_text(), Some(expected));
     }
+    let printed = printed(&pages);
+    assert!(printed.contains("UPDATE dbo.visits SET pages_0 = ") && printed.contains(text), "{printed}");
+    assert!(!printed.contains("pages_399 = ") && !printed.contains("98765"), "{printed}");
 }

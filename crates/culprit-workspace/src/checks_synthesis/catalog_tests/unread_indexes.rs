@@ -238,6 +238,7 @@ async fn a_barely_read_index_of_a_cluster_is_reported_a_week_after_its_first_cap
     let week = until(9).await;
     let (found, reason) = said_by(OVERLAPPING, &week);
     let [summary] = found[..] else { panic!("{found:?}, {reason:?}") };
-    assert!(summary.contains("orders_acct_id_idx") && summary.contains("15,000"), "{summary}");
+    assert!(summary.contains("orders_acct_id_idx was read 9 times"), "{summary}");
+    assert!(summary.contains("orders_acct_day_id_idx 15K times"), "{summary}");
     assert_eq!(said_by(OVERLAPPING, &until(8).await), (vec![], Some(t!("evidence.index_usage_new"))));
 }
