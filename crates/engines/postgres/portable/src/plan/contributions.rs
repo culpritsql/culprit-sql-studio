@@ -298,6 +298,24 @@ mod tests {
     use serde_json::json;
 
     #[test]
+    fn heap_fetches_need_both_a_large_count_and_a_material_share_of_a_seek() {
+        let context = PlanViewContext { measurement: None, runs: None, insights: None };
+        let warned = |kind, fetches, rows| {
+            let data = json!({"Plan":{
+                "Node Type":kind, "Relation Name":"orders", "Heap Fetches":fetches,
+                "Actual Rows":rows, "Actual Loops":1
+            }});
+            let plan = super::super::from_value(&data, PlanKind::Actual, None, None).unwrap().plan;
+            let input = ContributionInput { plan: &plan, policy: &crate::PLAN_POLICY, context: &context };
+            heap_fetches(&input, &[&plan.root]).is_some()
+        };
+        assert!(warned("Index Only Scan", 1_000, 10_000));
+        assert!(!warned("Index Only Scan", 999, 1_000));
+        assert!(!warned("Index Only Scan", 1_000, 10_001));
+        assert!(!warned("Seq Scan", 1_000, 1_000));
+    }
+
+    #[test]
     fn all_five_owner_rules_follow_typed_evidence_after_removing_display_fields() {
         let partitions: Vec<_> = (0..16)
             .map(|id| {
