@@ -16,13 +16,17 @@ use culprit_model::{NativeActivityIdentity, NativeIdentity, Result};
 use culprit_protocol::activity::{CodeIdentity, MissingReason};
 use std::collections::BTreeMap;
 
+mod participants;
+pub(crate) use participants::{client_query, participant_texts};
+
 #[cfg(test)]
 mod tests;
 
 /// One read asks for this many different texts.
 pub const MAX_TEXTS: usize = 128;
 
-/// The texts are read twice if somebody begins to change a procedure in between.
+/// A text lookup can retry a changing module or ask for client SQL and module details separately.
+/// Both paths share this ceiling.
 pub const MOST_QUERIES: u32 = 2;
 
 /// How long the read waits for the lock of a module that somebody began to change after the read had asked about it. The
@@ -128,9 +132,7 @@ const STILL_IDLE: &str = "s.session_id=t.session_id AND CONVERT(datetime2(7),s.l
 // can't be the handle of a later batch. SQL Server answers a kind of handle that it doesn't know with error 569, which
 // ends the read, so only the kinds that stand for a text get through. Bytes 2 to 7 of a module's handle hold its
 // database and its object, each with the lowest byte first, and two characters stand for a byte here.
-pub fn query() -> String {
-    format!(
-        r#"
+const WANTED: &str = r#"
 DECLARE /* culprit */ @wanted xml=CONVERT(xml,@P1),@refused bit=0;
 DECLARE @text table(ordinal int PRIMARY KEY,handle varchar(130),begins int,ends int,largest int,module_database int,
  module int,session_id smallint,login_time datetime2(7),began datetime2(7),ended datetime2(7),database_id int);
@@ -140,7 +142,12 @@ INSERT @text SELECT n.value('@ordinal[1]','int'),n.value('@handle[1]','varchar(1
  CONVERT(datetime2(7),n.value('@began[1]','varchar(40)'),126),
  CONVERT(datetime2(7),n.value('@ended[1]','varchar(40)'),126),NULL FROM @wanted.nodes('/texts/text') w(n);
 IF EXISTS(SELECT 1 FROM @text WHERE session_id IS NOT NULL)
-BEGIN
+"#;
+
+/// The handles of the last batches, for the sessions that are still idle. Inside a BEGIN that the caller ends.
+fn last_batches() -> String {
+    format!(
+        r#"BEGIN
  BEGIN TRY
   UPDATE t SET handle=CONVERT(varchar(130),last.handle,2),database_id=last.database_id FROM @text t
    CROSS APPLY(SELECT TOP (1) c.most_recent_sql_handle AS handle,s.database_id FROM sys.dm_exec_sessions s
@@ -152,7 +159,20 @@ BEGIN
   IF ERROR_NUMBER() NOT IN({MISSING_RIGHT_ERRORS}) THROW;
   SET @refused=1;
  END CATCH;
- UPDATE @text SET module_database=CONVERT(int,CONVERT(binary(2),SUBSTRING(handle,7,2)+SUBSTRING(handle,5,2),2)),
+"#
+    )
+}
+
+/// Which part of the text a row wants, and how long that is. `x` is the text.
+const PART: &str = "OUTER APPLY(SELECT CASE WHEN t.begins<=DATALENGTH(x.text) THEN
+ CASE WHEN t.ends=-1 OR CONVERT(bigint,t.ends)+2>DATALENGTH(x.text) THEN DATALENGTH(x.text)-t.begins
+ ELSE CONVERT(bigint,t.ends)-t.begins+2 END END AS bytes) part";
+const PAYLOAD: &str = "CASE WHEN part.bytes<=t.largest THEN
+ SUBSTRING(x.text COLLATE Latin1_General_100_BIN2,t.begins/2+1,part.bytes/2) END AS payload";
+
+pub fn query() -> String {
+    format!(
+        r#"{WANTED}{last_batches} UPDATE @text SET module_database=CONVERT(int,CONVERT(binary(2),SUBSTRING(handle,7,2)+SUBSTRING(handle,5,2),2)),
   module=CONVERT(int,CONVERT(binary(4),SUBSTRING(handle,15,2)+SUBSTRING(handle,13,2)+SUBSTRING(handle,11,2)
   +SUBSTRING(handle,9,2),2)) WHERE session_id IS NOT NULL AND handle LIKE '03%';
 END;
@@ -163,16 +183,14 @@ SELECT /* culprit */ t.ordinal,CASE WHEN t.session_id IS NULL OR idle.still=1 TH
  x.encrypted,part.bytes,
  CASE WHEN idle.still=1 THEN t.handle END AS last_handle,t.database_id AS last_database,
  CASE WHEN t.module_database=DB_ID() THEN {name} END AS module_name,
- CASE WHEN part.bytes<=t.largest THEN
- SUBSTRING(x.text COLLATE Latin1_General_100_BIN2,t.begins/2+1,part.bytes/2) END AS payload
+ {PAYLOAD}
 FROM @text t
 OUTER APPLY(SELECT 1 AS still FROM sys.dm_exec_sessions s WHERE t.handle IS NOT NULL AND {STILL_IDLE}) idle
 OUTER APPLY sys.dm_exec_sql_text(CASE WHEN t.largest>0 AND {readable} THEN CONVERT(varbinary(64),t.handle,2) END) x
-OUTER APPLY(SELECT CASE WHEN t.begins<=DATALENGTH(x.text) THEN
- CASE WHEN t.ends=-1 OR CONVERT(bigint,t.ends)+2>DATALENGTH(x.text) THEN DATALENGTH(x.text)-t.begins
- ELSE CONVERT(bigint,t.ends)-t.begins+2 END END AS bytes) part
+{PART}
 OPTION(MAXDOP 1,LOOP JOIN);
 SET LOCK_TIMEOUT {LOCK_WAIT_AFTER_A_GUARD_MS}"#,
+        last_batches = last_batches(),
         name = changing_modules::name_in_this_database!("t.module"),
         probe = changing_modules::probe("SELECT handle FROM @text"),
         why_not = changing_modules::why_not("t.handle"),
@@ -183,6 +201,15 @@ SET LOCK_TIMEOUT {LOCK_WAIT_AFTER_A_GUARD_MS}"#,
 /// One query for all of them, and one answer for each, in the same order. An error ends the whole question.
 /// The texts can hold customer data. The caller masks them before anything keeps them.
 pub async fn statement_texts<R: SqlServerSession>(reader: &mut R, wanted: &[WantedText]) -> Result<StatementTexts> {
+    let asked = distinct(wanted);
+    let mut remaining = MOST_QUERIES;
+    let read = ask(reader, &asked, &query(), &mut remaining).await?;
+    Ok(restore_order(wanted, &asked, read))
+}
+
+type Order<'a> = BTreeMap<&'a WantedText, usize>;
+
+fn distinct(wanted: &[WantedText]) -> Order<'_> {
     let mut asked = BTreeMap::new();
     for text in wanted {
         let next = asked.len();
@@ -190,11 +217,14 @@ pub async fn statement_texts<R: SqlServerSession>(reader: &mut R, wanted: &[Want
             asked.entry(text).or_insert(next);
         }
     }
-    let StatementTexts { texts, failed } =
-        if asked.is_empty() { StatementTexts::default() } else { ask(reader, &asked).await? };
+    asked
+}
+
+fn restore_order(wanted: &[WantedText], asked: &Order<'_>, read: StatementTexts) -> StatementTexts {
+    let StatementTexts { texts, failed } = read;
     let not_asked = StatementText::missing(PayloadUnavailable::NotCollected);
     let texts = wanted.iter().map(|text| asked.get(text).map_or(not_asked.clone(), |at| texts[*at].clone())).collect();
-    Ok(StatementTexts { texts, failed })
+    StatementTexts { texts, failed }
 }
 
 /// The parameter of the read, for a test that runs the statement alone.
@@ -203,14 +233,28 @@ pub fn selectors(wanted: &[WantedText]) -> String {
     format!("<texts>{}</texts>", wanted.iter().enumerate().map(|(at, text)| text.selector(at)).collect::<String>())
 }
 
-async fn ask<R: SqlServerSession>(reader: &mut R, asked: &BTreeMap<&WantedText, usize>) -> Result<StatementTexts> {
+async fn ask<R: SqlServerSession>(
+    reader: &mut R,
+    asked: &Order<'_>,
+    sql: &str,
+    remaining: &mut u32,
+) -> Result<StatementTexts> {
+    if asked.is_empty() {
+        return Ok(StatementTexts::default());
+    }
     let selectors = asked.iter().map(|(text, ordinal)| text.selector(*ordinal)).collect::<String>();
     let parameters = vec![SqlParameter::Text(format!("<texts>{selectors}</texts>"))];
-    let mut result = reader.query(&query(), parameters.clone(), asked.len()).await.map_err(ReadError::into_error);
-    // Somebody began to change a module after the read had asked about it. The second try sees that.
-    if result.as_ref().is_err_and(is_lock_timeout) {
-        result = reader.query(&query(), parameters, asked.len()).await.map_err(ReadError::into_error);
-    }
+    let result = loop {
+        if *remaining == 0 {
+            break Err(culprit_protocol::CollectionStop::QueryLimit.error());
+        }
+        *remaining -= 1;
+        let result = reader.query(sql, parameters.clone(), asked.len()).await.map_err(ReadError::into_error);
+        // A module may have begun changing between its lock check and SQL lookup.
+        if *remaining == 0 || !result.as_ref().is_err_and(is_lock_timeout) {
+            break result;
+        }
+    };
     let rows = match result {
         Ok(rows) => rows,
         Err(error) => {

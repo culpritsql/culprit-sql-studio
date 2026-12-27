@@ -1,6 +1,6 @@
 use super::*;
 use crate::resources::test_support::{FakeRead, replace};
-use crate::value::Val;
+use crate::value::{Rec, Val};
 use culprit_mssql_knowledge::activity::reads::held::fixture::details;
 use culprit_mssql_knowledge::activity::reads::held::worker_starvation::fixture::{
     CHECKED_BEFORE, SERVER, TASKS, TEXTS, batch, context_from_owner, replies, row,
@@ -17,8 +17,8 @@ fn bounded_budget(requested: &CollectionBudget) -> CollectionBudget {
     bounded("mssql.worker-starvation", requested)
 }
 
-fn answering(server: Server) -> ScriptedSession {
-    let results = batch(&server.reports(&row(server.edition()))).to_vec();
+fn answering(server: Server, task: &Rec) -> ScriptedSession {
+    let results = batch(&server.reports(task)).to_vec();
     let texts = vec![details(0, "SELECT value FROM dbo.orders WHERE id=42")];
     server.answering(vec![(&["sys.dm_exec_sql_text("], texts)]).with_batch("sys.dm_os_workers", results)
 }
@@ -26,8 +26,14 @@ fn answering(server: Server) -> ScriptedSession {
 pub(super) async fn script(read: &CaptureRead, server: Server) -> Vec<Captured> {
     let sources = |read: &WorkerStarvationRead| vec![read.coverage().source];
     let mut captures = Vec::new();
+    let client = row(server.edition());
+    let module = replace(&client, &[("sql_handle", super::server::procedure())]);
     for shared in [false, true] {
-        captures.push(capture(read, scope(server.edition(), shared, true).await, answering(server), sources).await);
+        for task in [&client, &module] {
+            captures.push(
+                capture(read, scope(server.edition(), shared, true).await, answering(server, task), sources).await,
+            );
+        }
     }
     captures
 }
@@ -69,7 +75,7 @@ async fn azure_answers_with_version_12_and_an_installed_server_needs_13() {
             budget: bounded_budget(&CollectionBudget::upper_limits()),
             identity: IdentityDetail::Endpoint,
         };
-        let reader = ActivityReader::new(answering(server), options, HOST.into(), PORT);
+        let reader = ActivityReader::new(answering(server, &row(server.edition())), options, HOST.into(), PORT);
         let mut source = WorkerReader::new(reader, WorkerReadScope::Local(expected));
         let observed = source.observe().await;
         let asked = source.capture.session().sent.iter().any(|statement| statement.contains("sys.dm_os_workers"));

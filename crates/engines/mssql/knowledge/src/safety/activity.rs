@@ -57,6 +57,7 @@ pub(crate) fn blocking(admission: Admission) -> Vec<String> {
         crate::resources::reads::sql::DATABASE.latest(),
         crate::resources::instance::pressure::instance_pressure_sql(),
         participants::participants_sql(),
+        statement_texts::client_query(),
         statement_texts::query(),
     ]);
     statements
@@ -145,6 +146,7 @@ pub(crate) fn task_space() -> Vec<String> {
 
 pub(crate) fn worker_starvation() -> Vec<String> {
     let mut statements = projections(workers::answer);
+    statements.push(statement_texts::client_query());
     statements.push(statement_texts::query());
     statements
 }

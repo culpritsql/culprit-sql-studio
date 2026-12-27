@@ -35,7 +35,7 @@ use crate::session::{ReadError, SqlServerSession};
 use crate::sql_parameter::SqlParameter;
 
 use crate::activity::MssqlActivityPoint;
-use crate::statement_texts::{StatementText, WantedText, statement_texts};
+use crate::statement_texts::{StatementText, StatementTexts, WantedText, statement_texts};
 use culprit_model::coverage::{QueryMemoryGap, UnreadCount};
 use culprit_model::plan::{DefinitionPayload, PayloadUnavailable};
 use culprit_model::{ActivityKey, Error, ErrorCode, Result, SourceFailure, StateSourceCoverage};
@@ -479,7 +479,7 @@ impl<R: SqlServerSession> ActivityReader<R> {
         max_sql_bytes: u32,
     ) -> Result<ActivityDetailStatus> {
         let targets = self.wanted_texts(frame, selected, previous_batches, max_sql_bytes)?;
-        if targets.is_empty() {
+        if targets.wanted.is_empty() {
             return Ok(ActivityDetailStatus::NotNeeded);
         }
         let connection = self.connection_generation();
@@ -506,17 +506,9 @@ impl<R: SqlServerSession> ActivityReader<R> {
         self.take_texts(frame, targets).await
     }
 
-    async fn take_texts(
-        &mut self,
-        frame: &mut ActivityFrame,
-        targets: Vec<(usize, WantedText)>,
-    ) -> Result<Option<MissingReason>> {
-        let (rows, wanted): (Vec<_>, Vec<_>) = targets.into_iter().unzip();
-        let read = statement_texts(&mut self.io, &wanted).await?;
-        for (index, answer) in rows.into_iter().zip(read.texts) {
-            frame.records[index].take_text(answer);
-        }
-        Ok(read.failed)
+    async fn take_texts(&mut self, frame: &mut ActivityFrame, targets: RowTexts) -> Result<Option<MissingReason>> {
+        let read = statement_texts(&mut self.io, &targets.wanted).await?;
+        Ok(targets.attach(frame, read))
     }
 
     /// The texts that these rows need, each with the position of its row.
@@ -526,7 +518,7 @@ impl<R: SqlServerSession> ActivityReader<R> {
         selected: &BTreeSet<ActivityKey>,
         previous_batches: bool,
         max_sql_bytes: u32,
-    ) -> Result<Vec<(usize, WantedText)>> {
+    ) -> Result<RowTexts> {
         let needs_a_text = |record: &ActivityRecord| {
             selected.contains(&record.facts.key)
                 && (record.current_locator.is_some() || previous_batches && record.previous_locator.is_some())
@@ -536,7 +528,23 @@ impl<R: SqlServerSession> ActivityReader<R> {
         let cap = share.saturating_sub(DETAIL_METADATA_ALLOWANCE) / 3;
         let cap = cap.min(max_sql_bytes).min(self.options.budget.max_sql_bytes);
         let wanted = targets.into_iter().map(|(index, record)| Some((index, record.wanted_text(cap)?)));
-        wanted.collect::<Option<Vec<_>>>().ok_or_else(invalid_data)
+        let (rows, wanted) = wanted.collect::<Option<Vec<_>>>().ok_or_else(invalid_data)?.into_iter().unzip();
+        Ok(RowTexts { rows, wanted })
+    }
+}
+
+/// Each selected row keeps its original position even when a caller adds recorded participants.
+struct RowTexts {
+    rows: Vec<usize>,
+    wanted: Vec<WantedText>,
+}
+
+impl RowTexts {
+    fn attach(self, frame: &mut ActivityFrame, read: StatementTexts) -> Option<MissingReason> {
+        for (index, answer) in self.rows.into_iter().zip(read.texts) {
+            frame.records[index].take_text(answer);
+        }
+        read.failed
     }
 }
 

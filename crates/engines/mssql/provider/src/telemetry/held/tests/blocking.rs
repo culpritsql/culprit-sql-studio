@@ -186,11 +186,20 @@ async fn incomplete_final_native_proof_and_unconfirmed_shutdown_never_publish_a_
     assert_eq!(capture.close().await, SourceShutdown::Unconfirmed);
 }
 
+/// The second participant runs a module. Its two endpoint checks must name the same handle.
+fn locks() -> Vec<Rec> {
+    use culprit_mssql_knowledge::activity::reads::held::blocking::metadata_locks::fixture::{endpoint, entries};
+    let mut list = endpoint(entries());
+    list[2] = replace(&list[2], &[("checked_sql_handle", super::server::procedure())]);
+    list
+}
+
 /// What the server says about a request that waits for a schema lock whose owner waits too, which is when the locks
 /// themselves are read.
 pub(super) fn answers(server: Server) -> Vec<Answer> {
     let member = [("replica_id", Val::Text("91487244-730d-4b83-8e49-d482241c7288".into()))];
-    let sessions = culprit_mssql_knowledge::activity::reads::held::blocking::metadata_locks::fixture::actors();
+    let mut sessions = culprit_mssql_knowledge::activity::reads::held::blocking::metadata_locks::fixture::actors();
+    sessions[1] = replace(&sessions[1], &[("sql_handle", super::server::procedure())]);
     let sessions = sessions.iter().map(|row| server.reports(&replace(row, &member))).collect::<Vec<_>>();
     vec![
         (
@@ -201,12 +210,7 @@ pub(super) fn answers(server: Server) -> Vec<Answer> {
             &["sys.dm_db_resource_stats"],
             vec![culprit_mssql_knowledge::query_store::reads::history::fixture::pressure()],
         ),
-        (
-            &["@locks table"],
-            culprit_mssql_knowledge::activity::reads::held::blocking::metadata_locks::fixture::endpoint(
-                culprit_mssql_knowledge::activity::reads::held::blocking::metadata_locks::fixture::entries(),
-            ),
-        ),
+        (&["@locks table"], locks()),
         (&["sys.dm_exec_sql_text("], vec![details(1, "SELECT id FROM dbo.orders")]),
         (&["sys.dm_exec_sessions", "@targets xml"], vec![participant(position(&sessions, "42"), &sessions[0])]),
         (&["sys.dm_exec_sessions"], sessions),
@@ -222,10 +226,9 @@ pub(super) async fn question(server: Server) -> BlockingRequest {
 
 pub(super) async fn script(read: &CaptureRead, server: Server) -> Captured {
     let sources = |read: &BlockingRead| vec![read.frame.snapshot.coverage.source.clone()];
-    use culprit_mssql_knowledge::activity::reads::held::blocking::metadata_locks::fixture::{endpoint, entries};
     let mut session = server.answering(answers(server));
     if matches!(server, Server::Boxed(_)) {
-        session = session.with_batch("@locks table", server.with_instance_proof(endpoint(entries())));
+        session = session.with_batch("@locks table", server.with_instance_proof(locks()));
     }
     capture(read, question(server).await, session, sources).await
 }

@@ -273,3 +273,55 @@ fn the_read_asks_for_no_memory() {
     }
     assert!(sql.contains("OPTION(MAXDOP 1,LOOP JOIN);\nSET LOCK_TIMEOUT"));
 }
+
+#[tokio::test]
+async fn client_sql_precedes_module_details_and_survives_their_refusal() {
+    let waiting = statement(BATCH, 0, -1);
+    let module = statement(MODULE, 4, 22);
+    let wanted = [waiting.clone(), module, waiting];
+    let mut reader = FakeRead::new(vec![
+        Ok(vec![text(0, "UPDATE t SET id=2"), row(1, Some("not-collected"), None, None, None)]),
+        Err(refusal(ErrorCode::PermissionDenied, 300)),
+    ]);
+    let answer = participant_texts(&mut reader, &wanted).await.unwrap();
+    assert_eq!(answer.texts[0].text.as_deref(), Ok("UPDATE t SET id=2"));
+    assert_eq!(answer.texts[0], answer.texts[2]);
+    assert_eq!(answer.texts[1].text, Err(PayloadUnavailable::Restricted));
+    assert_eq!(answer.failed, Some(MissingReason::Refused { code: ErrorCode::PermissionDenied }));
+    assert_eq!(reader.queries(), MOST_QUERIES);
+    let client = &reader.calls[0].sql;
+    assert!(client.contains(
+        "sys.dm_exec_sql_text(CASE WHEN t.largest>0 AND t.handle NOT LIKE '03%' THEN CONVERT(varbinary(64),t.handle,2) END)"
+    ));
+    for optional in ["sys.objects", "sys.schemas", "OBJECT_NAME(", "sys.dm_tran_locks", "sys.dm_exec_query_plan"] {
+        assert!(!client.contains(optional), "{optional}");
+    }
+    let SqlParameter::Text(selectors) = &reader.calls[1].parameters[0] else { panic!("text selectors") };
+    assert!(selectors.contains(MODULE) && !selectors.contains(BATCH));
+}
+
+#[tokio::test]
+async fn a_module_may_use_only_the_attempt_left_by_the_client_read() {
+    let wanted = [statement(BATCH, 0, -1), statement(MODULE, 2, 20)];
+    let mut reader = FakeRead::new(vec![Ok(vec![text(0, "SELECT 1")]), Err(refusal(ErrorCode::Timeout, 1222))]);
+    let read = participant_texts(&mut reader, &wanted).await.unwrap();
+    assert_eq!(reader.queries(), MOST_QUERIES);
+    assert_eq!(read.texts[0].text.as_deref(), Ok("SELECT 1"));
+    assert!(read.texts[1].text.is_err());
+    assert!(read.failed.is_some());
+}
+
+#[tokio::test]
+async fn a_later_idle_module_must_still_match_the_observed_batch() {
+    let wanted = [last_batch("2026-12-25T15:21:45.39").unwrap()];
+    for (after, expected) in [(MODULE, Ok("SELECT 1")), ("03000500FEA3B20E", Err(PayloadUnavailable::Missing))] {
+        let mut reader = FakeRead::new(vec![
+            Ok(vec![last(0, Some("not-collected"), None, Some(MODULE))]),
+            Ok(vec![last(0, None, Some("SELECT 1"), Some(after))]),
+        ]);
+        let answer = participant_texts(&mut reader, &wanted).await.unwrap();
+        assert_eq!(answer.texts[0].text.as_deref(), expected.as_ref().copied());
+        assert_eq!(answer.texts[0].code, mssql_text_identity(MODULE, 5));
+        assert_eq!(reader.queries(), MOST_QUERIES);
+    }
+}

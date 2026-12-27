@@ -1,9 +1,9 @@
 //! The texts of what the poll had seen, read by the handles it had recorded.
 //!
 //! A session runs its next statement while somebody looks at it. The handle still stands for the one that the poll saw.
-use super::super::{ActivityFrame, ActivityReader, ActivityRecord, RequestLocator, SqlServerSession};
+use super::super::{ActivityFrame, ActivityReader, ActivityRecord, RequestLocator, RowTexts, SqlServerSession};
 use crate::request_work::{asked_texts::AskedTexts, mssql_module, mssql_request_code};
-use crate::statement_texts::{StatementText, WantedText, statement_texts};
+use crate::statement_texts::{StatementText, StatementTexts, WantedText, participant_texts, statement_texts};
 use culprit_model::plan::{DefinitionPayload, PayloadUnavailable};
 use culprit_model::{ActivityKey, NativeIdentity, Result};
 use culprit_protocol::CollectionStop;
@@ -136,7 +136,9 @@ impl<R: SqlServerSession> ActivityReader<R> {
         shown: &BTreeSet<ActivityKey>,
         recorded: &[RecordedWork],
     ) -> Result<(Vec<ChainAnswer>, Option<MissingReason>)> {
-        let (answers, failed) = self.read_every_text(frame, shown, recorded).await?;
+        let targets = self.chain_texts(frame, shown, recorded)?;
+        let read = participant_texts(&mut self.io, &targets.rows.wanted).await?;
+        let (answers, failed) = targets.attach(frame, read);
         let needed = answers.into_iter().filter(|(work, _)| !frame.records.iter().any(|row| work.is_shown_by(row)));
         Ok((needed.map(|(_, answer)| answer).collect(), failed))
     }
@@ -150,7 +152,9 @@ impl<R: SqlServerSession> ActivityReader<R> {
         ran: Option<&[RecordedWork]>,
     ) -> Result<Option<AskedTexts>> {
         let connection = self.connection_generation();
-        let (answers, failed) = self.read_every_text(frame, shown, ran.unwrap_or_default()).await?;
+        let targets = self.chain_texts(frame, shown, ran.unwrap_or_default())?;
+        let read = statement_texts(&mut self.io, &targets.rows.wanted).await?;
+        let (answers, failed) = targets.attach(frame, read);
         // The rest of the question and the last look at the server need the same session.
         if failed == Some(MissingReason::NotInTime) && !self.still_holds(connection) {
             return Err(CollectionStop::TimedOut.error());
@@ -159,23 +163,15 @@ impl<R: SqlServerSession> ActivityReader<R> {
         Ok(ran.map(|_| AskedTexts::new(answers, failed)))
     }
 
-    /// The same with an answer for everything that the poll had recorded. It's one query, and none if there is nothing to
-    /// ask for.
-    async fn read_every_text<'r>(
-        &mut self,
-        frame: &mut ActivityFrame,
+    fn chain_texts<'r>(
+        &self,
+        frame: &ActivityFrame,
         shown: &BTreeSet<ActivityKey>,
         recorded: &'r [RecordedWork],
-    ) -> Result<(Vec<(&'r RecordedWork, ChainAnswer)>, Option<MissingReason>)> {
-        let of_rows = self.wanted_texts(frame, shown, false, self.options.budget.max_sql_bytes)?;
-        let (rows, mut wanted): (Vec<_>, Vec<_>) = of_rows.into_iter().unzip();
-        let asked = ask_for(recorded, &mut wanted);
-        let read = statement_texts(&mut self.io, &wanted).await?;
-        for (&row, text) in rows.iter().zip(&read.texts) {
-            frame.records[row].take_text(text.clone());
-        }
-        let answers = asked.into_iter().map(|(work, at)| (work, work.answered(read.texts[at].clone())));
-        Ok((answers.collect(), read.failed))
+    ) -> Result<ChainTexts<'r>> {
+        let mut rows = self.wanted_texts(frame, shown, false, self.options.budget.max_sql_bytes)?;
+        let asked = ask_for(recorded, &mut rows.wanted);
+        Ok(ChainTexts { rows, asked })
     }
 
     /// The same for a question that has no rows of its own. It is the last thing that the question asks, so whatever goes
@@ -189,6 +185,22 @@ impl<R: SqlServerSession> ActivityReader<R> {
         let read = statement_texts(&mut self.io, &wanted).await?;
         let answers = asked.into_iter().map(|(work, at)| work.answered(read.texts[at].clone()));
         Ok((answers.collect(), read.failed))
+    }
+}
+
+struct ChainTexts<'r> {
+    rows: RowTexts,
+    asked: Vec<(&'r RecordedWork, usize)>,
+}
+
+impl<'r> ChainTexts<'r> {
+    fn attach(
+        self,
+        frame: &mut ActivityFrame,
+        read: StatementTexts,
+    ) -> (Vec<(&'r RecordedWork, ChainAnswer)>, Option<MissingReason>) {
+        let answers = self.asked.into_iter().map(|(work, at)| (work, work.answered(read.texts[at].clone()))).collect();
+        (answers, self.rows.attach(frame, read))
     }
 }
 

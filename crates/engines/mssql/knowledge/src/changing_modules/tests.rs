@@ -16,15 +16,16 @@ const WAITING: [&str; 8] = [
 ];
 
 /// The guard itself, and the reads behind it.
-const GUARDED: [(&str, usize); 8] = [
+const GUARDED: [(&str, usize); 9] = [
     ("changing_modules.rs", 4),
     ("statement_texts.rs", 1),
     ("plan_cache/reads/cache_entry_memory/sql.rs", 1),
     ("request_work/progress/reads/sql.rs", 1),
     // Only names of other databases.
     ("deadlock_history/reads.rs", 2),
-    // It asks only for handles that aren't those of a module.
+    // Both exclude module handles from dm_exec_sql_text. The module lookup itself stays behind the guard.
     ("request_work/lock_proof/sql.rs", 2),
+    ("statement_texts/participants.rs", 1),
     // Commands that the answer shows to a person. Culprit doesn't send them.
     ("request_work/identity.rs", 1),
     ("activity/reads/held/blocking/locked_objects.rs", 2),

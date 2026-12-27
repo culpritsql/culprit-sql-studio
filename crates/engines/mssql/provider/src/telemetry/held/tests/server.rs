@@ -149,6 +149,11 @@ impl Server {
 /// Only the question which objects there are begins like this.
 const WHICH_OBJECTS: &str = "SELECT TOP (@P1) DB_ID() AS database_id,o.object_id FROM sys.objects o";
 
+/// A procedure in the scripted database. The handle includes its native database and object numbers.
+pub(super) fn procedure() -> Val {
+    Val::Text(format!("03000500E1A3B20E{}", "00".repeat(56)))
+}
+
 pub(in crate::telemetry) type Answer = (&'static [&'static str], Vec<Rec>);
 
 pub(in crate::telemetry) struct ScriptedSession {

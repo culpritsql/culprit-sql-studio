@@ -85,7 +85,9 @@ impl<R: SqlServerSession> ActivityReader<R> {
             .collect::<BTreeSet<_>>();
         // The source and requests have been checked. If the optional text cannot be read,
         // retain the workers and say why each statement is unavailable.
-        self.enrich_last(&mut population.frame, &selected, self.options.budget.max_sql_bytes).await?;
+        let targets = self.wanted_texts(&population.frame, &selected, false, self.options.budget.max_sql_bytes)?;
+        let read = crate::statement_texts::participant_texts(&mut self.io, &targets.wanted).await?;
+        targets.attach(&mut population.frame, read);
         let requests = checked_requests(population.frame, &before, &after);
         let worker_scope = match &context.target {
             CollectionTarget::Shared(shared) => shared.clone(),
