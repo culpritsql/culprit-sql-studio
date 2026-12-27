@@ -50,6 +50,7 @@ mod short_waits;
 mod simulated_day;
 #[cfg(all(feature = "mssql", debug_assertions))]
 mod slow_history;
+#[cfg(all(feature = "mssql", debug_assertions))]
 mod slow_preparation;
 mod stopped_catalogs;
 mod troubled_pool;
