@@ -593,9 +593,17 @@ mod mysql_progress_peer {
             let (&command, args) = payload.split_first().unwrap();
             match command {
                 1 => break,
-                3 => query(&mut socket, std::str::from_utf8(args).unwrap(), false).await,
+                3 => {
+                    let sql = std::str::from_utf8(args).unwrap();
+                    query(&mut socket, sql, false).await;
+                    sent |= sql.contains("EXPLAIN FORMAT=JSON FOR CONNECTION 7");
+                }
                 0x16 => {
                     let sql = std::str::from_utf8(args).unwrap();
+                    assert!(
+                        !sql.contains("FOR CONNECTION"),
+                        "MySQL can't prepare a question about another session: {sql}"
+                    );
                     prepare(&mut socket, next, sql.bytes().filter(|byte| *byte == b'?').count()).await;
                     prepared.insert(next, sql.to_owned());
                     next += 1;
@@ -604,7 +612,6 @@ mod mysql_progress_peer {
                     let id = u32::from_le_bytes(args[..4].try_into().unwrap());
                     let sql = &prepared[&id];
                     query(&mut socket, sql, true).await;
-                    sent |= sql.contains("EXPLAIN FORMAT=JSON FOR CONNECTION 7");
                 }
                 0x19 => (),
                 _ => panic!("unexpected MySQL command {command:#x}"),
