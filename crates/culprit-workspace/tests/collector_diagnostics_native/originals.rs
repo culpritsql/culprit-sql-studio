@@ -51,7 +51,8 @@ fn observe(
 ) -> DiagnosticObservationUpdate {
     observe_knowing(source, rows, previous, &std::collections::BTreeMap::new(), id)
 }
-/// `known` has the last incident of each recorded trouble, as the collector's queue and the archive have it.
+/// `known` has the last incident of each recorded trouble, as the collector's queue and the archive have it. The collector
+/// leaves out those that its checkpoint still has.
 fn observe_knowing(
     source: &CollectionDescription,
     rows: &[TelemetryRecord],
@@ -84,7 +85,9 @@ fn observe_knowing(
         source_scope_id: source.captured_range().unwrap().scope_id,
     };
     let read = DiagnosticOriginalEvidence::new(source, &parent, &original).unwrap();
-    let known: Vec<_> = read.group_keys().unwrap().iter().filter_map(|key| known.get(key)).cloned().collect();
+    let is_kept = |id: &str| previous.is_some_and(|checkpoint| checkpoint.episodes.iter().any(|kept| kept.id == id));
+    let known = read.group_keys().unwrap().into_iter().filter_map(|key| known.get(&key));
+    let known: Vec<_> = known.filter(|episode| !is_kept(&episode.id)).cloned().collect();
     observe_diagnostic_original(source, &parent, &original, previous, &known, "2020-01-01T12:01:00Z").unwrap()
 }
 fn source_at(source: &mut CollectionDescription, second: u32) {
