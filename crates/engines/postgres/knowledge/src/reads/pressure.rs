@@ -177,7 +177,7 @@ mod tests {
 
         // Somebody reset a single table a day ago. The database counts since it was set up, ten days before that.
         let set_up = recorded(|_| {}, Some(("2019-12-22T00:00:00Z", CounterStart::ServerSetUp)));
-        assert_eq!(total(&set_up, "commits"), Some(1.0 / 86_400.0));
+        assert_eq!(total(&set_up, "commits"), Some(10.0 / (11.0 * 86_400.0)));
         assert_eq!(set_up.native.connection_outcomes.unwrap().reset(), None, "nobody may divide by that reset");
 
         for unknown in
