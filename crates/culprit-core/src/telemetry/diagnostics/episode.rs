@@ -302,8 +302,8 @@ where
         matches!(self.signal, DiagnosticSignal::Activity { condition: ActivityCondition::LongRunning, .. })
     }
 
-    fn asks_about_those_involved(&self) -> bool {
-        self.signal.asks_about_those_involved()
+    fn is_lock_wait(&self) -> bool {
+        matches!(self.signal, DiagnosticSignal::LockWait { .. })
     }
 
     fn has_seen(&self, request: &ActivityRequestFocus) -> bool {

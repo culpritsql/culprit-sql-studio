@@ -70,6 +70,12 @@ impl<Report> FocusResult<Report> {
         Self::new(DiagnosticAnalysisStatus::Recorded, None, None).with_answer(answer)
     }
 
+    /// A fast read preserved statements while the lock question is still open. It tried no
+    /// further context, so it cannot say that the chain has ended or any detail was refused.
+    pub fn awaiting_context(answer: NewAnswer) -> Self {
+        Self::new(DiagnosticAnalysisStatus::Partial, None, None).with_answer(answer)
+    }
+
     pub fn partial(report: Option<Report>, issue: DiagnosticAnalysisIssue) -> Self {
         Self::new(DiagnosticAnalysisStatus::Partial, Some(issue), report)
     }
