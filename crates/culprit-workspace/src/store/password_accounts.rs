@@ -1,11 +1,9 @@
 //! Account issuance and retirement are authenticated independently of the editable declaration.
 use super::{Store, io_error, validate_name};
+use crate::redaction_ingress::HmacSha256Key;
 use culprit_model::error::{Error, Result};
 use culprit_protocol::connection::ConnectionSpec;
-use ring::{
-    hmac,
-    rand::{SecureRandom, SystemRandom},
-};
+use ring::rand::{SecureRandom, SystemRandom};
 use serde::{Deserialize, Deserializer, Serialize};
 use std::{collections::BTreeMap, fs, io::Read};
 
@@ -57,12 +55,10 @@ impl PasswordAccounts {
             if !valid_account(account)
                 || validate_name(&issuance.saved_id).is_err()
                 || !culprit_model::valid_digest(&issuance.destination)
-                || hmac::verify(
-                    &key,
-                    &accounts.payload(account, &issuance.saved_id, &issuance.destination, issuance.retired)?,
+                || !key.verify(
+                    &[&accounts.payload(account, &issuance.saved_id, &issuance.destination, issuance.retired)?],
                     &proof,
                 )
-                .is_err()
             {
                 return Err(store.disputed_id());
             }
@@ -76,7 +72,7 @@ impl PasswordAccounts {
         }
         self.workspace = workspace(store)?;
         let key = authority(store, true)?;
-        let proof = hmac::sign(&key, &self.payload(&account, id, destination, false)?);
+        let proof = key.sign(&[&self.payload(&account, id, destination, false)?]);
         self.accounts.insert(
             account,
             Issuance {
@@ -122,7 +118,7 @@ impl PasswordAccounts {
         let Some(registered) = self.accounts.get(account) else { return Ok(false) };
         if !registered.retired {
             let payload = self.payload(account, &registered.saved_id, &registered.destination, true)?;
-            let proof = hmac::sign(&authority(store, false)?, &payload);
+            let proof = authority(store, false)?.sign(&[&payload]);
             let registered = self.accounts.get_mut(account).ok_or_else(|| store.disputed_id())?;
             registered.retired = true;
             registered.proof = hex(proof.as_ref());
@@ -164,7 +160,7 @@ fn read_bounded(file: fs::File, limit: u64, store: &Store) -> Result<zeroize::Ze
     Ok(bytes)
 }
 
-fn authority(store: &Store, allow_create: bool) -> Result<hmac::Key> {
+fn authority(store: &Store, allow_create: bool) -> Result<HmacSha256Key> {
     let path = store.file.with_extension("credential-key");
     let bytes = match crate::private_fs::open_private_regular(&path) {
         Ok(file) => read_bounded(file, KEY_BYTES as u64, store)?,
@@ -179,7 +175,7 @@ fn authority(store: &Store, allow_create: bool) -> Result<hmac::Key> {
     if bytes.len() != KEY_BYTES {
         return Err(store.disputed_id());
     }
-    Ok(hmac::Key::new(hmac::HMAC_SHA256, &bytes))
+    Ok(HmacSha256Key::new(&bytes))
 }
 
 fn workspace(store: &Store) -> Result<String> {
@@ -238,4 +234,55 @@ fn valid_account(account: &str) -> bool {
     account
         .strip_prefix("password-conn-")
         .is_some_and(|id| id.len() == 32 && id.bytes().all(|byte| byte.is_ascii_digit() || matches!(byte, b'a'..=b'f')))
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn zeroizing_hmac_matches_ring_hmac_sha256_and_rfc4231_for_saved_credential_proofs() {
+        assert!(
+            std::mem::needs_drop::<HmacSha256Key>(),
+            "password_accounts authority must hold zeroizing key pads instead of non-Drop ring::hmac::Key"
+        );
+
+        // RFC 4231 Test Case 2 ("Jefe") & Test Case 6 (>64-byte 131-byte key), plus 32-byte KEY_BYTES and 64-byte block key.
+        let rfc4231_tc2 = hex(HmacSha256Key::new(b"Jefe").sign(&[b"what do ya want for nothing?"]).as_ref());
+        assert_eq!(rfc4231_tc2, "5bdcc146bf60754e6a042426089575c75a003f089d2739839dec58b964ec3843");
+
+        let rfc4231_tc6 = hex(HmacSha256Key::new(&[0xaau8; 131])
+            .sign(&[b"Test Using Larger Than Block-Size Key - Hash Key First"])
+            .as_ref());
+        assert_eq!(rfc4231_tc6, "60e431591ee0b67f0d8a26aacbf5b77f8e0bc6213728c5140546040f0ee37f54");
+
+        let accounts = PasswordAccounts { workspace: "0123456789abcdef".repeat(4), ..Default::default() };
+        let payload = accounts
+            .payload(
+                "password-conn-0123456789abcdef0123456789abcdef",
+                "orders-prod",
+                &"fedcba9876543210".repeat(4),
+                false,
+            )
+            .unwrap();
+
+        for key_bytes in
+            [b"".as_slice(), b"short-16-byte-ky".as_slice(), &[0x5au8; KEY_BYTES], &[0x3cu8; 64], &[0xa5u8; 131]]
+        {
+            let zeroizing_key = HmacSha256Key::new(key_bytes);
+            let ring_key = ring::hmac::Key::new(ring::hmac::HMAC_SHA256, key_bytes);
+            let expected = ring::hmac::sign(&ring_key, &payload);
+            let actual = zeroizing_key.sign(&[&payload]);
+            assert_eq!(actual.as_ref(), expected.as_ref(), "bit-for-bit equivalence for key len {}", key_bytes.len());
+            assert!(zeroizing_key.verify(&[&payload], expected.as_ref()));
+
+            for flip_idx in [0, 15, 31] {
+                let mut tampered = decode_proof(&hex(expected.as_ref())).unwrap();
+                tampered[flip_idx] ^= 0x01;
+                assert!(!zeroizing_key.verify(&[&payload], &tampered));
+            }
+            assert!(!zeroizing_key.verify(&[&payload], &[]));
+            assert!(!zeroizing_key.verify(&[&payload], &expected.as_ref()[..31]));
+        }
+    }
 }

@@ -42,7 +42,7 @@ export function unavailablePageServerReads(): PageServerReadReport {
 }
 
 export function pageServerReadHealthReport(view: PageServerReadReport | null = pageServerReadReport()): Report {
-  return healthReportFixture({ snapshot: { id: "page-server-presentation", server: { engine: "postgres" }, pressure: null,
+  return healthReportFixture({ snapshot: { id: "page-server-presentation", server: { engine: "mssql" }, pressure: null,
     sources: view ? [] : [{ source: "query_store", state: "unavailable", reason: { text: t("view.page_server_reads.invalid"), source: { kind: "catalog", key: "view.page_server_reads.invalid", arguments: {} } } }],
     resources: [] },
     sections: view ? [nativeSection({ kind: "page_server_reads", body: view })] : [] });

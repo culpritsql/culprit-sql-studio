@@ -2,18 +2,18 @@
 
 use std::ops::Range;
 
+#[cfg(not(culprit_browser_catalog))]
 use serde::{Deserialize, Serialize};
+#[cfg(not(culprit_browser_catalog))]
 use ts_rs::TS;
 
+use crate::dialect::{GrammarProfile, ImplicitStatementBoundary, ReadSafetyProfile};
 use crate::sql::lexer::{Token, lex_with_spans, readings_for_grammar};
-use crate::{
-    Error, ErrorCode, ErrorDetail, Result,
-    dialect::{GrammarProfile, ReadSafetyProfile},
-    error_detail::StatementProblem,
-    t,
-};
+#[cfg(not(culprit_browser_catalog))]
+use crate::{Error, ErrorCode, ErrorDetail, Result, error_detail::StatementProblem, t};
 
 /// What a statement does, for the question asked before it changes data on production.
+#[cfg(not(culprit_browser_catalog))]
 #[derive(Serialize, Deserialize, TS, Clone, Debug, PartialEq, Eq)]
 pub struct StatementCheck {
     /// One statement that only reads: it runs without asking, inside a read-only transaction where the engine has one.
@@ -29,6 +29,7 @@ pub struct StatementCheck {
     pub problem_kind: Option<StatementProblem>,
 }
 
+#[cfg(not(culprit_browser_catalog))]
 impl StatementCheck {
     /// Whether the statement's leading verb has a read-shaped query/inspection form (`SELECT`, `WITH`, `TABLE`,
     /// `VALUES`, `SHOW`, `EXPLAIN`), independently of whether it also passed `reads_only` validation.
@@ -37,20 +38,28 @@ impl StatementCheck {
     }
 }
 
+#[cfg(not(culprit_browser_catalog))]
 fn too_many() -> Error {
     Error::invalid(t!("core.sql.several_statements"))
         .with_hint(t!("core.sql.several_statements_hint"))
         .with_detail(ErrorDetail::Statement(StatementProblem::Multiple))
 }
 
-pub fn single_statement_for_grammar<'a>(text: &'a str, grammar: &GrammarProfile) -> Result<&'a str> {
+fn single_statement_slice_for_grammar<'a, E>(
+    text: &'a str,
+    grammar: &GrammarProfile,
+    on_lex: impl Fn(crate::error_detail::LexError) -> E,
+    on_multiple: impl Fn() -> E,
+    on_empty: impl FnOnce() -> E,
+    on_second: impl FnOnce(&ImplicitStatementBoundary, &'a str) -> E,
+) -> std::result::Result<&'a str, E> {
     let mut cut: Option<usize> = None;
-    for (n, tokens) in readings_for_grammar(text, grammar)?.into_iter().enumerate() {
+    for (n, tokens) in readings_for_grammar(text, grammar).map_err(&on_lex)?.into_iter().enumerate() {
         let first_semicolon = tokens.iter().position(|t| matches!(t, Token::Semicolon(_)));
         let end = match first_semicolon {
             Some(at) => {
                 if tokens[at + 1..].iter().any(|t| !matches!(t, Token::Semicolon(_))) {
-                    return Err(too_many());
+                    return Err(on_multiple());
                 }
                 let Token::Semicolon(offset) = tokens[at] else { unreachable!() };
                 offset
@@ -58,24 +67,34 @@ pub fn single_statement_for_grammar<'a>(text: &'a str, grammar: &GrammarProfile)
             None => text.len(),
         };
         if n > 0 && cut != Some(end) {
-            return Err(too_many());
+            return Err(on_multiple());
         }
         cut = Some(end);
     }
     let statement = text[..cut.unwrap_or(text.len())].trim();
-    let readings = readings_for_grammar(statement, grammar)?;
+    let readings = readings_for_grammar(statement, grammar).map_err(&on_lex)?;
     if statement.is_empty() || readings.iter().any(|tokens| tokens.is_empty()) {
-        return Err(
-            Error::invalid(t!("core.sql.no_statement")).with_detail(ErrorDetail::Statement(StatementProblem::Empty))
-        );
+        return Err(on_empty());
     }
     // T-SQL runs consecutive statements without a semicolon between them: `SELECT 1 COMMIT CREATE TABLE …` is three.
     if let Some(boundary) = &grammar.implicit_statement_boundary
         && let Some(word) = readings.iter().find_map(|tokens| (boundary.second_statement)(tokens))
     {
-        return Err(too_many().with_hint((boundary.error_hint)(word)));
+        return Err(on_second(boundary, word));
     }
     Ok(statement)
+}
+
+#[cfg(not(culprit_browser_catalog))]
+pub fn single_statement_for_grammar<'a>(text: &'a str, grammar: &GrammarProfile) -> Result<&'a str> {
+    single_statement_slice_for_grammar(
+        text,
+        grammar,
+        Error::from,
+        too_many,
+        || Error::invalid(t!("core.sql.no_statement")).with_detail(ErrorDetail::Statement(StatementProblem::Empty)),
+        |boundary, word| too_many().with_hint((boundary.error_hint)(word)),
+    )
 }
 
 /// Byte ranges of semicolon-delimited statements, separately for every modeled
@@ -130,21 +149,28 @@ pub fn reads_only_for_grammar(text: &str, engine: crate::Engine) -> bool {
     reads_only_for_profile(text, engine.spec())
 }
 
+/// Classify a read using an explicit grammar and read-safety policy without allocating error messages.
+pub fn reads_only_with_policy(text: &str, grammar: &GrammarProfile, policy: &ReadSafetyProfile) -> bool {
+    single_statement_slice_for_grammar(text, grammar, |_| (), || (), || (), |_, _| ())
+        .is_ok_and(|statement| statement_reads_only_for_grammar(statement, grammar, policy))
+}
+
 fn reads_only_for_profile(text: &str, profile: &crate::Profile) -> bool {
-    let grammar = profile.grammar();
-    single_statement_for_grammar(text, grammar)
-        .is_ok_and(|statement| statement_reads_only_for_grammar(statement, grammar, profile.read_safety()))
+    reads_only_with_policy(text, profile.grammar(), profile.read_safety())
 }
 
 /// Return the admitted read using the owner's grammar and read-safety facts.
+#[cfg(not(culprit_browser_catalog))]
 pub fn read_only_statement_for_grammar(text: &str, engine: crate::Engine) -> Result<&str> {
     read_only_statement_for_profile(text, engine.spec())
 }
 
+#[cfg(not(culprit_browser_catalog))]
 fn read_only_statement_for_profile<'a>(text: &'a str, profile: &crate::Profile) -> Result<&'a str> {
     read_only_statement_with_policy(text, profile.grammar(), profile.read_safety())
 }
 
+#[cfg(not(culprit_browser_catalog))]
 fn read_only_statement_with_policy<'a>(
     text: &'a str,
     grammar: &GrammarProfile,
@@ -193,8 +219,7 @@ fn statement_reads_only_for_grammar(statement: &str, grammar: &GrammarProfile, p
             let calls = matches!(tokens.get(at + 1), Some(Token::Punct('(')));
             let locking = word == "SHARE" && matches!(previous, Some("FOR") | Some("IN") | Some("KEY"));
             // NEXT VALUE FOR advances a sequence (SQL Server, MariaDB): a write a read-only transaction doesn't undo.
-            let sequence =
-                policy.deny_next_value_for && word == "VALUE" && previous == Some("NEXT");
+            let sequence = policy.deny_next_value_for && word == "VALUE" && previous == Some("NEXT");
             !(WRITES.contains(&word.as_str()) || locking || sequence || (calls && unsafe_call(word)))
         });
         // A quoted name can call a function too ("pg_terminate_backend"(…), [openquery](…), `get_lock`(…)). Compare its
@@ -221,10 +246,12 @@ fn statement_reads_only_for_grammar(statement: &str, grammar: &GrammarProfile, p
     })
 }
 
+#[cfg(not(culprit_browser_catalog))]
 pub fn check_for_grammar(text: &str, engine: crate::Engine) -> StatementCheck {
     check_for_profile(text, engine.spec())
 }
 
+#[cfg(not(culprit_browser_catalog))]
 fn check_for_profile(text: &str, profile: &crate::Profile) -> StatementCheck {
     let grammar = profile.grammar();
     let statement = match single_statement_for_grammar(text, grammar) {

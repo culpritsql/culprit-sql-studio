@@ -330,6 +330,56 @@ mod tests {
         assert_eq!(error.code, ErrorCode::InvalidInput);
         assert_eq!(error.message, "This connection is for mssql, not PostgreSQL");
     }
+
+    #[tokio::test]
+    async fn production_measurements_reject_mutations_and_locking_reads_before_connecting() {
+        use culprit_protocol::connection::{ConnectionEndpoint, ConnectionTransport};
+        use std::sync::atomic::{AtomicUsize, Ordering};
+
+        struct CountingRoute(AtomicUsize);
+        #[async_trait::async_trait]
+        impl ConnectionTransport for CountingRoute {
+            async fn endpoint(&self, _: &str, _: u16) -> Result<ConnectionEndpoint> {
+                self.0.fetch_add(1, Ordering::SeqCst);
+                Err(Error::new(ErrorCode::ConnectionFailed, "dialed"))
+            }
+        }
+
+        let route = Arc::new(CountingRoute(AtomicUsize::new(0)));
+        let provider = PostgresProvider::new(&ConnectionSpec {
+            engine: Some(culprit_postgres_portable::ID),
+            host: "db.example.test".into(),
+            environment: Environment::Production,
+            transport: Some(route.clone()),
+            ..Default::default()
+        })
+        .unwrap();
+
+        for statement in [
+            "UPDATE orders SET total = 0",
+            "DELETE FROM orders",
+            "SELECT * FROM orders FOR UPDATE",
+            "SELECT pg_advisory_lock(1)",
+            "SELECT set_config('work_mem', '64MB', false)",
+        ] {
+            let error = provider.explain(statement, ExplainMode::Analyze).await.unwrap_err();
+            assert_eq!(error.code, ErrorCode::PermissionDenied, "{statement}");
+            assert_eq!(error.message, t!("engine.execution.reads_only"), "{statement}");
+            assert_eq!(route.0.load(Ordering::SeqCst), 0, "dialed for `{statement}`");
+        }
+
+        assert_eq!(
+            provider.explain("SELECT 1", ExplainMode::Analyze).await.unwrap_err().code,
+            ErrorCode::ConnectionFailed
+        );
+        assert_eq!(route.0.swap(0, Ordering::SeqCst), 1);
+
+        assert_eq!(
+            provider.explain("UPDATE orders SET total = 0", ExplainMode::Estimated).await.unwrap_err().code,
+            ErrorCode::ConnectionFailed
+        );
+        assert_eq!(route.0.load(Ordering::SeqCst), 1);
+    }
 }
 
 /// Nonce-owned test actors only; this feature grants no source or policy authority.

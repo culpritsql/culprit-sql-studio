@@ -1,7 +1,6 @@
-import { ownSection } from "./health-report";
+import { healthReportFixture, ownSection } from "./health-report";
 import type { GaleraReport } from "../gen/GaleraReport";
 import { t } from "../lib/i18n";
-import { tableMemoryHealthReport } from "./table-memory";
 export function galeraReport(index = 0): GaleraReport {
   const member = { engine: "mysql" as const, kind: "instance" as const, namespace: { id: "mariadb-server-uid", qualifiers: {} }, native: { id: "private-native-instance", qualifiers: {} } };
   return { original: { context: { target: { scope: "shared", identity: member }, partition: { kind: "instance-local", member, epoch: "private-galera-process" },
@@ -21,7 +20,8 @@ export function galeraReport(index = 0): GaleraReport {
   };
 }
 export function galeraHealthReport(reports: GaleraReport[]) {
-  const report = tableMemoryHealthReport([]);
-  report.sections.push(ownSection({ engine: "mysql", report: { kind: "galera", body: reports } }));
-  return report;
+  return healthReportFixture({
+    sections: [ownSection({ engine: "mysql", report: { kind: "galera", body: reports } })],
+    snapshot: { id: "selected-galera-presentation", server: { engine: "mysql" }, pressure: null, resources: [], sources: [] },
+  });
 }

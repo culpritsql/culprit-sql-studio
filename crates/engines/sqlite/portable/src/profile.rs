@@ -430,6 +430,7 @@ pub static PLAN_POLICY: PlanPolicy = PlanPolicy {
     preserves_generated_index_name_case: false,
     requires_sharding_for_index_catalog: false,
     grammar: &GRAMMAR,
+    read_safety: &READ_SAFETY,
     system_databases: &[],
     products: PRODUCTS,
     read_unit: ReadUnit::Pages,

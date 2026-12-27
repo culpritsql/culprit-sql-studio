@@ -1,9 +1,6 @@
 //! PostgreSQL planner trust and recorded-statement ownership on the selected session.
 use culprit_pgwire::WireClient;
-use culprit_pgwire_host::{
-    BorrowedQuery,
-    trust::{CATALOG_PATH, on_catalog},
-};
+use culprit_pgwire_host::{BorrowedQuery, trust::on_catalog};
 use culprit_postgres_knowledge::family::session::elevated as elevated_read;
 pub(crate) use culprit_postgres_knowledge::family::session::foreign_code;
 

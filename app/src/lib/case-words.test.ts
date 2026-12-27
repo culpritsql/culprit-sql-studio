@@ -1,13 +1,55 @@
 import { expect, test } from "bun:test";
+import type { AnsweredStatementKind } from "../gen/AnsweredStatementKind";
+import type { CollectionStop } from "../gen/CollectionStop";
+import type { Confidence } from "../gen/Confidence";
+import type { DerivedClaimKind } from "../gen/DerivedClaimKind";
+import type { DerivedHistoryMatch } from "../gen/DerivedHistoryMatch";
+import type { DerivedInnerLock } from "../gen/DerivedInnerLock";
+import type { DerivedLockBasis } from "../gen/DerivedLockBasis";
+import type { DerivedObjectKind } from "../gen/DerivedObjectKind";
+import type { DerivedPartKind } from "../gen/DerivedPartKind";
+import type { DerivedPartProof } from "../gen/DerivedPartProof";
 import type { DerivedParticipant } from "../gen/DerivedParticipant";
+import type { DerivedParticipantRole } from "../gen/DerivedParticipantRole";
+import type { DerivedParticipantStatement } from "../gen/DerivedParticipantStatement";
+import type { DerivedSessionState } from "../gen/DerivedSessionState";
 import type { DerivedSharedWait } from "../gen/DerivedSharedWait";
 import type { DerivedSighting } from "../gen/DerivedSighting";
 import type { DerivedStatement } from "../gen/DerivedStatement";
+import type { DerivedStatementIdentity } from "../gen/DerivedStatementIdentity";
+import type { DerivedStatementProof } from "../gen/DerivedStatementProof";
+import type { DerivedStatementSupport } from "../gen/DerivedStatementSupport";
+import type { DerivedUnproven } from "../gen/DerivedUnproven";
+import type { DerivedWaitBasis } from "../gen/DerivedWaitBasis";
+import type { DerivedWhen } from "../gen/DerivedWhen";
 import type { PreparedTransaction } from "../gen/PreparedTransaction";
 import type { RecordedShare } from "../gen/RecordedShare";
+import type { SourceRefusal } from "../gen/SourceRefusal";
 import type { SwitchOn } from "../gen/SwitchOn";
+import type { TransactionWaitOwner } from "../gen/TransactionWaitOwner";
+import type { WaitClass } from "../gen/WaitClass";
+import type { WorkMeasure } from "../gen/WorkMeasure";
 import { warehouseIncidentCase } from "../test/warehouse-incidents";
-import { gapWords, impactWords, partInCase, sharedWaitWords, sightingWords, statementWords, waitWords } from "./case-words";
+import {
+  answeredStatement,
+  caseInShort,
+  claimWords,
+  confidenceWords,
+  gapWords,
+  historyWords,
+  impactWords,
+  memberOfRing,
+  moreInRing,
+  narrowedWords,
+  partInCase,
+  participantName,
+  partWords,
+  sharedWaitWords,
+  sightingWords,
+  statementOf,
+  statementWords,
+  waitWords,
+} from "./case-words";
 import { bytes } from "./format";
 
 const participant = (): DerivedParticipant => structuredClone(warehouseIncidentCase().report.incidents[0]!.case.participants.entries[0]!);
@@ -162,4 +204,701 @@ test("a wait that many share says what it is for: a resource, a shortage, a clie
   const client = (client: Extract<DerivedSharedWait["waited_for"], { kind: "client" }>["data"]["client"]) => sharedWaitWords(wait({ kind: "client", data: { wait_type: "SENDS_ROWS", client } }));
   expect(client({ kind: "program", login: "shop", application: "shop-api" })).toBe("At 2026-11-22T10:00:00Z, 480 requests with the application name shop-api and the login shop waited for the client to take the rows.");
   expect(client({ kind: "statement", id: { id: "0xa1", qualifiers: {} } })).toContain("480 requests with the same statement waited for the client to take the rows.");
+});
+
+function expectResolvedWords(text: string, label: string): void {
+  expect(text.trim().length, label).toBeGreaterThan(0);
+  expect(text, label).not.toMatch(/^(?:view\.case|collection|core|check|model)\.[a-z0-9_.]+$/);
+}
+
+test("caseInShort, claimWords and confidenceWords cover every claim kind, confidence level and part combination", () => {
+  const incidentCase = structuredClone(warehouseIncidentCase().report.incidents[0]!.case);
+  const localized = (text: string) => ({ text, source: { kind: "text" as const, text } });
+
+  const claimsByKind = {
+    observed: { kind: "observed", text: localized("Session 61 held an exclusive lock.") },
+    supports: { kind: "supports", text: localized("The last batch modified dbo.orders.") },
+    hypothesis: { kind: "hypothesis", text: localized("An uncommitted retry may be holding the row.") },
+  } satisfies Record<DerivedClaimKind, { kind: DerivedClaimKind; text: ReturnType<typeof localized> }>;
+
+  for (const [kind, claim] of Object.entries(claimsByKind)) {
+    const rendered = claimWords(claim);
+    expectResolvedWords(rendered, `claim:${kind}`);
+    expect(rendered).toContain(claim.text.text);
+  }
+
+  const confidenceLevels = {
+    high: "high",
+    medium: "medium",
+    low: "low",
+  } satisfies Record<Confidence, Confidence>;
+
+  for (const level of Object.values(confidenceLevels)) {
+    const rendered = confidenceWords({ level, reasons: [localized("Server lock list matched the transaction.")] });
+    expect(rendered).toHaveLength(2);
+    expectResolvedWords(rendered[0]!, `confidence:${level}`);
+    expect(rendered[1]).toBe("Server lock list matched the transaction.");
+  }
+
+  expect(
+    caseInShort({
+      ...incidentCase,
+      headline: localized("Should be omitted when nobody took part"),
+      participants: { ...incidentCase.participants, entries: [], parts: [] },
+    }),
+  ).toEqual([]);
+
+  const partKinds = {
+    job: { kind: "job", proof: { kind: "engine-reported" } },
+    setting: { kind: "setting", proof: { kind: "found-by-check" } },
+    "schema-change": { kind: "schema-change", proof: { kind: "ran-as-participant", participant: incidentCase.participants.entries[0]!.id, when: [] } },
+    maintenance: { kind: "maintenance", proof: { kind: "ran-as-participant", participant: "unlisted-actor", when: [] } },
+    "service-limit": { kind: "service-limit", proof: { kind: "reached-limit" } },
+  } satisfies Record<DerivedPartKind, { kind: DerivedPartKind; proof: DerivedPartProof }>;
+
+  const proofCoverage = {
+    "engine-reported": partKinds.job.proof,
+    "reached-limit": partKinds["service-limit"].proof,
+    "found-by-check": partKinds.setting.proof,
+    "ran-as-participant": partKinds["schema-change"].proof,
+  } satisfies Record<DerivedPartProof["kind"], DerivedPartProof>;
+  expect(Object.keys(proofCoverage)).toHaveLength(4);
+
+  const parts = Object.values(partKinds).map(({ kind, proof }, index) => ({
+    kind,
+    name: `part-${kind}`,
+    identity: null,
+    object: index % 2 === 0 ? "dbo.orders" : null,
+    value: index % 2 === 1 ? "4096" : null,
+    proof,
+    evidence: [],
+  }));
+  for (const part of parts) {
+    const rendered = partWords(part, incidentCase.participants);
+    expectResolvedWords(rendered, `part:${part.kind}`);
+    expect(rendered).toContain(`part-${part.kind}`);
+  }
+
+  const summary = caseInShort({
+    ...incidentCase,
+    headline: localized("Job part-job blocked orders."),
+    confidence: { level: "medium", reasons: [localized("Only the latest sample captured the holder.")] },
+    claims: Object.values(claimsByKind),
+    participants: { ...incidentCase.participants, entries: [], parts },
+  });
+  expect(summary[0]).toBe("Job part-job blocked orders.");
+  expect(summary.length).toBe(1 + parts.length + 1 + Object.keys(claimsByKind).length);
+
+  const withoutHeadline = caseInShort({
+    ...incidentCase,
+    headline: null,
+    participants: { ...incidentCase.participants, parts: [parts[0]!] },
+  });
+  expect(withoutHeadline[0]).toContain("part-job");
+});
+
+test("impactWords covers every WorkMeasure kind, WaitClass, waiting bound and share qualifier", () => {
+  const baseShare: RecordedShare = {
+    measure: { kind: "elapsed" },
+    own: 300,
+    own_extent: "exact",
+    of: "recorded-statements",
+    whole: 1200,
+    whole_extent: "exact",
+    from: "2026-11-22T09:00:00Z",
+    until: "2026-11-22T10:00:00Z",
+    periods: 4,
+    expected_periods: 4,
+    calls: null,
+    also_in_callers: false,
+    earlier: null,
+  };
+
+  const waitClasses = {
+    lock: "lock",
+    latch: "latch",
+    storage: "storage",
+    io: "io",
+    log: "log",
+    "log-governance": "log-governance",
+    network: "network",
+    memory: "memory",
+    parallelism: "parallelism",
+    compilation: "compilation",
+    workers: "workers",
+    cpu: "cpu",
+    rpc: "rpc",
+    rows: "rows",
+    other: "other",
+  } satisfies Record<WaitClass, WaitClass>;
+
+  const measures = {
+    elapsed: { kind: "elapsed" },
+    cpu: { kind: "cpu" },
+    "logical-reads": { kind: "logical-reads" },
+    "physical-reads": { kind: "physical-reads" },
+    calls: { kind: "calls" },
+    rows: { kind: "rows" },
+    "log-bytes": { kind: "log-bytes" },
+    "temporary-bytes": { kind: "temporary-bytes" },
+    planning: { kind: "planning" },
+    io: { kind: "io" },
+    wait: { kind: "wait", class: "lock" },
+  } satisfies Record<WorkMeasure["kind"], WorkMeasure>;
+
+  for (const [kind, measure] of Object.entries(measures)) {
+    const lines = impactWords({
+      score: 1,
+      waiting: null,
+      shares: [{ ...baseShare, measure }],
+      over_day: [],
+    });
+    expect(lines.length).toBeGreaterThan(0);
+    for (const line of lines) expectResolvedWords(line, `measure:${kind}`);
+  }
+
+  for (const waitClass of Object.values(waitClasses)) {
+    const lines = impactWords({
+      score: 1,
+      waiting: null,
+      shares: [],
+      over_day: [{ ...baseShare, measure: { kind: "wait", class: waitClass } }],
+    });
+    expectResolvedWords(lines[0]!, `waitClass:${waitClass}`);
+  }
+
+  const rich = impactWords({
+    score: 1,
+    waiting: { observed_at: "2026-11-22T10:00:00Z", requests: 5, at_least: true, longest_ms: "15000" },
+    shares: [{ ...baseShare, own_extent: "at-least", calls: 3, periods: 2, expected_periods: 4, also_in_callers: true }],
+    over_day: [{ ...baseShare, whole: 0, whole_extent: "at-least" }],
+  }).join(" ");
+  expectResolvedWords(rich, "impact:rich");
+  expect(rich).toContain("0%");
+
+  const exactWaitNoLongest = impactWords({
+    score: 1,
+    waiting: { observed_at: "2026-11-22T10:00:00Z", requests: 1, at_least: false, longest_ms: null },
+    shares: [],
+    over_day: [],
+  });
+  expect(exactWaitNoLongest).toHaveLength(1);
+  expectResolvedWords(exactWaitNoLongest[0]!, "impact:exactWait");
+});
+
+test("participantName, partInCase and sightingWords cover every actor, role, time, unseen reason and session state", () => {
+  const base = participant();
+  if (base.actor?.kind !== "activity") throw new Error("Expected activity actor in fixture");
+  const activityKey = base.actor.data;
+
+  const txOwners = {
+    active: "active",
+    prepared: "prepared",
+    orphaned: "orphaned",
+    recovery: "recovery",
+  } satisfies Record<TransactionWaitOwner, TransactionWaitOwner>;
+
+  expectResolvedWords(participantName({ ...base, actor: null }), "actor:null");
+  expect(participantName({ ...base, actor: { kind: "activity", data: activityKey } })).toContain(activityKey.session.id);
+  expect(
+    participantName({
+      ...base,
+      actor: { kind: "shared", data: { member_id: "m1", member_kind: "node", key: activityKey } },
+    }),
+  ).toContain(activityKey.session.id);
+  expect(
+    participantName({
+      ...base,
+      actor: { kind: "wait-owner", data: { kind: "session", id: "sess-99", generation: null } },
+    }),
+  ).toContain("sess-99");
+  expect(
+    participantName({
+      ...base,
+      actor: { kind: "wait-owner", data: { kind: "unknown", native_id: "unk-77", reason: "not-listed" } },
+    }),
+  ).toContain("unk-77");
+  for (const owner of Object.values(txOwners)) {
+    const rendered = participantName({
+      ...base,
+      actor: { kind: "wait-owner", data: { kind: "transaction", native_id: `tx-${owner}`, owner } },
+    });
+    expectResolvedWords(rendered, `txOwner:${owner}`);
+    if (owner === "active") expect(rendered).toContain("tx-active");
+  }
+
+  const allRoles = {
+    affected: "affected",
+    ended: "ended",
+    "intermediate-blocker": "intermediate-blocker",
+    "head-blocker": "head-blocker",
+    "last-known-blocker": "last-known-blocker",
+    holder: "holder",
+    contributor: "contributor",
+    context: "context",
+  } satisfies Record<DerivedParticipantRole, DerivedParticipantRole>;
+
+  const times = {
+    look: { kind: "look", at: "2026-11-22T10:01:00Z" },
+    measured: { kind: "measured", from: "2026-11-22T09:50:00Z", until: "2026-11-22T10:00:00Z" },
+    unknown: { kind: "unknown" },
+  } satisfies Record<DerivedWhen["kind"], DerivedWhen>;
+
+  for (const role of Object.values(allRoles)) {
+    const single = partInCase({ ...base, unseen: null, roles: [{ when: times.look, roles: [role] }] });
+    expectResolvedWords(single, `role:${role}`);
+  }
+  const multiLookRoles = partInCase({
+    ...base,
+    unseen: null,
+    roles: [
+      { when: times.look, roles: ["head-blocker"] },
+      { when: times.measured, roles: ["affected"] },
+      { when: times.unknown, roles: ["affected", "ended"] },
+    ],
+  });
+  expectResolvedWords(multiLookRoles, "role:multiLook");
+  expect(multiLookRoles).toContain("2026-11-22T10:01:00Z");
+
+  type StringUnseen = Extract<NonNullable<DerivedParticipant["unseen"]>, string>;
+  const stringUnseens = {
+    "not-visible": "not-visible",
+    "not-listed": "not-listed",
+    "no-session-shows-it": "no-session-shows-it",
+    "session-not-known": "session-not-known",
+  } satisfies Record<StringUnseen, StringUnseen>;
+  for (const unseen of Object.values(stringUnseens)) {
+    expectResolvedWords(partInCase({ ...base, roles: [], unseen }), `unseen:${unseen}`);
+  }
+  expectResolvedWords(partInCase({ ...base, roles: [], unseen: { withheld: { user: null, application: "worker" } } }), "unseen:withheld:appOnly");
+  expectResolvedWords(partInCase({ ...base, roles: [], unseen: { withheld: { user: null, application: null } } }), "unseen:withheld:neither");
+
+  const preparedVariants = {
+    "not-asked": "not-asked",
+    "not-told": "not-told",
+    "one-of-several": "one-of-several",
+    ended: "ended",
+  } satisfies Record<Extract<PreparedTransaction, string>, PreparedTransaction>;
+  for (const prepared of Object.values(preparedVariants)) {
+    expectResolvedWords(partInCase({ ...base, roles: [], unseen: { prepared } }), `prepared:${prepared}`);
+  }
+
+  const sessionStates = {
+    running: "running",
+    waiting: "waiting",
+    committing: "committing",
+    "transaction-request": "transaction-request",
+    idle: "idle",
+    "idle-in-transaction": "idle-in-transaction",
+  } satisfies Record<DerivedSessionState, DerivedSessionState>;
+
+  const baseSighting: DerivedSighting = {
+    observed_at: "2026-11-22T10:00:00Z",
+    waited: true,
+    state: null,
+    native_state: null,
+    command: null,
+    database: "orders_db",
+    elapsed_ms: null,
+    last_request_started_ms: null,
+    last_request_ended_ms: null,
+    logged_in_ms: null,
+    reserved_memory_bytes: null,
+    held: null,
+    wait: {
+      wait_type: "LCK_M_X",
+      elapsed_ms: "2500",
+      resources: [{ kind: "memory-page", native: { id: "6:1:128", qualifiers: {} } }],
+    },
+    waiters: null,
+    transaction: { id: "tx-1", began: null, open_count: 1, age_ms: null, log_bytes: "4096" },
+    evidence: base.evidence[0]!,
+  };
+  expectResolvedWords(sightingWords(baseSighting), "sighting:nullState");
+  expect(sightingWords(baseSighting)).toContain("LCK_M_X");
+  expect(sightingWords(baseSighting)).toContain("6:1:128");
+  expect(sightingWords({ ...baseSighting, wait: { wait_type: "PAGEIOLATCH_SH", elapsed_ms: null, resources: [] } })).toContain("PAGEIOLATCH_SH");
+
+  for (const state of Object.values(sessionStates)) {
+    expectResolvedWords(sightingWords({ ...baseSighting, state }), `sighting:${state}`);
+  }
+});
+
+test("statementWords, answeredStatement, memberOfRing and historyWords cover every statement, support, proof and history variant", () => {
+  const session = participant();
+  const baseKnown = session.statements[0]!;
+  if (baseKnown.kind !== "suffered") throw new Error("Expected suffered statement in fixture");
+  const baseStmt = baseKnown.statement;
+  const rel = [{ when: { kind: "look" as const, at: "2026-11-22T10:00:00Z" }, request: null, transaction: null, held: null }];
+
+  const answeredKinds = {
+    responsible: "responsible",
+    supported: "supported",
+    "supported-batch": "supported-batch",
+    possible: "possible",
+    "in-ring": "in-ring",
+    "in-ring-batch": "in-ring-batch",
+    "in-line": "in-line",
+    suffered: "suffered",
+    current: "current",
+    previous: "previous",
+  } satisfies Record<AnsweredStatementKind, AnsweredStatementKind>;
+  for (const kind of Object.values(answeredKinds)) {
+    expectResolvedWords(answeredStatement(kind), `answered:${kind}`);
+  }
+
+  expectResolvedWords(memberOfRing({ actor: session.actor, sql: null, is_only_a_batch: false, was_ended: false }), "ring:unread");
+  expectResolvedWords(memberOfRing({ actor: session.actor, sql: "BEGIN TRAN", is_only_a_batch: true, was_ended: true }), "ring:batchEnded");
+  expectResolvedWords(memberOfRing({ actor: null, sql: "UPDATE t SET x = 1", is_only_a_batch: false, was_ended: false }), "ring:statement");
+  expectResolvedWords(moreInRing(3), "ring:more");
+
+  const lockBases = {
+    "server-listed": "server-listed",
+    "concluded-from-transaction": "concluded-from-transaction",
+  } satisfies Record<DerivedLockBasis, DerivedLockBasis>;
+
+  const supports = {
+    "writes-blocked-object": { kind: "writes-blocked-object" },
+    "own-transaction": { kind: "own-transaction" },
+    "in-request": { kind: "in-request" },
+    "in-last-request": { kind: "in-last-request", basis: lockBases["server-listed"] },
+    "last-request-changes-object": { kind: "last-request-changes-object" },
+    "seen-on-object": { kind: "seen-on-object", observed_at: "2026-11-22T09:59:00Z", evidence: [] },
+    "held-scarce-resource": { kind: "held-scarce-resource" },
+    "writes-log": { kind: "writes-log" },
+    "writes-log-alone": { kind: "writes-log-alone" },
+    "own-plan": { kind: "own-plan" },
+    "measured-work": { kind: "measured-work" },
+    "found-by-check": { kind: "found-by-check" },
+  } satisfies Record<DerivedStatementSupport["kind"], DerivedStatementSupport>;
+
+  const supportList = [
+    ...Object.values(supports),
+    { kind: "in-last-request" as const, basis: lockBases["concluded-from-transaction"] },
+  ].map((why) => ({ why, relations: rel, evidence: [] }));
+
+  const proofs = {
+    "measured-work": { kind: "measured-work" },
+    "running-task": { kind: "running-task" },
+    "statement-reservation": { kind: "statement-reservation" },
+    "statement-transaction": { kind: "statement-transaction", basis: lockBases["server-listed"] },
+  } satisfies Record<DerivedStatementProof["kind"], DerivedStatementProof>;
+
+  const innerLocks = {
+    call: { kind: "call" },
+    unnamed: { kind: "unnamed", object: "dbo.order_audit" },
+  } satisfies Record<DerivedInnerLock["kind"], DerivedInnerLock>;
+
+  const batchOnlyStmt: DerivedStatement = {
+    ...baseStmt,
+    sql: { state: "unavailable", reason: "several-statements" },
+    code: {
+      identity: { id: "batch-1", qualifiers: {} },
+      content: {
+        kind: "batch",
+        text: { state: "available", text: "EXEC dbo.ship_order", sha256: "0".repeat(64), redaction_version: 1 },
+      },
+      phase: "running",
+    },
+    inner_lock: innerLocks.call,
+    text_from: {
+      read_at: "2026-11-22T09:45:00Z",
+      capture: { capture: session.evidence[0]!.capture, manifest_sha256: "0".repeat(64), source_scope_id: "scope-1" },
+    },
+  };
+
+  const stmtId = { kind: "hash-only" as const, hash: "stmt-hash-1", schema: "dbo" };
+
+  const statementVariants = {
+    suffered: { kind: "suffered", statement: { ...baseStmt, inner_lock: innerLocks.unnamed } },
+    current: { kind: "current", statement: baseStmt },
+    previous: { kind: "previous", statement: baseStmt },
+    "in-ring": { kind: "in-ring", statement: batchOnlyStmt, relations: rel },
+    "in-line": { kind: "in-line", statement: baseStmt, relations: rel },
+    supported: { kind: "supported", statement: baseStmt, support: supportList },
+    disputed: {
+      kind: "disputed",
+      statement: {
+        statement: { ...baseStmt, identity: { kind: "query-history", data: { query_id: "q-42", qualifiers: {} } } },
+        relations: rel,
+        proof: { kind: "statement-transaction", basis: lockBases["concluded-from-transaction"] },
+        evidence: [],
+      },
+      against: [
+        { kind: "statement-counters", data: { query_id: "q-99", qualifiers: {} } },
+        { kind: "recorded", data: stmtId },
+      ],
+    },
+    responsible: {
+      kind: "responsible",
+      statement: { statement: baseStmt, relations: rel, proof: proofs["statement-reservation"], evidence: [] },
+    },
+  } satisfies Record<DerivedParticipantStatement["kind"], DerivedParticipantStatement>;
+
+  const identityVariants: Record<DerivedStatementIdentity["kind"], DerivedStatementIdentity> = {
+    native: { kind: "native", data: { id: "0xdead", original: "masked", qualifiers: {} } },
+    "query-history": { kind: "query-history", data: { query_id: "q-42", qualifiers: {} } },
+    "statement-counters": { kind: "statement-counters", data: { query_id: "q-99", qualifiers: {} } },
+    recorded: { kind: "recorded", data: stmtId },
+  };
+
+  const participantWithIdentities: DerivedParticipant = {
+    ...session,
+    statements: [
+      ...Object.values(statementVariants),
+      { kind: "current", statement: { ...baseStmt, identity: identityVariants.recorded, query_hash: "0xfeed" } },
+      { kind: "previous", statement: { ...baseStmt, identity: identityVariants.native, query_hash: null } },
+    ],
+  };
+
+  for (const [kind, item] of Object.entries(statementVariants)) {
+    expect(statementOf(item)).toBeDefined();
+    const rendered = statementWords(item, participantWithIdentities);
+    expectResolvedWords(rendered, `statement:${kind}`);
+  }
+  for (const proof of Object.values(proofs)) {
+    const rendered = statementWords(
+      { kind: "responsible", statement: { statement: baseStmt, relations: rel, proof, evidence: [] } },
+      participantWithIdentities,
+    );
+    expectResolvedWords(rendered, `proof:${proof.kind}`);
+  }
+
+  const disputedHash = statementWords(
+    {
+      kind: "disputed",
+      statement: {
+        statement: { ...baseStmt, identity: identityVariants.recorded, query_hash: "0xfeed" },
+        relations: rel,
+        proof: proofs["running-task"],
+        evidence: [],
+      },
+      against: [identityVariants.native],
+    },
+    participantWithIdentities,
+  );
+  expect(disputedHash).toContain("0xfeed");
+
+  const qId = (query_id: string) => ({ query_id, qualifiers: {} });
+  const pId = (plan_id: string, query_id = "q-1") => ({ plan_id, query: qId(query_id), qualifiers: {} });
+  const histories = {
+    "no-match": { kind: "no-match", captures: [] },
+    ambiguous: { kind: "ambiguous", queries: [qId("q-1"), qId("q-2")], omitted_queries: 4, evidence: [] },
+    family: { kind: "family", queries: [qId("q-3")], omitted_queries: 0, evidence: [] },
+    exact: {
+      kind: "exact",
+      query: qId("q-exact"),
+      plans: [
+        { identity: pId("p-run", "q-exact"), plan_hash: null, link: "running" },
+        { identity: pId("p-hist", "q-exact"), plan_hash: "0xabc", link: "historical" },
+      ],
+      evidence: [],
+    },
+    recorded: {
+      kind: "recorded",
+      family: {
+        id: stmtId,
+        basis: "query-hash-only",
+        text_digest: null,
+        differs_in: [],
+        also_in_callers: false,
+        members: [{ query: qId("q-rec"), object: null, plans: [pId("p-rec", "q-rec")], periods: [] }],
+        omitted: { members: 2, periods: [] },
+      },
+      evidence: [],
+    },
+  } satisfies Record<DerivedHistoryMatch["kind"], DerivedHistoryMatch>;
+
+  for (const [kind, match] of Object.entries(histories)) {
+    const rendered = historyWords(match);
+    expectResolvedWords(rendered, `history:${kind}`);
+  }
+  const recordedNoPlans = historyWords({
+    ...histories.recorded,
+    family: {
+      ...histories.recorded.family,
+      members: [{ query: qId("q-noplan"), object: null, plans: [], periods: [] }],
+      omitted: null,
+    },
+  });
+  expectResolvedWords(recordedNoPlans, "history:recordedNoPlans");
+  expect(recordedNoPlans).toContain("q-noplan");
+
+  const narrowed = narrowedWords({ object: "dbo.orders", checked: 3, shown_by: null, statements: [], relations: rel, evidence: [] });
+  expectResolvedWords(narrowed, "narrowed");
+  expect(narrowed).toContain("dbo.orders");
+});
+
+test("gapWords and waitWords cover every DerivedUnproven, SourceRefusal, CollectionStop, DerivedWaitBasis and DerivedObjectKind", () => {
+  const singleRole = { ...participant(), roles: [participant().roles[0]!] };
+  const multiRole = {
+    ...singleRole,
+    roles: [
+      singleRole.roles[0]!,
+      { when: { kind: "look" as const, at: "2026-11-22T10:05:00Z" }, roles: ["ended" as const] },
+    ],
+  };
+
+  const refusals = {
+    "unapproved-release": { kind: "unapproved-release", found: "PostgreSQL 11.2", approved: ["PostgreSQL 13+"] },
+    "missing-right": { kind: "missing-right", rights: ["pg_read_all_stats"] },
+    "switched-off": { kind: "switched-off", setting: "track_activities", switch_on: null },
+    "read-only": { kind: "read-only" },
+  } satisfies Record<SourceRefusal["kind"], SourceRefusal>;
+
+  for (const [kind, refusal] of Object.entries(refusals)) {
+    const rendered = gapWords({ reason: { kind: "refused", refusal }, when: [{ kind: "unknown" }] }, multiRole);
+    expectResolvedWords(rendered, `refusal:${kind}`);
+  }
+
+  const stops = {
+    pending: "pending",
+    cancelled: "cancelled",
+    "cancellation-unconfirmed": "cancellation-unconfirmed",
+    "timed-out": "timed-out",
+    "admission-expired": "admission-expired",
+    "page-limit": "page-limit",
+    "query-limit": "query-limit",
+    "byte-limit": "byte-limit",
+    "row-limit": "row-limit",
+    pressure: "pressure",
+    "pressure-unavailable": "pressure-unavailable",
+    "source-changed": "source-changed",
+    "source-unavailable": "source-unavailable",
+    "database-unavailable": "database-unavailable",
+    "no-connection": "no-connection",
+    "source-not-ready": "source-not-ready",
+    "clock-moved-back": "clock-moved-back",
+    "storage-failed": "storage-failed",
+    "invalid-page": "invalid-page",
+    "missing-definitions": "missing-definitions",
+    "retention-gap": "retention-gap",
+  } satisfies Record<CollectionStop, CollectionStop>;
+
+  for (const stop of Object.values(stops)) {
+    const rendered = gapWords({ reason: { kind: "read-stopped", stop }, when: [] }, singleRole);
+    expectResolvedWords(rendered, `stop:${stop}`);
+  }
+
+  const unprovenVariants = {
+    "statement-changed": { kind: "statement-changed" },
+    ended: { kind: "ended" },
+    "wait-ended": { kind: "wait-ended" },
+    "earlier-statements": { kind: "earlier-statements" },
+    "not-of-the-statement": { kind: "not-of-the-statement" },
+    "another-holder-possible": { kind: "another-holder-possible" },
+    "no-current-statement": { kind: "no-current-statement" },
+    indistinguishable: { kind: "indistinguishable" },
+    refused: { kind: "refused", refusal: refusals["read-only"] },
+    "queued-behind-another": { kind: "queued-behind-another" },
+    "start-not-shown": { kind: "start-not-shown" },
+    "inside-another-statement": { kind: "inside-another-statement" },
+    "answer-incomplete": { kind: "answer-incomplete" },
+    "not-asked": { kind: "not-asked" },
+    "untested-lock": { kind: "untested-lock", native_kind: "ADVISORY" },
+    "untested-situation": { kind: "untested-situation", native_kind: "PARALLEL_WORKER" },
+    "read-stopped": { kind: "read-stopped", stop: "timed-out" },
+  } satisfies Record<DerivedUnproven["kind"], DerivedUnproven>;
+
+  for (const [kind, reason] of Object.entries(unprovenVariants)) {
+    const rendered = gapWords({ reason, when: [] }, singleRole);
+    expectResolvedWords(rendered, `unproven:${kind}`);
+  }
+
+  const { participants } = warehouseIncidentCase().report.incidents[0]!.case;
+  const baseEdge = participants.edges[0]!;
+
+  const bases = {
+    "engine-reported": "engine-reported",
+    "lock-pair": "lock-pair",
+    "deadlock-report": "deadlock-report",
+    concluded: "concluded",
+    "only-candidate": "only-candidate",
+  } satisfies Record<DerivedWaitBasis, DerivedWaitBasis>;
+
+  const objectKinds = {
+    table: "table",
+    view: "view",
+    procedure: "procedure",
+    function: "function",
+    trigger: "trigger",
+    other: "other",
+  } satisfies Record<DerivedObjectKind, DerivedObjectKind>;
+
+  for (const basis of Object.values(bases)) {
+    const rendered = waitWords(
+      {
+        ...baseEdge,
+        blocker: { kind: "participant", id: participants.entries[0]!.id },
+        basis,
+        elapsed_ms: "4200",
+        wait_type: "LCK_M_S",
+        object: "dbo.orders",
+        object_kind: "table",
+        index: "ix_orders_customer",
+        mode: "S",
+        held_mode: "X",
+        being_changed: true,
+      },
+      participants,
+    );
+    expectResolvedWords(rendered, `waitBasis:${basis}`);
+    expect(rendered).toContain("ix_orders_customer");
+  }
+
+  for (const objectKind of Object.values(objectKinds)) {
+    const rendered = waitWords(
+      {
+        ...baseEdge,
+        blocker: { kind: "unknown", native_id: "unk-blocker", reason: "not-listed" },
+        elapsed_ms: null,
+        object: `dbo.obj_${objectKind}`,
+        object_kind: objectKind,
+        index: null,
+        mode: "Sch-S",
+        held_mode: null,
+        being_changed: false,
+      },
+      participants,
+    );
+    expectResolvedWords(rendered, `objectKind:${objectKind}`);
+    expect(rendered).toContain(`dbo.obj_${objectKind}`);
+  }
+
+  const heldOnlyUnknownElapsed = waitWords(
+    {
+      ...baseEdge,
+      waiter: "unlisted-waiter",
+      blocker: { kind: "unknown", native_id: "unk-blocker", reason: "not-listed" },
+      elapsed_ms: "1200",
+      wait_type: null,
+      object: "dbo.misc",
+      object_kind: null,
+      index: null,
+      mode: null,
+      held_mode: "Sch-M",
+      being_changed: null,
+    },
+    participants,
+  );
+  expectResolvedWords(heldOnlyUnknownElapsed, "waitEdge:heldOnly");
+  expect(heldOnlyUnknownElapsed).toContain("Sch-M");
+
+  const sharedWithObject = sharedWaitWords({
+    observed_at: "2026-11-22T10:00:00Z",
+    waited_for: { kind: "resource", data: { kind: "memory-page", native: { id: "7:1:99", qualifiers: {} } } },
+    object: "dbo.orders",
+    object_seen_at: "2026-11-22T10:00:00Z",
+    object_kind: "table",
+    being_changed: true,
+    by_type: [
+      { wait_type: "PAGELATCH_EX", waiters: 12 },
+      { wait_type: "PAGELATCH_SH", waiters: 8 },
+    ],
+    longest_ms: "900",
+    evidence: [],
+  });
+  expectResolvedWords(sharedWithObject, "sharedWait:objectChanged");
+  expect(sharedWithObject).toContain("dbo.orders");
+  expect(sharedWithObject).toContain("20");
 });

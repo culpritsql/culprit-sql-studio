@@ -6,17 +6,20 @@ use futures_util::future::BoxFuture;
 
 /// Culprit's own statements here: the catalog first and only, temporary objects last.
 pub const CATALOG_PATH: &str = "SET LOCAL search_path = pg_catalog, pg_temp";
+const DEFAULT_SEARCH_PATH: &str = "SET LOCAL search_path TO DEFAULT";
+const DEFAULT_JIT: &str = "SET LOCAL jit TO DEFAULT";
 /// A person's statement is planned as the database would, also in a session of Culprit's own statements.
-pub const AS_THE_DATABASE: &str = "SET LOCAL search_path TO DEFAULT; SET LOCAL jit TO DEFAULT";
+pub const AS_THE_DATABASE: &str =
+    "SET LOCAL search_path TO DEFAULT\n/* culprit */; SET LOCAL jit TO DEFAULT\n/* culprit */";
 
 /// Run one selected read on the catalog path. Never expose a successful result if the transaction could not close.
 pub async fn on_catalog<T>(
     reader: &mut impl QueryRead,
     read: impl for<'a> FnOnce(&'a mut dyn QueryRead) -> BoxFuture<'a, Result<T>>,
 ) -> Result<T> {
-    open(reader).await?;
+    open_catalog(reader).await?;
     let result = read(reader).await;
-    after_release(result, clean_up(reader, "ROLLBACK").await)
+    close_catalog(reader, result).await
 }
 
 /// Undo something on the connection it was done on. Nothing is sent once that connection has ended: another one never
@@ -25,16 +28,22 @@ pub async fn clean_up(reader: &mut impl QueryRead, sql: &str) -> Result<()> {
     if reader.connection_ended() { Ok(()) } else { reader.batch_execute(sql).await }
 }
 
-async fn open(reader: &mut impl QueryRead) -> Result<()> {
+/// Enter a read-only catalog-scoped transaction with every setup statement tagged.
+pub async fn open_catalog(reader: &mut impl QueryRead) -> Result<()> {
     let setup = format!("{}; {}", tagged("BEGIN READ ONLY"), tagged(CATALOG_PATH));
     if let Err(error) = reader.batch_execute(&setup).await {
-        return after_release(Err(error), clean_up(reader, "ROLLBACK").await);
+        return close_catalog(reader, Err(error)).await;
     }
     Ok(())
 }
 
+/// Roll back a catalog-scoped transaction; an unconfirmed rollback always overrides the read's outcome.
+pub async fn close_catalog<T>(reader: &mut impl QueryRead, result: Result<T>) -> Result<T> {
+    after_release(result, clean_up(reader, "ROLLBACK").await)
+}
+
 pub async fn begin(client: &mut impl QueryRead, elevated: bool, policy: &PlanPolicy) -> Result<()> {
-    open(client).await?;
+    open_catalog(client).await?;
     if elevated {
         let refused = match (policy.foreign_code)(client).await {
             Ok(owners) if owners.is_empty() => None,
@@ -45,7 +54,8 @@ pub async fn begin(client: &mut impl QueryRead, elevated: bool, policy: &PlanPol
             return finish(client, Err(e)).await;
         }
     }
-    if let Err(e) = client.batch_execute(AS_THE_DATABASE).await {
+    let as_the_database = format!("{}; {}", tagged(DEFAULT_SEARCH_PATH), tagged(DEFAULT_JIT));
+    if let Err(e) = client.batch_execute(&as_the_database).await {
         return finish(client, Err(e)).await;
     }
     Ok(())
@@ -97,6 +107,7 @@ mod tests {
     struct Reader {
         calls: Vec<String>,
         fail_at: Option<usize>,
+        fail_cleanup: bool,
         /// The statement that fails takes the connection with it.
         ends: bool,
     }
@@ -108,7 +119,7 @@ mod tests {
         }
         async fn query(&mut self, sql: &str, _limit: usize) -> Result<Vec<culprit_pgwire::rows::Row>> {
             self.calls.push(sql.to_owned());
-            if self.fail_at == Some(self.calls.len()) {
+            if self.fail_at == Some(self.calls.len()) || (self.fail_cleanup && sql == "ROLLBACK") {
                 let stop = if self.ends { CollectionStop::TimedOut } else { CollectionStop::SourceUnavailable };
                 return Err(stop.error());
             }
@@ -187,10 +198,16 @@ mod tests {
         let mut reader = Reader { fail_at: Some(2), ..Reader::default() };
         assert!(on_catalog(&mut reader, read).await.is_err());
         assert_eq!(reader.calls.last().unwrap(), "ROLLBACK");
+
+        let mut reader = Reader { fail_at: Some(2), fail_cleanup: true, ..Reader::default() };
+        let error = on_catalog(&mut reader, read).await.unwrap_err();
+        assert_eq!(CollectionStop::from_error(&error), CollectionStop::CancellationUnconfirmed);
+        assert_eq!(reader.calls.last().unwrap(), "ROLLBACK");
     }
 
     #[tokio::test]
     async fn planning_transaction_dispatch_preserves_original_batches_tags_and_cleanup_order() {
+        assert_eq!(AS_THE_DATABASE, format!("{}; {}", tagged(DEFAULT_SEARCH_PATH), tagged(DEFAULT_JIT)));
         let mut reader = Reader::default();
         begin(&mut reader, false, &crate::policy::fixture(crate::fixture::POSTGRES).plan).await.unwrap();
         end(&mut reader).await.unwrap();
@@ -198,10 +215,13 @@ mod tests {
             reader.calls,
             [
                 format!("{}; {}", tagged("BEGIN READ ONLY"), tagged(CATALOG_PATH)),
-                AS_THE_DATABASE.to_owned(),
+                format!("{}; {}", tagged("SET LOCAL search_path TO DEFAULT"), tagged("SET LOCAL jit TO DEFAULT")),
                 "ROLLBACK".to_owned(),
                 "SELECT pg_catalog.pg_advisory_unlock_all()".to_owned(),
             ]
         );
+        for statement in reader.calls[0].split(';').chain(reader.calls[1].split(';')) {
+            assert!(statement.trim().ends_with(culprit_pgwire::rows::TAG), "{statement:?}");
+        }
     }
 }

@@ -83,7 +83,23 @@ impl ObjectTransport for S3Transport {
         }
         // Open before yielding: a cancelled caller may retire its temporary pathname while the native worker owns it.
         let file = bridge::open_upload(path, bytes)?;
-        self.upload(key, Upload::File { file, bytes }, OwnedCondition::Absent).await
+        self.upload(key, Upload::File { file, bytes, sha256: None }, OwnedCondition::Absent).await
+    }
+    async fn put_verified_file(
+        &self,
+        key: &str,
+        file: std::fs::File,
+        _path: &Path,
+        bytes: u64,
+        sha256: &str,
+    ) -> Result<ObjectWrite> {
+        if bytes > MAX_RANGE_BYTES {
+            return Err(DeliveryProblem::Capacity.error());
+        }
+        if !culprit_model::valid_digest(sha256) {
+            return Err(integrity());
+        }
+        self.upload(key, Upload::File { file, bytes, sha256: Some(sha256.to_owned()) }, OwnedCondition::Absent).await
     }
 }
 #[async_trait]
@@ -147,7 +163,7 @@ impl From<WriteCondition<'_>> for OwnedCondition {
 #[cfg(feature = "write")]
 enum Upload {
     Bytes(Vec<u8>),
-    File { file: std::fs::File, bytes: u64 },
+    File { file: std::fs::File, bytes: u64, sha256: Option<String> },
 }
 #[cfg(feature = "write")]
 impl Upload {
@@ -160,7 +176,15 @@ impl Upload {
     fn sha256(&mut self) -> Result<String> {
         match self {
             Self::Bytes(bytes) => Ok(signing::sha256(bytes)),
-            Self::File { file, bytes } => {
+            Self::File { file, bytes, sha256: Some(sha256) } => {
+                let metadata = file.metadata().map_err(|_| transport())?;
+                if !metadata.is_file() || metadata.len() != *bytes {
+                    return Err(integrity());
+                }
+                file.rewind().map_err(|_| transport())?;
+                Ok(sha256.clone())
+            }
+            Self::File { file, bytes, sha256: None } => {
                 use sha2::{Digest, Sha256};
                 let mut hash = Sha256::new();
                 let mut read = 0u64;
@@ -212,7 +236,7 @@ fn write(
     );
     let response = match body {
         Upload::Bytes(bytes) => request.send(bytes),
-        Upload::File { file, bytes } => request.send(ureq::SendBody::from_owned_reader(file.take(bytes))),
+        Upload::File { file, bytes, .. } => request.send(ureq::SendBody::from_owned_reader(file.take(bytes))),
     }
     .map_err(|_| transport())?;
     match response.status().as_u16() {

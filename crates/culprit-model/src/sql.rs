@@ -23,7 +23,6 @@ pub mod lexer;
 mod pagination;
 pub(crate) mod qualifiers;
 pub(crate) mod redact;
-#[cfg(not(culprit_browser_catalog))]
 mod safety;
 pub mod scanner;
 
@@ -38,10 +37,8 @@ pub use inspect::{
 pub use pagination::{has_limit_for_grammar, limit_count_for_grammar, offset_count_for_grammar};
 pub use redact::*;
 #[cfg(not(culprit_browser_catalog))]
-pub use safety::{
-    StatementCheck, check_for_grammar, read_only_statement_for_grammar, reads_only_for_grammar,
-    single_statement_for_grammar, statement_spans,
-};
+pub use safety::{StatementCheck, check_for_grammar, read_only_statement_for_grammar, single_statement_for_grammar};
+pub use safety::{reads_only_for_grammar, reads_only_with_policy, statement_spans};
 
 /// The byte after the closing `*/`. The grammar decides whether inner openers increase depth.
 pub fn block_comment_end(bytes: &[u8], from: usize, nests: bool) -> std::result::Result<usize, LexError> {

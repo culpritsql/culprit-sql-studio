@@ -179,16 +179,17 @@ impl<P: RecoveryPolicy> RecoveryWrite<P::Domain> for ObjectRecoveryStore<P> {
             .map_err(|_| locate_error!(transport_error()))?
             .map_err(missing_is_damaged)?;
         if !batch.is_empty() {
+            use tokio::io::AsyncSeekExt;
             // An object is never replaced, so a damaged file must not take the key of the payload it should have been.
             let mut file = tokio::fs::File::from_std(file);
             check_payload(&mut file, batch).await?;
+            file.rewind().await.map_err(|_| locate_error!(DeliveryProblem::Storage.error()))?;
             if let Some(scope) = batch.plan_scope() {
-                use tokio::io::AsyncSeekExt;
-                file.rewind().await.map_err(|_| locate_error!(DeliveryProblem::Storage.error()))?;
                 plans::stage(self, batch, scope, file).await?;
             } else {
                 // Commit verifies the upload against the original before publication.
-                self.transport.put_file(&batch.object, path, batch.bytes).await?;
+                let file = file.into_std().await;
+                self.transport.put_verified_file(&batch.object, file, path, batch.bytes, &batch.sha256).await?;
             }
         }
         Ok(StagedBatch {
@@ -240,7 +241,7 @@ impl<P: RecoveryPolicy> RecoveryWrite<P::Domain> for ObjectRecoveryStore<P> {
         let manifest = range.manifest();
         self.repair_indexes().await?;
         // What a diagnosis refers to may have been committed just before it.
-        let originals = P::validate_staged(self, manifest).await?;
+        let originals = P::validate_staged_in(self.roster.as_deref(), self, manifest).await?;
         let pointers = originals.iter().map(OriginalHistoryPointer::bytes).collect::<Result<Vec<_>>>()?;
         side_by_side(pointers.into_iter().map(|bytes| async move {
             self.immutable(&format!("diagnostic-originals/{}.json", digest(&bytes)), bytes).await

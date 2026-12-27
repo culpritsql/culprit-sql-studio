@@ -128,10 +128,14 @@ impl<H: SourceHost> ConfiguredAdapters<H> {
     }
     pub async fn open(self, start: RecoveryStart) -> Result<OpenAdapters<H>> {
         let Self { host, credentials, recovery: transport, archive, destination, contract } = self;
-        let recovery = Arc::new(match start {
-            RecoveryStart::Initialize => ObjectRecoveryStore::create(transport, contract.clone()).await?,
-            RecoveryStart::Open => ObjectRecoveryStore::open(transport, contract.clone()).await?,
-        });
+        let roster = host.roster().clone();
+        let recovery = Arc::new(
+            match start {
+                RecoveryStart::Initialize => ObjectRecoveryStore::create(transport, contract.clone()).await?,
+                RecoveryStart::Open => ObjectRecoveryStore::open(transport, contract.clone()).await?,
+            }
+            .with_roster(roster),
+        );
         Ok(Adapters { host, credentials, recovery, archive, destination, contract })
     }
 }

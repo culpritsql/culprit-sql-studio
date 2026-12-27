@@ -3,7 +3,7 @@ from pathlib import Path
 import tempfile
 import unittest
 
-from boundary_driver_reads import CANCEL_LOOKUP, PROVIDERS, verify_driver_reads
+from boundary_driver_reads import CANCEL_LOOKUP, CLICKHOUSE_CANCEL, PROVIDERS, verify_driver_reads
 from boundary_rust import RustSources
 
 
@@ -95,11 +95,31 @@ class DriverReadTests(unittest.TestCase):
 
     def test_session_exceptions_do_not_exempt_neighboring_reads(self):
         self.write("mysql", 'mod cancellation; fn plan() { row.text("explain"); }')
-        source = f'const OWNED_STATEMENT: &str = "{CANCEL_LOOKUP}";'
-        control = self.write("mysql", source, "src/cancellation.rs")
+        mysql_source = f'const OWNED_STATEMENT: &str = "{CANCEL_LOOKUP}";'
+        control = self.write("mysql", mysql_source, "src/cancellation.rs")
+        self.write("sqlite", "mod read; mod execution;")
+        sqlite_read = self.write(
+            "sqlite",
+            'const S: [&str; 2] = ["/* culprit */ PRAGMA query_only=1", "/* culprit */ PRAGMA trusted_schema=OFF"];',
+            "src/read.rs",
+        )
+        self.write("sqlite", 'fn tx() { run("BEGIN DEFERRED"); run("ROLLBACK"); }', "src/execution.rs")
+        self.write("clickhouse", "mod client;")
+        ch_client = self.write("clickhouse", f'const STOP: &str = "{CLICKHOUSE_CANCEL}";', "src/client.rs")
         self.verify()
-        control.write_text(source + '\nconst Q: &str = "SELECT NOW()";')
+
+        control.write_text(mysql_source + '\nconst Q: &str = "SELECT NOW()";')
         with self.assertRaisesRegex(RuntimeError, r"cancellation\.rs:2: MySQL read SQL"):
+            self.verify()
+        control.write_text(mysql_source)
+
+        sqlite_read.write_text(sqlite_read.read_text() + '\nconst Q: &str = "SELECT sqlite_version()";')
+        with self.assertRaisesRegex(RuntimeError, r"read\.rs:2: SQLite read SQL"):
+            self.verify()
+        sqlite_read.write_text('const S: &str = "/* culprit */ PRAGMA query_only=1";')
+
+        ch_client.write_text(ch_client.read_text() + '\nconst Q: &str = "SELECT version()";')
+        with self.assertRaisesRegex(RuntimeError, r"client\.rs:2: ClickHouse read SQL"):
             self.verify()
 
 

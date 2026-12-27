@@ -16,15 +16,9 @@ fn editor_policy(engine: &str) -> Result<&'static PlanPolicy> {
 pub fn prepare_editor_sql(engine: &str, text: &str, show_writes: bool) -> std::result::Result<String, String> {
     encode(editor_policy(engine).map(|policy| {
         sql::prepare_editor_sql(text, policy.grammar, |statement| {
-            show_writes || is_read_shape(statement, policy.grammar)
+            show_writes || sql::reads_only_with_policy(statement, policy.grammar, policy.read_safety)
         })
     }))
-}
-
-fn is_read_shape(statement: &str, grammar: &culprit_model::GrammarProfile) -> bool {
-    let verb =
-        sql::main_statement(statement, grammar).split(|c: char| !c.is_ascii_alphabetic()).next().unwrap_or_default();
-    ["select", "values", "explain"].iter().any(|read| verb.eq_ignore_ascii_case(read))
 }
 
 #[wasm_bindgen(js_name = prepareCapturedQueryJson)]

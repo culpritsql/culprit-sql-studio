@@ -186,6 +186,12 @@ pub(crate) fn prepend_caveat<Facts: PortableFacts>(finding: &mut Finding<Facts>,
     finding.caveats.insert(0, caveat);
 }
 
+/// Add a caveat after the others.
+pub(crate) fn append_caveat<Facts: PortableFacts>(finding: &mut Finding<Facts>, caveat: culprit_model::i18n::Message) {
+    let caveat = finding.facts.portable_mut().messages.say(caveat);
+    finding.caveats.push(caveat);
+}
+
 /// Add a measured figure and keep its label's recipe.
 pub(crate) fn add_metric<Facts: PortableFacts>(
     finding: &mut Finding<Facts>,

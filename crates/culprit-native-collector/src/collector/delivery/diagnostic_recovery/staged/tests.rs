@@ -292,8 +292,9 @@ async fn recovery_proof_validation_returns_the_store_error_before_refusing_the_p
         recorded: vec![],
         episodes: vec![episode],
     };
+    let roster = culprit_portable_roster::builtin_roster();
     let references = ObservationReferences::default();
-    let mut available = StagedDiagnostics::new(&fixture.store, &fixture.native, None);
+    let mut available = StagedDiagnostics::new(&roster, &fixture.store, &fixture.native, None);
     assert_rule(
         available.authenticate_recovery_proofs(&references, &checkpoint).await.unwrap_err(),
         "delivery.staged_diagnostics.recovery_proof_matches_source",
@@ -305,8 +306,27 @@ async fn recovery_proof_validation_returns_the_store_error_before_refusing_the_p
             .unwrap();
     let expected = missing.load(&fixture.native.range_id).await.err().unwrap();
     assert_eq!(expected.detail, DeliveryProblem::NotReady.error().detail);
-    let mut unavailable = StagedDiagnostics::new(&missing, &fixture.native, None);
+    let mut unavailable = StagedDiagnostics::new(&roster, &missing, &fixture.native, None);
     let error = unavailable.authenticate_recovery_proofs(&references, &checkpoint).await.unwrap_err();
     assert_eq!(error.detail, expected.detail);
     assert_eq!(error.diagnostic(), expected.diagnostic());
+}
+
+#[tokio::test]
+async fn original_history_validation_enforces_the_injected_host_roster() {
+    use super::super::tests::CapturedInvestigation;
+    use culprit_portable_roster::{builtin_subset, engine_ids};
+
+    let fixture = CapturedInvestigation::new(false).await;
+    let engine = fixture.native.source.target.engine();
+    let excluded = builtin_subset(&[engine_ids::SQLITE]).unwrap();
+    assert_ne!(engine, engine_ids::SQLITE);
+    let refused = validate_original_history(&excluded, &fixture.store, &fixture.native, &[], false).await.unwrap_err();
+    let expected = excluded.require(&engine).unwrap_err();
+    assert_eq!((refused.code, refused.message), (expected.code, expected.message));
+
+    let admitted = builtin_subset(&[engine]).unwrap();
+    assert!(
+        validate_original_history(&admitted, &fixture.store, &fixture.native, &[], false).await.unwrap().is_empty()
+    );
 }

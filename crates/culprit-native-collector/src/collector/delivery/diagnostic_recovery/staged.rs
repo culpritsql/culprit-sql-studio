@@ -14,6 +14,7 @@ use culprit_core::telemetry::ObservationReferences;
 
 /// Validates staged evidence before the authoritative commit can release a native input.
 pub(in crate::collector::delivery) async fn validate_staged(
+    roster: &culprit_model::Roster,
     store: &dyn RecoveryStore<NativeRange>,
     manifest: &RangeManifest,
 ) -> Result<Vec<OriginalHistoryPointer>> {
@@ -23,7 +24,7 @@ pub(in crate::collector::delivery) async fn validate_staged(
     let rows = read_rows(store, manifest, None).await?;
     let references = rows.iter().map(|row| &row.record).collect::<ObservationReferences>();
     let checkpoint = validate_checkpoint(&references, description, &manifest.source)?;
-    let mut validation = StagedDiagnostics::new(store, manifest, None);
+    let mut validation = StagedDiagnostics::new(roster, store, manifest, None);
     match Box::pin(validation.authenticate(&references, &checkpoint, description, &rows)).await {
         Err(error) if is_lost(&error) => {}
         checked => return checked,
@@ -31,7 +32,7 @@ pub(in crate::collector::delivery) async fn validate_staged(
     // An incident can outlive its first sample here. Refusing every later diagnosis would fill the queue, so what the
     // archive verified with the previous diagnosis of this database counts. Everything new is still checked.
     let accepted = AcceptedIncidents::load(store, &checkpoint.key()?).await?;
-    let mut validation = StagedDiagnostics::new(store, manifest, Some(accepted));
+    let mut validation = StagedDiagnostics::new(roster, store, manifest, Some(accepted));
     Box::pin(validation.authenticate(&references, &checkpoint, description, &rows)).await
 }
 
@@ -104,6 +105,7 @@ fn assemble_checkpoint(
 }
 
 struct StagedDiagnostics<'a> {
+    roster: &'a culprit_model::Roster,
     store: &'a dyn RecoveryStore<NativeRange>,
     manifest: &'a RangeManifest,
     manifests: BTreeMap<String, RangeManifest>,
@@ -156,11 +158,13 @@ impl ManifestUse {
 
 impl<'a> StagedDiagnostics<'a> {
     fn new(
+        roster: &'a culprit_model::Roster,
         store: &'a dyn RecoveryStore<NativeRange>,
         manifest: &'a RangeManifest,
         accepted: Option<AcceptedIncidents>,
     ) -> Self {
         Self {
+            roster,
             store,
             manifest,
             manifests: BTreeMap::new(),
@@ -185,7 +189,7 @@ impl<'a> StagedDiagnostics<'a> {
         self.authenticate_recovery_proofs(references, checkpoint).await?;
         self.authenticate_exact_references(references, checkpoint, description).await?;
         self.authenticate_parent(description).await?;
-        validate_original_history(self.store, self.manifest, rows, self.accepted.is_some()).await
+        validate_original_history(self.roster, self.store, self.manifest, rows, self.accepted.is_some()).await
     }
 
     async fn authenticate_investigations(&mut self, references: &ObservationReferences) -> Result<()> {
@@ -457,12 +461,12 @@ impl<'a> StagedDiagnostics<'a> {
 }
 
 async fn validate_original_history(
+    roster: &culprit_model::Roster,
     store: &dyn RecoveryStore<NativeRange>,
     manifest: &RangeManifest,
     rows: &[ExportedRecord],
     history_missing: bool,
 ) -> Result<Vec<OriginalHistoryPointer>> {
-    let roster = culprit_portable_roster::builtin_roster();
     let owner = roster.require(&manifest.source.target.engine())?;
     let mut original_heads = Vec::new();
     let mut current_originals = BTreeMap::new();

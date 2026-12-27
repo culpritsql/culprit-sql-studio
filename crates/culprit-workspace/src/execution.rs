@@ -252,9 +252,27 @@ impl Execution<'_> {
             dashboard.connection = name.into();
             return Ok((dashboard, None));
         };
+        self.select_dashboard_on(&route, target)
+    }
+
+    /// Bind the selected dashboard to the displayed connection's verified route.
+    pub fn select_dashboard_for(
+        &self,
+        connection: &SelectedConnection<'_>,
+        target: crate::ReportTarget<'_>,
+    ) -> Result<(Dashboard, Option<String>)> {
+        let route = connection.route()?;
+        self.select_dashboard_on(&route, target)
+    }
+
+    pub(crate) fn select_dashboard_on(
+        &self,
+        route: &SavedRoute,
+        target: crate::ReportTarget<'_>,
+    ) -> Result<(Dashboard, Option<String>)> {
         let dashboard =
-            self.connections.while_current(&route, || saved_dashboard(&self.reports, &route, target))?.dashboard;
-        let binding = self.dashboard_bindings.issue(&route, &dashboard)?;
+            self.connections.while_current(route, || saved_dashboard(&self.reports, route, target))?.dashboard;
+        let binding = self.dashboard_bindings.issue(route, &dashboard)?;
         Ok((dashboard, Some(binding)))
     }
 
@@ -266,8 +284,28 @@ impl Execution<'_> {
         binding: &str,
     ) -> Result<culprit_core::DashboardLive> {
         let route = self.connections.saved_route(name)?;
-        let board = self.dashboard_bindings.board(&route, report_id, binding)?;
-        self.dashboard_live_on(&route, board).await
+        self.dashboard_live_bound_on(&route, report_id, binding).await
+    }
+
+    /// Refresh live dashboard sessions on the displayed connection's verified route.
+    pub async fn dashboard_live_for(
+        &self,
+        connection: &SelectedConnection<'_>,
+        report_id: &str,
+        binding: &str,
+    ) -> Result<culprit_core::DashboardLive> {
+        let route = connection.route()?;
+        self.dashboard_live_bound_on(&route, report_id, binding).await
+    }
+
+    pub(crate) async fn dashboard_live_bound_on(
+        &self,
+        route: &SavedRoute,
+        report_id: &str,
+        binding: &str,
+    ) -> Result<culprit_core::DashboardLive> {
+        let board = self.dashboard_bindings.board(route, report_id, binding)?;
+        self.dashboard_live_on(route, board).await
     }
 
     async fn dashboard_live_on(&self, route: &SavedRoute, dashboard: Dashboard) -> Result<culprit_core::DashboardLive> {
@@ -365,6 +403,16 @@ impl Execution<'_> {
     /// Never runs the query; other engines say why they can't and how to measure it instead.
     pub async fn last_actual_plan(&self, name: &str, request: QueryPlanRequest<'_>) -> Result<PreparedPlan> {
         let route = self.connections.saved_route(name)?;
+        self.last_actual_plan_on(&route, request).await
+    }
+
+    /// The retained actual plan on the displayed connection's verified route.
+    pub async fn last_actual_plan_for(
+        &self,
+        connection: &SelectedConnection<'_>,
+        request: QueryPlanRequest<'_>,
+    ) -> Result<PreparedPlan> {
+        let route = connection.route()?;
         self.last_actual_plan_on(&route, request).await
     }
 
@@ -500,6 +548,16 @@ impl Execution<'_> {
     /// estimated plan of the query text. Never executes the statement.
     pub async fn query_plan(&self, name: &str, request: QueryPlanRequest<'_>) -> Result<PreparedPlan> {
         let route = self.connections.saved_route(name)?;
+        self.query_plan_on(&route, request).await
+    }
+
+    /// A query plan on the displayed connection's verified route.
+    pub async fn query_plan_for(
+        &self,
+        connection: &SelectedConnection<'_>,
+        request: QueryPlanRequest<'_>,
+    ) -> Result<PreparedPlan> {
+        let route = connection.route()?;
         self.query_plan_on(&route, request).await
     }
 

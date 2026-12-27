@@ -37,6 +37,17 @@ pub trait ObjectReadTransport: Send + Sync {
 pub trait ObjectTransport: ObjectReadTransport {
     async fn put(&self, key: &str, bytes: Vec<u8>, condition: WriteCondition<'_>) -> Result<ObjectWrite>;
     async fn put_file(&self, key: &str, path: &Path, bytes: u64) -> Result<ObjectWrite>;
+    async fn put_verified_file(
+        &self,
+        key: &str,
+        file: std::fs::File,
+        path: &Path,
+        bytes: u64,
+        sha256: &str,
+    ) -> Result<ObjectWrite> {
+        let _ = (file, sha256);
+        self.put_file(key, path, bytes).await
+    }
 }
 
 /// Generated recovery keys are relative and canonical; no query, traversal, escaping or empty path component.

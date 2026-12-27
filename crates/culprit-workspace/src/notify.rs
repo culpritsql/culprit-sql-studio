@@ -69,11 +69,12 @@ impl NotificationTransport for EngineNotificationTransport {
         if cancellation.is_cancelled() {
             return Err(CollectionStop::Cancelled.error());
         }
-        let Some(rest) = request.url.expose_secret().strip_prefix("https://") else {
+        let target = request.url.expose_secret();
+        let Some(rest) = target.strip_prefix("https://") else {
             return Err(Error::invalid(t!("notify.config.invalid_origin")));
         };
         let host_end = rest.find('/').unwrap_or(rest.len());
-        if https_origin(&request.url.expose_secret()[..("https://".len() + host_end)]).is_none() {
+        if https_origin(&target[..("https://".len() + host_end)]).is_none() {
             return Err(Error::invalid(t!("notify.config.invalid_origin")));
         }
 
@@ -93,27 +94,27 @@ impl NotificationTransport for EngineNotificationTransport {
                 if cancel_clone.is_cancelled() {
                     return Err(CollectionStop::Cancelled.error());
                 }
+                let target_url = url.expose_secret();
+                let header_pairs: Vec<(&str, &str)> =
+                    headers.iter().map(|(k, v)| (k.as_str(), v.expose_secret())).collect();
+                let payload = body_bytes.as_ref().map(|b| b.expose_secret()).unwrap_or(&[]);
                 let mut response = match method {
                     HttpMethod::Get => {
-                        let mut req = http_agent().get(url.expose_secret());
-                        for (k, v) in &headers {
-                            req = req.header(k, v.expose_secret());
+                        let mut req = http_agent().get(target_url);
+                        for &(k, v) in &header_pairs {
+                            req = req.header(k, v);
                         }
                         req.call()
                     }
-                    HttpMethod::Post => {
-                        let mut req = http_agent().post(url.expose_secret());
-                        for (k, v) in &headers {
-                            req = req.header(k, v.expose_secret());
+                    HttpMethod::Post | HttpMethod::Patch => {
+                        let mut req = match method {
+                            HttpMethod::Post => http_agent().post(target_url),
+                            _ => http_agent().patch(target_url),
+                        };
+                        for &(k, v) in &header_pairs {
+                            req = req.header(k, v);
                         }
-                        req.send(body_bytes.as_ref().map(|b| b.expose_secret()).unwrap_or(&[]))
-                    }
-                    HttpMethod::Patch => {
-                        let mut req = http_agent().patch(url.expose_secret());
-                        for (k, v) in &headers {
-                            req = req.header(k, v.expose_secret());
-                        }
-                        req.send(body_bytes.as_ref().map(|b| b.expose_secret()).unwrap_or(&[]))
+                        req.send(payload)
                     }
                 }
                 .map_err(|_| Error::new(ErrorCode::ConnectionFailed, t!("notify.delivery.transport_failed")))?;

@@ -72,7 +72,10 @@ pub(super) async fn run_read_or_statement(
     let reject = DesktopError::for_call(asked_for);
     let connections = ws.connections();
     let connection = target.select(&connections).map_err(reject)?;
-    ws.execution().run_editor_statement(&connection, sql, limit.min(10_000), approval).await.map_err(reject)
+    ws.execution()
+        .run_editor_statement(&connection, sql, limit.min(culprit_model::limits::MAX_RESULT_ROWS), approval)
+        .await
+        .map_err(reject)
 }
 #[tauri::command]
 pub(crate) fn begin_preview(

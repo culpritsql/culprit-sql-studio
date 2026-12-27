@@ -21,7 +21,7 @@ impl FileAccounting {
     pub(crate) fn new(maximum: u32) -> Self {
         Self::with_metrics(maximum, ReadMetricsRecorder::with_grammar(crate::DRIVER.owner().grammar()))
     }
-    pub(super) fn with_grammar(maximum: u32, grammar: &'static culprit_model::dialect::GrammarProfile) -> Self {
+    pub(crate) fn with_grammar(maximum: u32, grammar: &'static culprit_model::dialect::GrammarProfile) -> Self {
         Self::with_metrics(maximum, ReadMetricsRecorder::with_grammar(grammar))
     }
     fn with_metrics(maximum: u32, metrics: ReadMetricsRecorder) -> Self {

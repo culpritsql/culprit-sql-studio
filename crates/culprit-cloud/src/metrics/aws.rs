@@ -100,7 +100,7 @@ async fn aws_json<T: DeserializeOwned>(client: &AwsCloud, args: &[&str]) -> Resu
         ErrorCode::PermissionDenied => e.with_hint(message!("engine.cloud.rds.permissions_hint")),
         _ => e,
     })?;
-    serde_json::from_slice(&bytes).map_err(|e| unreadable(&e.to_string()))
+    serde_json::from_slice(&bytes).map_err(|e| unreadable(super::safe_json_error(&e)))
 }
 
 fn unreadable(what: &str) -> Error {
@@ -216,7 +216,9 @@ pub(crate) async fn rds_signals(client: &AwsCloud, resource: &Resource, start: f
         // A long answer comes in pages, which the AWS CLI puts one after the other. The last one has the final status.
         let answer: &mut Answer = raw.entry(result.id).or_default();
         for (time, value) in result.timestamps.iter().zip(result.values) {
-            answer.points.push(CloudPoint { at: normalize_time(time).ok_or_else(|| unreadable(time))?, value });
+            answer
+                .points
+                .push(CloudPoint { at: normalize_time(time).ok_or_else(|| unreadable("invalid timestamp"))?, value });
         }
         answer.points.sort_by(|a, b| a.at.cmp(&b.at));
         answer.status = result.status_code.filter(|status| status != "Complete");

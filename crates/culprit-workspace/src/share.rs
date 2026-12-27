@@ -329,11 +329,197 @@ impl Workspace {
         options: &ExportOptions,
     ) -> Result<Disclosed<ExportFile>> {
         let plan = self.execution().query_plan(name, request).await?;
+        self.export_prepared_query_plan(plan, request, format, options)
+    }
+
+    /// Export the query plan on the displayed connection's verified route.
+    pub async fn export_query_plan_for(
+        &self,
+        connection: &crate::SelectedConnection<'_>,
+        request: crate::QueryPlanRequest<'_>,
+        format: ExportFormat,
+        options: &ExportOptions,
+    ) -> Result<Disclosed<ExportFile>> {
+        let route = connection.route()?;
+        self.export_query_plan_on(&route, request, format, options).await
+    }
+
+    pub(crate) async fn export_query_plan_on(
+        &self,
+        route: &SavedRoute,
+        request: crate::QueryPlanRequest<'_>,
+        format: ExportFormat,
+        options: &ExportOptions,
+    ) -> Result<Disclosed<ExportFile>> {
+        let plan = self.execution().query_plan_on(route, request).await?;
+        let exported = self.export_prepared_query_plan(plan, request, format, options)?;
+        self.connections().require_current_route(route)?;
+        Ok(exported)
+    }
+
+    fn export_prepared_query_plan(
+        &self,
+        plan: crate::PreparedPlan,
+        request: crate::QueryPlanRequest<'_>,
+        format: ExportFormat,
+        options: &ExportOptions,
+    ) -> Result<Disclosed<ExportFile>> {
         let title = match request.plan_id {
             Some(id) => t!("engine.share.plan_of_query_id", plan = id, query = request.query_id),
             None => t!("engine.share.plan_of_query", query = request.query_id),
         };
         self.export_plan_in(plan.view(), &title, format, options)
+    }
+
+    /// The coding-agent brief for a finding in the displayed connection's selected scan.
+    pub fn finding_brief_for(
+        &self,
+        connection: &crate::SelectedConnection<'_>,
+        report_id: &str,
+        finding_id: &str,
+    ) -> Result<String> {
+        let route = connection.route()?;
+        self.finding_brief_on(&route, report_id, finding_id)
+    }
+
+    pub(crate) fn finding_brief_on(&self, route: &SavedRoute, report_id: &str, finding_id: &str) -> Result<String> {
+        let reports = self.reports();
+        self.connections().while_current(route, || {
+            let (report, at) = reports
+                .select_from_route(route, None, Some(report_id), |report| {
+                    report.finding_index(finding_id).ok_or_else(|| {
+                        Error::not_found(culprit_model::message!("engine.brief.no_finding", id = finding_id.to_owned()))
+                    })
+                })?
+                .ok_or_else(|| {
+                    crate::reporting::no_saved_report_id(&route.name, route.selector_for_error(report_id))
+                })?;
+            culprit_core::analysis::agent_brief_in(
+                &crate::resolve_report(&report, self.roster())?,
+                &report.findings[at],
+            )
+        })
+    }
+
+    /// Export a finding from the displayed connection's selected scan.
+    pub fn export_finding_for(
+        &self,
+        connection: &crate::SelectedConnection<'_>,
+        target: crate::ReportTarget<'_>,
+        id: &str,
+        format: ExportFormat,
+        options: &ExportOptions,
+    ) -> Result<Disclosed<ExportFile>> {
+        let route = connection.route()?;
+        self.export_finding_on(&route, target, id, format, options)
+    }
+
+    pub(crate) fn export_finding_on(
+        &self,
+        route: &SavedRoute,
+        target: crate::ReportTarget<'_>,
+        id: &str,
+        format: ExportFormat,
+        options: &ExportOptions,
+    ) -> Result<Disclosed<ExportFile>> {
+        let reports = self.reports();
+        self.connections().while_current(route, || {
+            let select = |report: crate::ReportSelection<'_>| finding_index(report, &route.name, id);
+            let (report, index) = match target {
+                crate::ReportTarget::Exact(report_id) => {
+                    reports.select_from_route(route, None, Some(report_id), select)?.ok_or_else(|| {
+                        crate::reporting::no_saved_report_id(&route.name, route.selector_for_error(report_id))
+                    })?
+                }
+                crate::ReportTarget::Latest(selection) if selection.population.is_none() => reports
+                    .select_from_route(route, selection.window_minutes, None, select)?
+                    .ok_or_else(|| not_scanned(&route.name))?,
+                crate::ReportTarget::Latest(selection) => {
+                    let report = reports
+                        .report_on(route, None, selection.window_minutes, selection.population)?
+                        .ok_or_else(|| not_scanned(&route.name))?;
+                    let index = select(crate::ReportSelection::new(&report))?;
+                    (report, index)
+                }
+            };
+            finding_export(&report, self.roster(), index, format, options)
+        })
+    }
+
+    /// Index advice for the displayed connection's selected scan.
+    pub fn index_advice_for(
+        &self,
+        connection: &crate::SelectedConnection<'_>,
+        target: crate::ReportTarget<'_>,
+    ) -> Result<culprit_model::reports::advice::IndexAdvice> {
+        let route = connection.route()?;
+        self.index_advice_on(&route, target)
+    }
+
+    pub(crate) fn index_advice_on(
+        &self,
+        route: &SavedRoute,
+        target: crate::ReportTarget<'_>,
+    ) -> Result<culprit_model::reports::advice::IndexAdvice> {
+        let reports = self.reports();
+        self.connections().while_current(route, || {
+            let (report_id, options) = match target {
+                crate::ReportTarget::Exact(id) => (Some(id), crate::ReportOptions::default()),
+                crate::ReportTarget::Latest(options) => (None, options),
+            };
+            let report =
+                reports.report_on(route, report_id, options.window_minutes, options.population)?.ok_or_else(|| {
+                    match report_id {
+                        Some(id) => crate::reporting::no_saved_report_id(&route.name, route.selector_for_error(id)),
+                        None => crate::reporting::no_saved_report(&route.name),
+                    }
+                })?;
+            let admitted = crate::resolve_report(&report, self.roster())?;
+            let mut advice = crate::index_advice_in(&admitted);
+            if matches!(target, crate::ReportTarget::Exact(_)) {
+                crate::presentation::disclosure::advice_query_previews(
+                    &mut advice,
+                    admitted.snapshot().engine().grammar(),
+                    |text| text.into(),
+                );
+            }
+            Ok(advice)
+        })
+    }
+
+    /// Wait categories and their queries for the displayed connection's selected scan.
+    pub fn waits_for(
+        &self,
+        connection: &crate::SelectedConnection<'_>,
+        target: crate::ReportTarget<'_>,
+    ) -> Result<Option<culprit_model::waits::WaitsReport>> {
+        let route = connection.route()?;
+        self.waits_on(&route, target)
+    }
+
+    pub(crate) fn waits_on(
+        &self,
+        route: &SavedRoute,
+        target: crate::ReportTarget<'_>,
+    ) -> Result<Option<culprit_model::waits::WaitsReport>> {
+        let reports = self.reports();
+        self.connections().while_current(route, || {
+            let (report_id, options) = match target {
+                crate::ReportTarget::Exact(id) => (Some(id), crate::ReportOptions::default()),
+                crate::ReportTarget::Latest(options) => (None, options),
+            };
+            let report =
+                reports.report_on(route, report_id, options.window_minutes, options.population)?.ok_or_else(|| {
+                    match report_id {
+                        Some(id) => crate::reporting::no_saved_report_id(&route.name, route.selector_for_error(id)),
+                        None => Error::not_found(t!("engine.reporting.no_report_yet", name = &route.name))
+                            .with_hint(t!("engine.reporting.no_report_yet_hint")),
+                    }
+                })?;
+            let waits = crate::resolve_snapshot(&report.snapshot, self.roster())?.waits();
+            self.roster().admit_value(&waits)?;
+            Ok(waits)
+        })
     }
 
     /// Re-scan and compare the selected saved report. An exact selection never falls back to the latest report.

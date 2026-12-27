@@ -26,7 +26,6 @@ culprit-collector-host.workspace = true
 culprit-core.workspace = true
 culprit-evidence.workspace = true
 culprit-model = { path = "../culprit-model", default-features = false, features = ["native-profile"] }
-culprit-mssql-portable = { path = "../engines/mssql/portable", default-features = false }
 culprit-portable-roster = { path = "../culprit-portable-roster", default-features = false, features = ["native-profile", "plan-codecs"] }
 culprit-protocol.workspace = true
 culprit-read.workspace = true
@@ -34,7 +33,6 @@ culprit-store-registry = { workspace = true, optional = true }
 async-trait.workspace = true
 chrono.workspace = true
 futures-util.workspace = true
-rusqlite.workspace = true
 serde.workspace = true
 serde_json = { workspace = true, features = ["raw_value"] }
 sha2.workspace = true
@@ -51,6 +49,7 @@ culprit-core = { workspace = true, features = ["test-support"] }
 culprit-evidence = { workspace = true, features = ["test-support"] }
 culprit-model = { workspace = true, features = ["test-support"] }
 culprit-mssql = { workspace = true, features = ["native-test-support"] }
+culprit-mssql-portable = { path = "../engines/mssql/portable", default-features = false }
 culprit-mysql-knowledge.workspace = true
 # The crate's own tests read the fixtures that its hosts' tests read.
 culprit-native-collector = { path = ".", features = ["analytical-delivery", "test-support"] }
@@ -60,6 +59,7 @@ culprit-postgres-portable = { path = "../engines/postgres/portable", default-fea
 culprit-process = { workspace = true, features = ["test-support"] }
 culprit-synthesis.workspace = true
 culprit-yugabyte-knowledge = { path = "../engines/yugabyte/knowledge" }
+rusqlite.workspace = true
 tempfile.workspace = true
 tokio = { workspace = true, features = ["rt-multi-thread", "test-util"] }
 

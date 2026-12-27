@@ -599,6 +599,7 @@ pub static PLAN_POLICY: PlanPolicy = PlanPolicy {
     preserves_generated_index_name_case: false,
     requires_sharding_for_index_catalog: false,
     grammar: &GRAMMAR,
+    read_safety: &READ_SAFETY,
     system_databases: &["information_schema", "mysql", "performance_schema", "sys"],
     products: PRODUCTS,
     read_unit: ReadUnit::RowsExamined,

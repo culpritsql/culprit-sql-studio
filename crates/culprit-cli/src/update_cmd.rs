@@ -254,16 +254,24 @@ fn map_download_error(name: &str, error: &ureq::Error, with_offline_hint: bool) 
     if with_offline_hint { offline(message) } else { Error::new(ErrorCode::ConnectionFailed, message) }
 }
 
+fn github_authorization_header(token: &str) -> Option<zeroize::Zeroizing<String>> {
+    let trimmed = token.trim();
+    if trimmed.is_empty() || trimmed.bytes().any(|b| b.is_ascii_control()) {
+        return None;
+    }
+    Some(zeroize::Zeroizing::new(format!("Bearer {trimmed}")))
+}
+
 /// The latest published release's tag. Drafts and pre-releases are not "latest" on GitHub.
 fn latest_tag(agent: &ureq::Agent) -> Result<ReleaseTag> {
     let url = format!("https://api.github.com/repos/{REPO}/releases/latest");
     let mut request =
         agent.get(&url).header("Accept", "application/vnd.github+json").header("X-GitHub-Api-Version", "2022-11-28");
     // Only on this call, never on downloads: it lifts the API's rate limit for CI runners that share an address.
-    if let Ok(token) = std::env::var("GITHUB_TOKEN")
-        && !token.trim().is_empty()
+    if let Ok(token) = std::env::var("GITHUB_TOKEN").map(zeroize::Zeroizing::new)
+        && let Some(bearer) = github_authorization_header(&token)
     {
-        request = request.header("Authorization", &format!("Bearer {}", token.trim()));
+        request = request.header("Authorization", bearer.as_str());
     }
     let mut response = request.call().map_err(|e| map_check_error(&e))?;
     if rate_limited(&response) {
@@ -678,6 +686,18 @@ mod tests {
             assert!(!dir.join("culprit.new").exists());
         }
         std::fs::remove_dir_all(&dir).unwrap();
+    }
+
+    #[test]
+    fn github_token_header_zeroizes_on_drop_and_refuses_blank_or_control_bytes() {
+        fn assert_zeroize_on_drop<T: zeroize::ZeroizeOnDrop>() {}
+        assert_zeroize_on_drop::<zeroize::Zeroizing<String>>();
+
+        let header = github_authorization_header("  ghp_example123  ").expect("valid token");
+        assert_eq!(header.as_str(), "Bearer ghp_example123");
+        assert!(github_authorization_header("").is_none());
+        assert!(github_authorization_header("   \t  ").is_none());
+        assert!(github_authorization_header("ghp_bad\r\nX-Injected: 1").is_none());
     }
 
     #[test]

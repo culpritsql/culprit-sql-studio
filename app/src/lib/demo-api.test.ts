@@ -1,9 +1,14 @@
 import { expect, test } from "bun:test";
 import pg from "../../../fixtures/demo/pg-demo.report.json" with { type: "json" };
 import sqlite from "../../../fixtures/demo/sqlite-demo.report.json" with { type: "json" };
+import type { Dashboard } from "../gen/Dashboard";
 import type { Report } from "../gen/Report";
 import { fromRust } from "../test/fixtures";
+import { desktopActivity } from "./api/activity";
+import { desktopPlans } from "./api/plans";
+import { desktopReports } from "./api/reports";
 import { demoApi } from "./demo-api";
+import { exportOptions } from "./share";
 import { demoActivity } from "./demo-api/activity";
 import { demoConnections } from "./demo-api/connections";
 import { demoEditorApi } from "./demo-api/editor";
@@ -35,7 +40,7 @@ test("rename keeps the same report, query plan, editor catalog and approval targ
   expect(await reports.latestReport(target, 45, { id: "another-population", qualifiers: {} })).toBeNull();
   const query = report.snapshot.workload?.queries.find((entry) => entry.plan);
   if (!query?.plan) throw new Error("The demo needs a cached query plan for the rename test.");
-  expect(await plans.queryPlan(target.name, query.id, null, report.snapshot.id)).toEqual(query.plan);
+  expect(await plans.queryPlan(target, query.id, null, report.snapshot.id)).toEqual(query.plan);
   expect((await editor.catalog(target)).tables).toHaveLength(report.snapshot.tables.length);
   await expect(editor.catalog(original)).rejects.toMatchObject({ code: "not_found" });
   await approvals.setAgentAccess(target, "off");
@@ -57,18 +62,29 @@ test("a missing or stale report cannot select the current dashboard, advice, wai
   const reports = demoReports(workspace);
   const activity = demoActivity(workspace, "postgres");
   const plans = demoPlans(workspace, "postgres");
+  const target = savedConnectionTarget(workspace.connections()[0]!);
   const { connection, id, workload } = report.snapshot;
   const query = workload?.queries.find((entry) => entry.plan);
   if (!query?.plan) throw new Error("Expected a cached query plan");
   expect(workspace.displayedReport(connection, id)).toBe(report);
-  expect(await plans.queryPlan(connection, query.id, null, id)).toEqual(query.plan);
+  expect(await plans.queryPlan(target, query.id, null, id)).toEqual(query.plan);
   for (const other of ["", "earlier-scan"]) {
     expect(workspace.displayedReport(connection, other)).toBeNull();
-    await expect(reports.dashboard(connection, other)).rejects.toMatchObject({ code: "not_found" });
-    await expect(reports.indexAdvice(connection, other)).rejects.toMatchObject({ code: "not_found" });
-    await expect(activity.waits(connection, other)).rejects.toMatchObject({ code: "unsupported" });
-    await expect(plans.queryPlan(connection, query.id, null, other)).rejects.toMatchObject({ code: "unsupported" });
+    await expect(reports.dashboard(target, other)).rejects.toMatchObject({ code: "not_found" });
+    await expect(reports.indexAdvice(target, other)).rejects.toMatchObject({ code: "not_found" });
+    await expect(activity.waits(target, other)).rejects.toMatchObject({ code: "unsupported" });
+    await expect(plans.queryPlan(target, query.id, null, other)).rejects.toMatchObject({ code: "unsupported" });
   }
+  const former = { ...target, preference_scope: "former-scope" };
+  await expect(plans.queryPlan(former, query.id, null, id)).rejects.toMatchObject({ detail: { "collection-stopped": "source-changed" } });
+  await expect(plans.lastActualPlan(former, query.id, null, id)).rejects.toMatchObject({ detail: { "collection-stopped": "source-changed" } });
+  await expect(plans.exportQueryPlan(former, id, query.id, null, "native", exportOptions(false))).rejects.toMatchObject({ detail: { "collection-stopped": "source-changed" } });
+  await expect(reports.brief(former, id, "f1")).rejects.toMatchObject({ detail: { "collection-stopped": "source-changed" } });
+  await expect(reports.exportFinding(former, id, "f1", "markdown", exportOptions(false))).rejects.toMatchObject({ detail: { "collection-stopped": "source-changed" } });
+  await expect(reports.indexAdvice(former, id)).rejects.toMatchObject({ detail: { "collection-stopped": "source-changed" } });
+  await expect(reports.dashboard(former, id)).rejects.toMatchObject({ detail: { "collection-stopped": "source-changed" } });
+  await expect(activity.dashboardLive(former, {} as Dashboard, "binding")).rejects.toMatchObject({ detail: { "collection-stopped": "source-changed" } });
+  await expect(activity.waits(former, id)).rejects.toMatchObject({ detail: { "collection-stopped": "source-changed" } });
 });
 
 test("SSH changes retire pending scans even when the previous route returns before publication", async () => {
@@ -103,7 +119,7 @@ test("fixture fallbacks cannot grant commands the connection owner refuses", asy
   const plans = demoPlans(workspace, "mssql");
   await expect(activity.live(connection)).rejects.toEqual(refusal(connection.engine, "sessions"));
   await expect(activity.deadlocks(connection, 1)).rejects.toEqual(refusal(connection.engine, "deadlocks"));
-  await expect(plans.lastActualPlan(connection.name, "1", null, connection.last_report!.id)).rejects.toEqual(refusal(connection.engine, "last_actual_plan"));
+  await expect(plans.lastActualPlan(connection, "1", null, connection.last_report!.id)).rejects.toEqual(refusal(connection.engine, "last_actual_plan"));
   await expect(demoConnections(workspace).validatePasswordTarget(connection)).rejects.toMatchObject({ code: "invalid_input" });
 });
 
@@ -131,4 +147,43 @@ test("the browser host leaves unsupported commands disabled", async () => {
   await expect(first.runApproved(local, "DELETE FROM example", 1, "token")).rejects.toMatchObject({ code: "unsupported" });
   expect((await first.checkStatement("postgres", "DELETE FROM example")).warning).toBeTruthy();
   expect((await first.checkStatement("postgres", "SELECT 1")).reads_only).toBe(true);
+});
+
+test("desktop plans, reports and activity adapters project SavedConnectionTarget for all pinned commands", async () => {
+  const calls: Array<{ command: string; args: Record<string, unknown> | undefined }> = [];
+  const invoke = async <T>(command: string, args?: Record<string, unknown>): Promise<T> => {
+    calls.push({ command, args });
+    return undefined as T;
+  };
+  const fullRow = { name: "shop", preference_scope: "scope-42", extra: "stripped" } as {
+    name: string;
+    preference_scope: string;
+    extra: string;
+  };
+  const expectedTarget = { name: "shop", preference_scope: "scope-42" };
+  const plans = desktopPlans(invoke);
+  const reports = desktopReports(invoke);
+  const activity = desktopActivity(invoke);
+
+  await plans.queryPlan(fullRow, "q1", "p1", "rep-1", true);
+  await plans.lastActualPlan(fullRow, "q1", null, "rep-1", false);
+  await plans.exportQueryPlan(fullRow, "rep-1", "q1", "p1", "native", exportOptions(true));
+  await reports.brief(fullRow, "rep-1", "f-1");
+  await reports.exportFinding(fullRow, "rep-1", "f-1", "markdown", exportOptions(false));
+  await reports.indexAdvice(fullRow, "rep-1");
+  await reports.dashboard(fullRow, "rep-1");
+  await activity.dashboardLive(fullRow, { report_id: "rep-1" } as Dashboard, "bind-1");
+  await activity.waits(fullRow, "rep-1");
+
+  expect(calls).toEqual([
+    { command: "query_plan", args: { target: expectedTarget, queryId: "q1", planId: "p1", reportId: "rep-1", askedFor: true } },
+    { command: "last_actual_plan", args: { target: expectedTarget, queryId: "q1", planId: null, reportId: "rep-1", askedFor: false } },
+    { command: "export_query_plan", args: { target: expectedTarget, reportId: "rep-1", queryId: "q1", planId: "p1", format: "native", options: exportOptions(true) } },
+    { command: "brief", args: { target: expectedTarget, reportId: "rep-1", findingId: "f-1" } },
+    { command: "export_finding", args: { target: expectedTarget, reportId: "rep-1", findingId: "f-1", format: "markdown", options: exportOptions(false) } },
+    { command: "index_advice", args: { target: expectedTarget, reportId: "rep-1" } },
+    { command: "dashboard", args: { target: expectedTarget, reportId: "rep-1" } },
+    { command: "dashboard_live", args: { target: expectedTarget, reportId: "rep-1", binding: "bind-1" } },
+    { command: "waits", args: { target: expectedTarget, reportId: "rep-1" } },
+  ]);
 });

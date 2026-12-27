@@ -158,7 +158,7 @@ pub(crate) async fn read_aws_posture(client: &AwsCloud, connection: &CloudConnec
         ])
         .await?;
     let json: Value = serde_json::from_slice(&bytes)
-        .map_err(|e| Error::internal(t!("engine.cloud.rds.unexpected_output", error = e.to_string())))?;
+        .map_err(|e| Error::internal(t!("engine.cloud.rds.unexpected_output", error = metrics::safe_json_error(&e))))?;
     let inst =
         json.get("DBInstances").and_then(Value::as_array).and_then(|a| a.first()).ok_or_else(|| {
             Error::not_found(t!("engine.cloud.rds.no_instance", instance = instance, region = &region))
@@ -312,5 +312,40 @@ mod tests {
             &azure,
             &crate::test_support::connection("az", engine_ids::MSSQL, "myserver.database.windows.net", Some("app")),
         ));
+    }
+
+    #[tokio::test]
+    async fn aws_rds_posture_sanitizes_malformed_cli_json_errors() {
+        use std::sync::atomic::{AtomicUsize, Ordering};
+
+        struct CorruptSecondCallCli {
+            calls: AtomicUsize,
+        }
+        #[async_trait]
+        impl culprit_auth::CommandClient for CorruptSecondCallCli {
+            async fn run(&self, _: &[&str]) -> Result<Vec<u8>> {
+                if self.calls.fetch_add(1, Ordering::SeqCst) == 0 {
+                    Ok(serde_json::to_vec(&json!({
+                        "DBInstances": [{ "DBInstanceIdentifier": "orders-db", "Engine": "postgres" }]
+                    }))
+                    .unwrap())
+                } else {
+                    Ok(b"not-json Bearer CANARY_POSTURE_SECRET".to_vec())
+                }
+            }
+        }
+
+        let aws = Arc::new(AwsCloud::new(Arc::new(CorruptSecondCallCli { calls: AtomicUsize::new(0) })));
+        let services = CloudServices::default().with_posture_provider(aws);
+        let rds_conn = crate::test_support::connection(
+            "orders",
+            engine_ids::POSTGRES,
+            "orders-db.abc123.eu-west-1.rds.amazonaws.com",
+            Some("orders"),
+        );
+        let err = services.posture(&rds_conn).await.unwrap_err();
+        assert_eq!(err.message, "Unexpected AWS CLI output: malformed JSON");
+        assert!(!format!("{err:?}").contains("CANARY_POSTURE_SECRET"));
+        assert!(!serde_json::to_string(&err).unwrap().contains("CANARY_POSTURE_SECRET"));
     }
 }

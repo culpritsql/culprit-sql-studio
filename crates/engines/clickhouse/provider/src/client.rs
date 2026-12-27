@@ -71,6 +71,8 @@ const PERSON_SETTINGS: Settings = &[
 const MAX_RESPONSE_BYTES: u64 = 8 * 1024 * 1024;
 /// ClickHouse names the statement in each of its answers. Something else at this address doesn't.
 const ANSWERED_ID: &str = "X-ClickHouse-Query-Id";
+const EXCEPTION_CODE: &str = "X-ClickHouse-Exception-Code";
+const ENDPOINTS_OPTION: &str = "culprit_endpoints";
 
 #[derive(Clone)]
 pub struct Client {
@@ -200,7 +202,7 @@ impl Client {
             options = options.root_certs(Arc::new(certs));
         }
         let agent = options.build();
-        let endpoint_labels = spec.options.get("culprit_endpoints").cloned().unwrap_or_default();
+        let endpoint_labels = spec.options.get(ENDPOINTS_OPTION).cloned().unwrap_or_default();
         if !endpoint_labels.is_empty()
             && (endpoint_labels.split(',').count() > 32
                 || !endpoint_labels.split(',').all(culprit_clickhouse_knowledge::evidence::valid_clickhouse_endpoint))
@@ -731,7 +733,7 @@ impl Client {
         let status = reply.status();
         let code = reply
             .headers()
-            .get("X-ClickHouse-Exception-Code")
+            .get(EXCEPTION_CODE)
             .and_then(|v| v.to_str().ok())
             .filter(|value| value.bytes().all(|byte| byte.is_ascii_digit()))
             .and_then(|v| v.parse::<u32>().ok());

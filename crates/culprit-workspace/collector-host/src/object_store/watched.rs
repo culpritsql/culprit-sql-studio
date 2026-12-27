@@ -99,6 +99,16 @@ impl ObjectTransport for Watched {
     async fn put_file(&self, key: &str, path: &Path, bytes: u64) -> Result<ObjectWrite> {
         self.ask(self.transport.put_file(key, path, bytes), |_| Answer::Archive).await
     }
+    async fn put_verified_file(
+        &self,
+        key: &str,
+        file: std::fs::File,
+        path: &Path,
+        bytes: u64,
+        sha256: &str,
+    ) -> Result<ObjectWrite> {
+        self.ask(self.transport.put_verified_file(key, file, path, bytes, sha256), |_| Answer::Archive).await
+    }
 }
 
 #[cfg(test)]

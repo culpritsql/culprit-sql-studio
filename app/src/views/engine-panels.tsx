@@ -88,14 +88,14 @@ export function NativeQueryWork({ query, target }: { query: QueryStat; target: D
 }
 
 export function nativeCompileHistory(report: Report, query: QueryStat): CompileHistory | undefined {
-  return enginePanels(report.snapshot.server.engine)?.compileHistory?.(query);
+  const owner = report.snapshot.server?.engine;
+  return owner ? enginePanels(owner)?.compileHistory?.(query) : undefined;
 }
 
 function reportPanels(report: Report, slot: "OperationalHealthCards" | "OperationalHealthDetails") {
-  return <>{ENGINES.map((engine) => {
-    const Panel = enginePanels(engine)?.[slot];
-    return Panel ? <Panel key={engine} report={report} /> : null;
-  })}</>;
+  const owner = report.snapshot.server?.engine;
+  const Panel = owner ? enginePanels(owner)?.[slot] : undefined;
+  return Panel ? <Panel report={report} /> : null;
 }
 
 export function NativeOperationalHealthCards({ report }: { report: Report }) {
@@ -107,10 +107,9 @@ export function NativeOperationalHealthDetails({ report }: { report: Report }) {
 }
 
 export function NativeHealthPanels({ report, group }: HealthPanelsProps) {
-  return <>{ENGINES.map((engine) => {
-    const Panel = enginePanels(engine)?.HealthPanels;
-    return Panel ? <Panel key={engine} report={report} group={group} /> : null;
-  })}</>;
+  const owner = report.snapshot.server?.engine;
+  const Panel = owner ? enginePanels(owner)?.HealthPanels : undefined;
+  return Panel ? <Panel report={report} group={group} /> : null;
 }
 
 export function NativeSchemaTableTags({ report, table, sourceState }: SchemaTableProps) {

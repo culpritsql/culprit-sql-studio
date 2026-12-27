@@ -12,7 +12,8 @@ class StoredSentenceTests(unittest.TestCase):
         self.addCleanup(tree.cleanup)
         self.root = Path(tree.name).resolve()
         self.write(FORMATS, "pub fn count(n: f64) -> String { todo!() }\npub fn list(items: &[String]) -> String { todo!() }\n"
-                            "pub fn predicate(text: &str) -> String { todo!() }\npub fn plan_rows(n: f64) -> MessageValue { todo!() }\n")
+                            "pub fn bytes(n: u64) -> String { todo!() }\npub fn predicate(text: &str) -> String { todo!() }\n"
+                            "pub fn plan_rows(n: f64) -> MessageValue { todo!() }\n")
 
     def write(self, relative, source):
         path = self.root / relative
@@ -29,9 +30,26 @@ class StoredSentenceTests(unittest.TestCase):
             ('fn say() { message!("a.rows", count = culprit_model::format::count(\n    rows as f64\n)) }', "{count} .* format::count"),
             ('fn say() {\n    let count = crate::format::count(1.0);\n    message!("a.rows", n = 1, count = count)\n}', "words.rs:3: {count}"),
             ('fn say() { message!("a.b", inner = message!("a.rows", count = format::count(1.0))) }', "{count}"),
+            ('fn say() { let count = format::count(1.0); fn helper() -> usize { 1 } message!("a.rows", count = count) }', "{count}"),
+            ('fn say() { let size = { let n = 8; format::bytes(n) }; message!("a.size", size = size) }', "{size} .* format::bytes"),
+            ('fn say() { let (label, mut count) = ("rows", format::count(1.0)); message!("a.rows", count = count) }', "{count}"),
+            ('fn say(xs: &[u8]) { let size = format::bytes(1); xs.iter().for_each(|_| { message!("a.size", size = size); }); }', "{size}"),
         ):
             with self.subTest(source=source), self.assertRaisesRegex(RuntimeError, said):
                 self.verify(source)
+
+    def test_inner_functions_and_closed_blocks_do_not_leak_their_bindings(self):
+        self.verify('''
+            fn say(count: MessageValue) {
+                fn helper() -> String { let count = format::count(1.0); count }
+                let _ = || { let count = format::count(2.0); count };
+                message!("a.rows", count = count);
+            }
+            fn outer() {
+                let count = format::count(1.0);
+                fn inner(count: MessageValue) { message!("a.rows", count = count); }
+            }
+        ''')
 
     def test_a_typed_value_a_condition_and_a_rendered_sentence_are_fine(self):
         self.verify('''

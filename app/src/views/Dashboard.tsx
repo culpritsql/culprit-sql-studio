@@ -25,6 +25,7 @@ import { useHotkeys } from "../lib/hotkeys";
 import { t, useLanguage } from "../lib/i18n";
 import { useResource } from "../lib/use-resource";
 import { figures } from "../lib/rates";
+import { savedConnectionTarget } from "../lib/saved-target";
 import { useDismissals, useStore } from "../lib/store";
 import { compareRange, compareSince, openChanges, openFinding, openQuery, openView, showFindings } from "../lib/navigation";
 import { waitColor } from "../lib/waits";
@@ -55,11 +56,15 @@ export default function Dashboard({ report, connection }: { report: Report; conn
   const scanning = useStore((s) => s.report.status === "ready" && s.report.scanning);
   const language = useLanguage();
   const [waits, setWaits] = useState<{ tab: WaitsTab; category?: string } | null>(null);
-  const scope = JSON.stringify([connection.name, connection.engine, windowMinutes, report.snapshot.id, language]);
+  const target = useMemo(
+    () => savedConnectionTarget({ name: connection.name, preference_scope: connection.preference_scope }),
+    [connection.name, connection.preference_scope],
+  );
+  const scope = JSON.stringify([connection.name, connection.preference_scope, connection.engine, windowMinutes, report.snapshot.id, language]);
   const loaded = useResource(scope, async (_, signal) =>
-    (await api(signal)).dashboard(connection.name, report.snapshot.id));
+    (await api(signal)).dashboard(target, report.snapshot.id));
   const selected = loaded.status === "ready" ? loaded.value : null;
-  const live = useLiveNow(connection.name, can(connection.engine, "sessions"), selected, scope);
+  const live = useLiveNow(target, can(connection.engine, "sessions"), selected, scope);
   const gridRef = useRef<HTMLDivElement>(null);
 
   const model = live.dashboard ?? selected?.[0];

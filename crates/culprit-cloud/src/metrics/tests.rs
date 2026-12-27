@@ -869,26 +869,33 @@ fn an_azure_answer_without_any_data_still_says_what_was_refused() {
     assert!(signals.summary.starts_with("No cloud measurements were available"), "{}", signals.summary);
 }
 
-// An answer that can't be read isn't an answer without data.
+// An answer that can't be read isn't an answer without data, and raw values never leak into the message.
 #[tokio::test]
 async fn an_unreadable_answer_of_the_cloud_is_an_error() {
     let resource = Resource { region: Some("eu-west-1".into()), instance: Some("shop".into()), ..plain_rds() };
     let cpu = |time: Value| json!([{ "Id": "cpu", "StatusCode": "Complete", "Timestamps": [time], "Values": [5.0] }]);
     for (answer, reason) in [
-        (json!({}), "missing field `MetricDataResults`"),
-        (json!({ "MetricDataResults": cpu(json!(1_791_720_000)) }), "invalid type: integer `1791720000`"),
-        (json!({ "MetricDataResults": cpu(json!("noon")) }), "noon"),
+        (json!({}), "unexpected JSON schema"),
+        (json!({ "MetricDataResults": cpu(json!(1_791_720_000)) }), "unexpected JSON schema"),
+        (json!({ "MetricDataResults": json!("CANARY_AWS_SCHEMA_SECRET") }), "unexpected JSON schema"),
+        (json!({ "MetricDataResults": cpu(json!("noon-CANARY_AWS_TIME")) }), "invalid timestamp"),
     ] {
         let client = crate::AwsCloud::new(Cli::new(vec![Ok(answer)]));
         let error = rds_signals(&client, &resource, START, START + 900.0).await.unwrap_err();
-        assert!(error.message.starts_with(&format!("Unexpected AWS CLI output: {reason}")), "{}", error.message);
+        assert_eq!(error.message, format!("Unexpected AWS CLI output: {reason}"));
+        assert!(!format!("{error:?}").contains("CANARY_"));
     }
 
     let cpu = |time: &str| json!([{ "name": { "value": "cpu_percent" }, "timeseries": [{ "data": [{ "timeStamp": time }] }] }]);
-    for (answer, reason) in [(json!({}), "missing field `value`"), (json!({ "value": cpu("noon") }), "noon")] {
+    for (answer, reason) in [
+        (json!({}), "unexpected JSON schema"),
+        (json!({ "value": "CANARY_AZURE_SCHEMA_SECRET" }), "unexpected JSON schema"),
+        (json!({ "value": cpu("noon-CANARY_AZURE_TIME") }), "invalid timestamp"),
+    ] {
         let cli = Cli::new(vec![Ok(answer)]);
         let error = azure_monitor(&cli, &sql_target(), "Basic").await.unwrap_err();
-        assert!(error.message.starts_with(&format!("Unexpected Azure CLI output: {reason}")), "{}", error.message);
+        assert_eq!(error.message, format!("Unexpected Azure CLI output: {reason}"));
+        assert!(!format!("{error:?}").contains("CANARY_"));
         assert_eq!(cli.metrics().len(), 1);
     }
     // A minute without a measurement is no mistake, and neither is a metric without a series.
@@ -897,5 +904,38 @@ async fn an_unreadable_answer_of_the_cloud_is_an_error() {
         let signals =
             azure_monitor(&Cli::new(vec![Ok(json!({ "value": value }))]), &sql_target(), "Basic").await.unwrap();
         assert_eq!(signals.notes[0], "Azure Monitor returned no data points for this period.");
+    }
+}
+
+#[tokio::test]
+async fn azure_monitor_cli_failures_classify_without_echoing_raw_stderr() {
+    for (stderr_sequence, expected_code, expected_reason) in [
+        (
+            vec![Err("ERROR: Please run 'az login' -- Authorization: Bearer CANARY_AZ_BEARER")],
+            ErrorCode::AuthFailed,
+            "authentication required",
+        ),
+        (
+            vec![Err("ERROR: AADSTS700082: token CANARY_AADSTS_SECRET expired")],
+            ErrorCode::AuthFailed,
+            "authentication required",
+        ),
+        (
+            vec![Err("ERROR: (AuthorizationFailed) Principal CANARY_RBAC_OID lacks Monitoring Reader")],
+            ErrorCode::PermissionDenied,
+            "authorization failed",
+        ),
+        (
+            vec![Err(REFUSED_NAME), Err("ERROR: https://management.azure.com/?sig=CANARY_SAS_TOKEN")],
+            ErrorCode::QueryFailed,
+            "command failed",
+        ),
+    ] {
+        let cli = Cli::new(stderr_sequence);
+        let error = azure_monitor(&cli, &sql_target(), "Basic").await.unwrap_err();
+        assert_eq!(error.code, expected_code);
+        assert_eq!(error.message, format!("Azure Monitor query failed: {expected_reason}"));
+        assert!(!format!("{error:?}").contains("CANARY_"));
+        assert!(!serde_json::to_string(&error).unwrap().contains("CANARY_"));
     }
 }

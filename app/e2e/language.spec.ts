@@ -134,12 +134,12 @@ test("Index advice follows language changes and is reused only while its report 
   await page.evaluate(async ({ apiPath, languagePath, navigationPath, advice }) => {
     const requests: string[] = [];
     (window as AdviceCacheProbeWindow).adviceRequests = requests;
-    const client = await (await import(apiPath!)).api() as { indexAdvice: (name: string, id: string) => Promise<IndexAdvice> };
+    const client = await (await import(apiPath!)).api() as Api;
     const { language } = await import(languagePath!);
-    client.indexAdvice = async (name) => {
+    client.indexAdvice = async (target) => {
       const code = language() as string;
       requests.push(code);
-      return { ...advice, connection: name, counters: `advice:${code}` };
+      return { ...advice, connection: target.name, counters: `advice:${code}` };
     };
     (await import(navigationPath!) as typeof import("../src/lib/navigation")).openSchema({ kind: "advisor" });
   }, { apiPath: "/src/lib/api.ts", languagePath: "/src/lib/i18n.ts", navigationPath: "/src/lib/navigation.ts", advice: pgAdvice });
@@ -192,10 +192,10 @@ async function controlledAdvice(page: Page): Promise<void> {
       };
       probe.pending.push(pending);
     });
-    client.indexAdvice = async (name) => {
+    client.indexAdvice = async (target) => {
       const code = probe.backend;
       probe.requests.push(code);
-      return { ...advice, connection: name, counters: `backend-advice:${code}` };
+      return { ...advice, connection: target.name, counters: `backend-advice:${code}` };
     };
     (await import(navigationPath!) as typeof import("../src/lib/navigation")).openSchema({ kind: "advisor" });
   }, { apiPath: "/src/lib/api.ts", navigationPath: "/src/lib/navigation.ts", advice: pgAdvice });

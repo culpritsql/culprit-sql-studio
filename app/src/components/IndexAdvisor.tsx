@@ -20,6 +20,7 @@ import { catalogTableKey } from "../lib/schema-model";
 import { openFinding } from "../lib/navigation";
 import { Sql } from "@culpritsql/plan-viewer";
 import { copyAndTell } from "../lib/clipboard";
+import { shownConnection } from "../lib/store";
 import { useResource } from "../lib/use-resource";
 
 type Section = "add" | "cleanup" | "tables";
@@ -99,7 +100,8 @@ export default function IndexAdvisor({ report, onOpenTable }: { report: Report; 
   const cached = cachedAdvice(report, language);
   const request = useMemo(() => cached ? null : { report, language }, [cached, report, language]);
   const load = useResource(request, async ({ report, language }, signal) => {
-    const advice = await (await api(signal)).indexAdvice(report.snapshot.connection, report.snapshot.id);
+    const target = shownConnection(report.snapshot.connection);
+    const advice = await (await api(signal)).indexAdvice(target, report.snapshot.id);
     signal.throwIfAborted();
     cache.set(report, { language, advice });
     return advice;

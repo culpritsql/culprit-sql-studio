@@ -6,6 +6,7 @@
 
 use std::borrow::Cow;
 use std::cell::RefCell;
+use std::collections::BTreeMap;
 use std::rc::Rc;
 
 use serde::{Deserialize, Serialize, Serializer};
@@ -740,7 +741,7 @@ struct PresentationFrame {
     current: Option<AdvicePresentation>,
     by_engine: Vec<(EngineId, AdvicePresentation)>,
     /// What this answer withheld and has to tell apart. A part of the answer goes on with the numbers of the whole.
-    withheld: Rc<RefCell<Vec<String>>>,
+    withheld: Rc<RefCell<BTreeMap<String, usize>>>,
 }
 
 thread_local! {
@@ -846,11 +847,12 @@ pub(crate) fn withheld_number(original: &str) -> Option<usize> {
         let stack = stack.borrow();
         let frame = stack.last().filter(|frame| frame.disclosure == AdviceDisclosure::Redacted)?;
         let mut withheld = frame.withheld.borrow_mut();
-        let known = withheld.iter().position(|other| other == original).unwrap_or_else(|| {
-            withheld.push(original.to_owned());
-            withheld.len() - 1
-        });
-        Some(known + 1)
+        if let Some(&known) = withheld.get(original) {
+            return Some(known);
+        }
+        let next = withheld.len() + 1;
+        withheld.insert(original.to_owned(), next);
+        Some(next)
     })
 }
 
@@ -2455,5 +2457,25 @@ pub(crate) mod tests {
         ] {
             assert_eq!(crate::plan::sanitize_deadlock_identifier(bad, &TEST_GRAMMAR), None, "`{bad}`");
         }
+    }
+
+    #[test]
+    fn withheld_number_assigns_first_appearance_ordinals_and_shares_across_nested_frames() {
+        assert_eq!(withheld_number("handle-a"), None);
+        with_disclosure(AdviceDisclosure::Granted, || {
+            assert_eq!(withheld_number("handle-a"), None);
+        });
+
+        for_any_reader(|| {
+            assert_eq!(withheld_number("handle-z"), Some(1));
+            assert_eq!(withheld_number("handle-a"), Some(2));
+            assert_eq!(withheld_number("handle-z"), Some(1));
+            with_disclosure(AdviceDisclosure::Redacted, || {
+                assert_eq!(withheld_number("handle-a"), Some(2));
+                assert_eq!(withheld_number("handle-m"), Some(3));
+            });
+            assert_eq!(withheld_number("handle-m"), Some(3));
+            assert_eq!(for_the_store(|| withheld_number("handle-z")), None);
+        });
     }
 }

@@ -137,9 +137,15 @@ pub(crate) async fn acknowledge_scan_quiescence(
 
 /// The brief a coding agent is given: in English whatever the app's language, report and all.
 #[tauri::command]
-pub(crate) async fn brief(ws: Ws<'_>, name: String, report_id: String, finding_id: String) -> Result<String> {
+pub(crate) async fn brief(
+    ws: Ws<'_>,
+    target: SavedConnectionTarget,
+    report_id: String,
+    finding_id: String,
+) -> Result<String> {
     blocking_workspace(ws.inner().clone(), culprit_model::i18n::LanguageContext::english(), move |ws| {
-        ws.reports().finding_brief(&name, &report_id, &finding_id)
+        let connections = ws.connections();
+        ws.finding_brief_for(&target.select(&connections)?, &report_id, &finding_id)
     })
     .await
 }
@@ -147,15 +153,16 @@ pub(crate) async fn brief(ws: Ws<'_>, name: String, report_id: String, finding_i
 pub(crate) async fn export_finding(
     ws: Ws<'_>,
     lang: AppLang<'_>,
-    name: String,
+    target: SavedConnectionTarget,
     report_id: String,
     finding_id: String,
     format: ExportFormat,
     options: ExportOptions,
 ) -> Result<Disclosed<ExportFile>> {
     blocking_workspace(ws.inner().clone(), lang.current(), move |ws| {
-        ws.reports().export_finding(
-            &name,
+        let connections = ws.connections();
+        ws.export_finding_for(
+            &target.select(&connections)?,
             culprit_workspace::ReportTarget::Exact(&report_id),
             &finding_id,
             format,
@@ -201,14 +208,14 @@ pub(crate) async fn drift(
 pub(crate) async fn index_advice(
     ws: Ws<'_>,
     lang: AppLang<'_>,
-    name: String,
+    target: SavedConnectionTarget,
     report_id: String,
 ) -> Result<PresentedJson> {
     blocking_workspace(ws.inner().clone(), lang.current(), move |ws| {
-        presentation::granted(
-            ws.roster(),
-            &ws.reports().index_advice(&name, culprit_workspace::ReportTarget::Exact(&report_id))?,
-        )
+        let connections = ws.connections();
+        let advice =
+            ws.index_advice_for(&target.select(&connections)?, culprit_workspace::ReportTarget::Exact(&report_id))?;
+        presentation::granted(ws.roster(), &advice)
     })
     .await
 }
@@ -217,12 +224,14 @@ pub(crate) async fn index_advice(
 pub(crate) async fn dashboard(
     ws: Ws<'_>,
     lang: AppLang<'_>,
-    name: String,
+    target: SavedConnectionTarget,
     report_id: String,
 ) -> Result<(PresentedJson, Option<String>)> {
     blocking_workspace(ws.inner().clone(), lang.current(), move |ws| {
-        let (dashboard, binding) =
-            ws.execution().select_dashboard(&name, culprit_workspace::ReportTarget::Exact(&report_id))?;
+        let connections = ws.connections();
+        let (dashboard, binding) = ws
+            .execution()
+            .select_dashboard_for(&target.select(&connections)?, culprit_workspace::ReportTarget::Exact(&report_id))?;
         Ok((presentation::granted(ws.roster(), &dashboard)?, binding))
     })
     .await
@@ -271,9 +280,14 @@ mod report_projection_tests {
             .manage(Arc::new(Workspace::open_in(home, Arc::new(culprit_portable_roster::builtin_roster()))))
             .invoke_handler(tauri::generate_handler![
                 reports::dashboard,
+                reports::brief,
+                reports::export_finding,
+                reports::index_advice,
+                activity::dashboard_live,
                 activity::waits,
                 plans::query_plan,
                 plans::last_actual_plan,
+                plans::export_query_plan,
                 connections::parse_connection,
             ])
             .build(mock_context(noop_assets()))
@@ -287,7 +301,12 @@ mod report_projection_tests {
             ("last_actual_plan", "reportId"),
             ("parse_connection", "ssh"),
         ] {
-            let args = serde_json::json!({"name":"shop","windowMinutes":60,"queryId":"q","input":"db.invalid"});
+            let args = serde_json::json!({
+                "target": {"name": "shop", "preference_scope": "shown"},
+                "windowMinutes": 60,
+                "queryId": "q",
+                "input": "db.invalid"
+            });
             let error = get_ipc_response(
                 &window,
                 tauri::webview::InvokeRequest {
@@ -303,34 +322,72 @@ mod report_projection_tests {
             .unwrap_err();
             assert!(error.as_str().is_some_and(|message| message.contains(key)), "{command} returned {error}");
         }
+        for command in [
+            "dashboard",
+            "brief",
+            "export_finding",
+            "index_advice",
+            "dashboard_live",
+            "waits",
+            "query_plan",
+            "last_actual_plan",
+            "export_query_plan",
+        ] {
+            let args = serde_json::json!({
+                "name": "shop",
+                "reportId": "20251120T000000Z",
+                "queryId": "q",
+                "findingId": "f",
+                "binding": "b",
+                "format": "markdown",
+                "options": {}
+            });
+            let error = get_ipc_response(
+                &window,
+                tauri::webview::InvokeRequest {
+                    cmd: command.into(),
+                    callback: tauri::ipc::CallbackFn(0),
+                    error: tauri::ipc::CallbackFn(1),
+                    url: origin.parse().unwrap(),
+                    body: tauri::ipc::InvokeBody::Json(args),
+                    headers: Default::default(),
+                    invoke_key: INVOKE_KEY.to_owned(),
+                },
+            )
+            .unwrap_err();
+            assert!(error.as_str().is_some_and(|message| message.contains("target")), "{command} returned {error}");
+        }
     }
 
     #[tokio::test]
     async fn dashboard_and_waits_never_replace_a_missing_selection_with_the_latest_report() {
         let home = std::env::temp_dir().join(format!("culprit-dashboard-selection-{}", std::process::id()));
         let (ws, selected) = saved_dashboard(&home);
+        let ws = Arc::new(ws);
+        let target = || SavedConnectionTarget::shown(&ws, "shop");
         let app = tauri::test::mock_app();
         assert!(app.manage(AppLanguage::default()));
-        assert!(app.manage(Arc::new(ws)));
-        let (board, binding) = dashboard(app.state(), app.state(), "shop".into(), selected.clone()).await.unwrap();
+        assert!(app.manage(ws.clone()));
+        let (board, binding) = dashboard(app.state(), app.state(), target(), selected.clone()).await.unwrap();
         assert_eq!(board.0["report_id"], selected);
         assert!(binding.is_some());
-        assert!(activity::waits(app.state(), app.state(), "shop".into(), selected).await.unwrap().is_some());
+        assert!(activity::waits(app.state(), app.state(), target(), selected).await.unwrap().is_some());
         let missing = "20251120T000000Z".to_owned();
-        assert!(dashboard(app.state(), app.state(), "shop".into(), missing.clone()).await.is_err());
-        assert!(activity::waits(app.state(), app.state(), "shop".into(), missing).await.is_err());
+        assert!(dashboard(app.state(), app.state(), target(), missing.clone()).await.is_err());
+        assert!(activity::waits(app.state(), app.state(), target(), missing).await.is_err());
         std::fs::remove_dir_all(&home).unwrap();
     }
 
     #[tokio::test]
     async fn dashboard_refuses_an_excluded_report_before_rendering() {
         let home = std::env::temp_dir().join(format!("culprit-dashboard-admission-{}", std::process::id()));
-        let (_, selected) = saved_dashboard(&home);
+        let (full_ws, selected) = saved_dashboard(&home);
+        let target = SavedConnectionTarget::shown(&full_ws, "shop");
         let roster = Arc::new(culprit_portable_roster::builtin_subset(&[]).unwrap());
         let app = tauri::test::mock_app();
         assert!(app.manage(AppLanguage::default()));
         assert!(app.manage(Arc::new(Workspace::open_in(&home, roster))));
-        let error = dashboard(app.state(), app.state(), "shop".into(), selected).await.unwrap_err();
+        let error = dashboard(app.state(), app.state(), target, selected).await.unwrap_err();
         std::fs::remove_dir_all(&home).unwrap();
         assert_eq!(error.code, culprit_model::error::ErrorCode::InvalidInput);
         assert_eq!(error.message, "Can't tell which database engine this is");

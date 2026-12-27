@@ -15,8 +15,8 @@ use tokio_util::sync::CancellationToken;
 
 pub(super) const ALERT_LABEL: &str = "culprit";
 const ALERT_LABEL_COLOR: &str = "1d76db";
-// A single repository-list response removes the moving boundary between offset pages.
 const MAX_OPEN_ISSUES: usize = 100;
+pub(super) const MAX_OPEN_PAGES: usize = 20;
 const LIST_RESPONSE_BYTES: usize = 20 * 1024 * 1024;
 const ISSUE_RESPONSE_BYTES: usize = 2 * 1024 * 1024;
 
@@ -47,30 +47,41 @@ impl<'a> GitHubIssues<'a> {
     }
 
     pub(super) async fn find_open(&self, marker: &str) -> Result<Option<u64>> {
-        let path = format!("issues?state=open&labels={ALERT_LABEL}&per_page={MAX_OPEN_ISSUES}");
-        let response = self.request(HttpMethod::Get, &path, None, LIST_RESPONSE_BYTES).await?;
-        let failure = response.http_failure();
-        if response.status != 403
-            && let (HttpFailure::Throttled { .. }, Err(body_failure)) = (failure, &response.body)
-        {
-            return Err(list_body_error(*body_failure).with_class(FailureClass::Http(failure)));
+        for page in 1..=MAX_OPEN_PAGES {
+            let path = if page == 1 {
+                format!("issues?state=open&labels={ALERT_LABEL}&per_page={MAX_OPEN_ISSUES}")
+            } else {
+                format!("issues?state=open&labels={ALERT_LABEL}&per_page={MAX_OPEN_ISSUES}&page={page}")
+            };
+            let response = self.request(HttpMethod::Get, &path, None, LIST_RESPONSE_BYTES).await?;
+            let failure = response.http_failure();
+            if response.status != 403
+                && let (HttpFailure::Throttled { .. }, Err(body_failure)) = (failure, &response.body)
+            {
+                return Err(list_body_error(*body_failure).with_class(FailureClass::Http(failure)));
+            }
+            expect_status(&response, 200)?;
+            let body = response.body.map_err(list_body_error)?;
+            let issues: Vec<IssueCandidate> = serde_json::from_slice(&body)
+                .map_err(|_| Error::new(ErrorCode::QueryFailed, t!("notify.github.invalid_list")))?;
+            if let Some(issue) = issues.iter().find(|issue| {
+                issue.pull_request.is_none()
+                    && issue.body.as_deref().and_then(|body| body.lines().next()) == Some(marker)
+            }) {
+                return Ok(Some(issue.number));
+            }
+            if issues.len() < MAX_OPEN_ISSUES {
+                return Ok(None);
+            }
         }
-        expect_status(&response, 200)?;
-        let body = response.body.map_err(list_body_error)?;
-        let issues: Vec<IssueCandidate> = serde_json::from_slice(&body)
-            .map_err(|_| Error::new(ErrorCode::QueryFailed, t!("notify.github.invalid_list")))?;
-        if let Some(issue) = issues.iter().find(|issue| {
-            issue.pull_request.is_none() && issue.body.as_deref().and_then(|body| body.lines().next()) == Some(marker)
-        }) {
-            return Ok(Some(issue.number));
-        }
-        if issues.len() >= MAX_OPEN_ISSUES {
-            return Err(Error::new(
-                ErrorCode::QueryFailed,
-                t!("notify.github.lookup_limit", label = ALERT_LABEL, limit = format::count(MAX_OPEN_ISSUES as f64)),
-            ));
-        }
-        Ok(None)
+        Err(Error::new(
+            ErrorCode::QueryFailed,
+            t!(
+                "notify.github.lookup_limit",
+                label = ALERT_LABEL,
+                limit = format::count((MAX_OPEN_ISSUES * MAX_OPEN_PAGES) as f64)
+            ),
+        ))
     }
 
     pub(super) async fn close(&self, number: u64) -> Result<()> {
@@ -118,22 +129,37 @@ impl<'a> GitHubIssues<'a> {
         Ok(())
     }
 
+    #[cfg(test)]
     pub(super) async fn create(&self, payload: &Value) -> Result<SinkDeliveryReceipt> {
-        self.prepare_label().await?;
+        self.create_cached(payload, false).await.map(|(receipt, _)| receipt)
+    }
+
+    pub(super) async fn create_cached(
+        &self,
+        payload: &Value,
+        label_ready: bool,
+    ) -> Result<(SinkDeliveryReceipt, bool)> {
+        if !label_ready {
+            self.prepare_label().await?;
+        }
         let response = self.request(HttpMethod::Post, "issues", Some(payload), ISSUE_RESPONSE_BYTES).await?;
         expect_operation_status(&response, 201, key!("notify.github.issue_creation_failed"))?;
         // Creation has committed. Even a failed repair must not requeue the POST.
         let issue: Value =
             response.body.ok().and_then(|body| serde_json::from_slice(&body).ok()).unwrap_or(Value::Null);
         let Some(number) = issue["number"].as_u64().filter(|n| *n > 0) else {
-            return Ok(receipt(response.status, None, Some(t!("notify.github.created_unknown", label = ALERT_LABEL))));
+            return Ok((
+                receipt(response.status, None, Some(t!("notify.github.created_unknown", label = ALERT_LABEL))),
+                false,
+            ));
         };
-        let warning = if has_alert_label(&issue["labels"]) || self.add_alert_label(number).await {
+        let attached = has_alert_label(&issue["labels"]);
+        let warning = if attached || self.add_alert_label(number).await {
             None
         } else {
             Some(t!("notify.github.repair_label", number = number.to_string(), label = ALERT_LABEL))
         };
-        Ok(receipt(response.status, Some(number), warning))
+        Ok((receipt(response.status, Some(number), warning), attached))
     }
 
     async fn add_alert_label(&self, number: u64) -> bool {

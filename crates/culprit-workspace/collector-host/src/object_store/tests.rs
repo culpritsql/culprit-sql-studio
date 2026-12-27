@@ -467,4 +467,58 @@ async fn file_objects_keep_the_conditions_that_the_protocol_relies_on() {
     }
 }
 
+#[tokio::test]
+async fn stage_streams_the_verified_handle_and_sha256_through_watched_without_reopening_the_path() {
+    struct VerifiedOnly {
+        files: Arc<FileObjects>,
+        recorded: std::sync::Mutex<Vec<(String, u64, String)>>,
+    }
+    #[async_trait]
+    impl ObjectReadTransport for VerifiedOnly {
+        async fn get(&self, key: &str) -> Result<Option<ObjectRead>> {
+            self.files.get(key).await
+        }
+    }
+    #[async_trait]
+    impl ObjectTransport for VerifiedOnly {
+        async fn put(&self, key: &str, bytes: Vec<u8>, condition: WriteCondition<'_>) -> Result<ObjectWrite> {
+            self.files.put(key, bytes, condition).await
+        }
+        async fn put_file(&self, key: &str, _: &Path, _: u64) -> Result<ObjectWrite> {
+            panic!("stage must not reopen {key} by pathname once verified");
+        }
+        async fn put_verified_file(
+            &self,
+            key: &str,
+            file: std::fs::File,
+            path: &Path,
+            bytes: u64,
+            sha256: &str,
+        ) -> Result<ObjectWrite> {
+            use std::io::Seek;
+            assert_eq!((&file).stream_position().unwrap(), 0, "stage rewinds the verified handle before upload");
+            // Even if the pathname disappears before transport I/O starts, the open handle owns the verified bytes.
+            std::fs::remove_file(path).unwrap();
+            self.recorded.lock().unwrap().push((key.to_owned(), bytes, sha256.to_owned()));
+            self.files.put_verified_file(key, file, path, bytes, sha256).await
+        }
+    }
+
+    let root = tempfile::tempdir().unwrap();
+    let range = prepared(root.path(), 1);
+    let spy = Arc::new(VerifiedOnly {
+        files: FileObjects::at(&root.path().join("recovery")),
+        recorded: std::sync::Mutex::new(Vec::new()),
+    });
+    let store = Store::create(spy.clone(), range.manifest().contract.clone()).await.unwrap();
+    let owner = store.acquire().await.unwrap();
+    stage_and_commit(&store, &owner, None, &range).await.unwrap();
+
+    let batch = &range.manifest().batches[0];
+    assert_eq!(*spy.recorded.lock().unwrap(), vec![(batch.object.clone(), batch.bytes, batch.sha256.clone())],);
+    let mut stored = Vec::new();
+    store.open_object(&batch.into()).await.unwrap().read_to_end(&mut stored).await.unwrap();
+    assert_eq!(digest(&stored), batch.sha256);
+}
+
 mod plans;

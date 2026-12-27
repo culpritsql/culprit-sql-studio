@@ -49,7 +49,7 @@ pub(crate) async fn explain(
 pub(crate) async fn query_plan(
     ws: Ws<'_>,
     lang: AppLang<'_>,
-    name: String,
+    target: SavedConnectionTarget,
     query_id: String,
     plan_id: Option<String>,
     report_id: String,
@@ -62,8 +62,11 @@ pub(crate) async fn query_plan(
     };
     lang.current()
         .run_async(async {
-            let plan = ws.execution().query_plan(&name, request).await;
-            plan.and_then(|plan| present_query_plan(&ws, plan)).map_err(DesktopError::for_call(asked_for))
+            let reject = DesktopError::for_call(asked_for);
+            let connections = ws.connections();
+            let connection = target.select(&connections).map_err(reject)?;
+            let plan = ws.execution().query_plan_for(&connection, request).await.map_err(reject)?;
+            present_query_plan(&ws, plan).map_err(reject)
         })
         .await
 }
@@ -72,7 +75,7 @@ pub(crate) async fn query_plan(
 pub(crate) async fn last_actual_plan(
     ws: Ws<'_>,
     lang: AppLang<'_>,
-    name: String,
+    target: SavedConnectionTarget,
     query_id: String,
     plan_id: Option<String>,
     report_id: String,
@@ -85,8 +88,11 @@ pub(crate) async fn last_actual_plan(
     };
     lang.current()
         .run_async(async {
-            let plan = ws.execution().last_actual_plan(&name, request).await;
-            plan.and_then(|plan| present_query_plan(&ws, plan)).map_err(DesktopError::for_call(asked_for))
+            let reject = DesktopError::for_call(asked_for);
+            let connections = ws.connections();
+            let connection = target.select(&connections).map_err(reject)?;
+            let plan = ws.execution().last_actual_plan_for(&connection, request).await.map_err(reject)?;
+            present_query_plan(&ws, plan).map_err(reject)
         })
         .await
 }
@@ -225,7 +231,7 @@ pub(crate) async fn export_diff(
 #[tauri::command]
 pub(crate) async fn export_query_plan(
     context: LocalizedWorkspace<'_>,
-    name: String,
+    target: SavedConnectionTarget,
     report_id: String,
     query_id: String,
     plan_id: Option<String>,
@@ -234,16 +240,21 @@ pub(crate) async fn export_query_plan(
 ) -> Result<Disclosed<ExportFile>> {
     let LocalizedWorkspace { ws, language } = context;
     language
-        .run_async(ws.export_query_plan(
-            &name,
-            culprit_workspace::QueryPlanRequest {
-                query_id: &query_id,
-                plan_id: plan_id.as_deref(),
-                report_id: Some(&report_id),
-            },
-            format,
-            &options,
-        ))
+        .run_async(async {
+            let connections = ws.connections();
+            let connection = target.select(&connections)?;
+            ws.export_query_plan_for(
+                &connection,
+                culprit_workspace::QueryPlanRequest {
+                    query_id: &query_id,
+                    plan_id: plan_id.as_deref(),
+                    report_id: Some(&report_id),
+                },
+                format,
+                &options,
+            )
+            .await
+        })
         .await
 }
 

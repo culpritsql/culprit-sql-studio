@@ -545,6 +545,7 @@ pub static PLAN_POLICY: PlanPolicy = PlanPolicy {
     preserves_generated_index_name_case: PRESERVES_INDEX_NAME_CASE,
     requires_sharding_for_index_catalog: REQUIRES_SHARDING_FOR_INDEX_CATALOG,
     grammar: &GRAMMAR,
+    read_safety: &READ_SAFETY,
     system_databases: SYSTEM_DATABASES,
     products: PRODUCTS,
     read_unit: READ_UNIT,

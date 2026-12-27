@@ -173,11 +173,59 @@ async fn a_window_showing_the_former_server_never_reaches_the_one_that_took_its_
     let (ws, lang) = (|| app.state::<Arc<Workspace>>(), || app.state::<AppLanguage>());
     let replacement = || SavedConnectionTarget::shown(&workspace, &former.name);
     let events = || culprit_workspace::EventsRequest { cloud: Some(false), ..Default::default() };
+    let report_id = || "20261122T120000.000Z".to_string();
+    let localized = || LocalizedWorkspace { ws: ws(), language: lang().current() };
     let refused = [
         ("live", activity::live(ws(), lang(), target(), None).await.err().map(wire)),
-        ("waits", activity::wait_sample(ws(), lang(), target(), 1, None).await.err().map(wire)),
+        ("wait sample", activity::wait_sample(ws(), lang(), target(), 1, None).await.err().map(wire)),
+        ("waits", activity::waits(ws(), lang(), target(), report_id()).await.err().map(plain)),
+        (
+            "dashboard live",
+            activity::dashboard_live(ws(), lang(), target(), report_id(), "binding".into()).await.err().map(plain),
+        ),
         ("deadlocks", activity::deadlocks(ws(), lang(), target(), 1.0, None).await.err().map(wire)),
         ("progress", plans::query_progress(ws(), lang(), target(), "7".into(), false).await.err().map(plain)),
+        (
+            "query plan",
+            plans::query_plan(ws(), lang(), target(), "q1".into(), None, report_id(), None).await.err().map(wire),
+        ),
+        (
+            "last actual plan",
+            plans::last_actual_plan(ws(), lang(), target(), "q1".into(), None, report_id(), None).await.err().map(wire),
+        ),
+        (
+            "export query plan",
+            plans::export_query_plan(
+                localized(),
+                target(),
+                report_id(),
+                "q1".into(),
+                None,
+                culprit_workspace::export::ExportFormat::Markdown,
+                culprit_workspace::export::ExportOptions::default(),
+            )
+            .await
+            .err()
+            .map(plain),
+        ),
+        ("brief", reports::brief(ws(), target(), report_id(), "f1".into()).await.err().map(plain)),
+        (
+            "export finding",
+            reports::export_finding(
+                ws(),
+                lang(),
+                target(),
+                report_id(),
+                "f1".into(),
+                culprit_workspace::export::ExportFormat::Markdown,
+                culprit_workspace::export::ExportOptions::default(),
+            )
+            .await
+            .err()
+            .map(plain),
+        ),
+        ("index advice", reports::index_advice(ws(), lang(), target(), report_id()).await.err().map(plain)),
+        ("dashboard", reports::dashboard(ws(), lang(), target(), report_id()).await.err().map(plain)),
         ("lint", lint_sql(ws(), lang(), target(), "DROP TABLE orders".into()).await.err().map(plain)),
         ("drift", reports::drift(ws(), lang(), target(), replacement()).await.err().map(plain)),
         ("drift the other way", reports::drift(ws(), lang(), replacement(), target()).await.err().map(plain)),

@@ -249,3 +249,46 @@ async fn a_missing_container_is_an_outage_and_says_nothing_about_the_object() {
         task.join().unwrap();
     }
 }
+
+#[tokio::test]
+async fn verified_file_upload_rewinds_open_handle_without_reopening_path() {
+    use std::io::{Seek, SeekFrom};
+    struct TempDir(std::path::PathBuf);
+    impl Drop for TempDir {
+        fn drop(&mut self) {
+            let _ = std::fs::remove_dir_all(&self.0);
+        }
+    }
+    let payload = b"already-verified-azure-blob";
+    let sha = culprit_evidence::adapter_registration::sha256_digest(payload);
+    let dir = std::env::temp_dir().join(format!(
+        "culprit-blob-azure-verified-{}-{}",
+        std::process::id(),
+        std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).unwrap().as_nanos()
+    ));
+    std::fs::create_dir_all(&dir).unwrap();
+    let temp = TempDir(dir);
+    let path = temp.0.join("payload.ndjson");
+    std::fs::write(&path, payload).unwrap();
+    let mut handle = std::fs::File::open(&path).unwrap();
+    handle.seek(SeekFrom::End(0)).unwrap();
+    std::fs::write(&path, b"replaced").unwrap();
+
+    let (port, task) = server(
+        b"HTTP/1.1 201 Created\r\nETag: \"verified\"\r\nContent-Length: 0\r\nConnection: close\r\n\r\n".to_vec(),
+    );
+    let transport = fixture_transport(port, "/test");
+    let reply = transport
+        .put_verified_file("payloads/batch.ndjson", handle, &path, payload.len() as u64, sha.as_str())
+        .await
+        .unwrap();
+    assert!(matches!(reply, ObjectWrite::Written(Some(etag)) if etag == "\"verified\""));
+    let request = task.join().unwrap();
+    assert!(request.ends_with(std::str::from_utf8(payload).unwrap()));
+
+    let bad = std::fs::File::open(&path).unwrap();
+    assert_eq!(
+        typed(transport.put_verified_file("payloads/bad", bad, &path, 8, "bad-digest").await.err().unwrap()),
+        DeliveryProblem::Integrity
+    );
+}

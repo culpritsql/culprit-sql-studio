@@ -10,6 +10,7 @@ import { t } from "../../lib/i18n";
 import { pollResource } from "../../lib/use-resource";
 import { usePollClock } from "../../lib/use-poll-clock";
 import { openLive } from "../../lib/navigation";
+import type { SavedConnectionTarget } from "../../lib/saved-target";
 import { Detail, Frame, metricText, metricValue } from "./Tiles";
 
 /** Sessions are read this often while the dashboard is on screen; never while the window is hidden. */
@@ -27,7 +28,7 @@ export type LiveNow = {
 };
 
 /** Sessions right now, read every few seconds while the window is visible; never for an engine without sessions. */
-export function useLiveNow(connection: string, enabled: boolean, selection: [DashboardModel, string | null] | null, scope: string): LiveNow {
+export function useLiveNow(connection: SavedConnectionTarget, enabled: boolean, selection: [DashboardModel, string | null] | null, scope: string): LiveNow {
   const [read, setRead] = useState<{ scope: string; selection: typeof selection; view: DashboardLive | null; error: ApiError | null; history: Sample[] } | null>(null);
   const current = read?.scope === scope && read.selection === selection ? read : null;
   const state = current?.view?.live ?? null;

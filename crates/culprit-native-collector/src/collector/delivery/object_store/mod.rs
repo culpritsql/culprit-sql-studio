@@ -48,6 +48,18 @@ impl RecoveryPolicy for NativeRecovery {
         store: &dyn RecoveryStore<NativeRange>,
         manifest: &RangeManifest,
     ) -> Result<Vec<OriginalHistoryPointer>> {
-        diagnostic_recovery::validate_staged(store, manifest).await
+        let roster = culprit_portable_roster::builtin_roster();
+        diagnostic_recovery::validate_staged(&roster, store, manifest).await
+    }
+
+    async fn validate_staged_in(
+        roster: Option<&culprit_model::Roster>,
+        store: &dyn RecoveryStore<NativeRange>,
+        manifest: &RangeManifest,
+    ) -> Result<Vec<OriginalHistoryPointer>> {
+        match roster {
+            Some(roster) => diagnostic_recovery::validate_staged(roster, store, manifest).await,
+            None => Self::validate_staged(store, manifest).await,
+        }
     }
 }

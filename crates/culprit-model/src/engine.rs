@@ -77,6 +77,7 @@ impl Engine {
             preserves_generated_index_name_case: profile.preserves_generated_index_name_case(),
             requires_sharding_for_index_catalog: profile.requires_sharding_for_index_catalog(),
             grammar: profile.grammar,
+            read_safety: profile.read_safety(),
             system_databases: profile.system_databases(),
             products: profile.products,
             read_unit: profile.reporting.statement_metrics.reads,

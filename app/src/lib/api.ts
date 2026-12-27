@@ -1,4 +1,4 @@
-import type { ArchiveReader } from "../../../packages/culprit-archive-client/src/index";
+import type { ArchiveReader } from "@culpritsql/archive-client";
 import { pendingLanguage, t } from "./i18n";
 import type { WarehousesApi } from "./api/warehouses";
 import type { ConnectionsApi } from "./api/connections";

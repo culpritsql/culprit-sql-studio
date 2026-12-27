@@ -74,11 +74,12 @@ impl RedactionIngress {
         if store.get(&account).map_err(|_| RedactionKeyUnavailable)?.is_some() {
             return Err(RedactionKeyUnavailable);
         }
-        let mut raw = Secret::new(vec![0u8; KEY_BYTES].into_boxed_slice());
-        SystemRandom::new().fill(raw.expose_value_mut()).map_err(|_| RedactionKeyUnavailable)?;
-        let mut material = Secret::new(String::with_capacity(KEY_BYTES * 2));
-        write_hex(raw.expose_value(), material.expose_value_mut());
-        let ingress = Self::from_secret(&material)?;
+        let mut raw = culprit_model::Zeroizing::new([0u8; KEY_BYTES]);
+        SystemRandom::new().fill(raw.as_mut()).map_err(|_| RedactionKeyUnavailable)?;
+        let mut hex_buf = culprit_model::Zeroizing::new(String::with_capacity(KEY_BYTES * 2));
+        write_hex(raw.as_ref(), &mut hex_buf);
+        let ingress = Self::from_key_bytes(hex_buf.as_bytes());
+        let material = Secret::new(std::mem::take(&mut *hex_buf));
         store.set(&account, &material).map_err(|_| RedactionKeyUnavailable)?;
         // The marker is the last publication. If it fails, loading refuses the incomplete workspace.
         private_fs::write_new(&marker, ingress.key_id().as_bytes()).map_err(|_| RedactionKeyUnavailable)?;
@@ -138,13 +139,24 @@ impl RedactionIngress {
     }
 
     fn from_key_bytes(bytes: &[u8]) -> Self {
-        // RFC 2104 pads over the 64-byte hex workspace key or a 32-byte derived key.
+        // RFC 2104 pads over the 64-byte hex workspace key, a 32-byte key, or SHA-256(key) when longer than 64 bytes.
         // Heap-boxed slices never reallocate and never copy key bytes across stack frames on move.
+        let mut hashed = culprit_model::Zeroizing::new([0u8; KEY_BYTES]);
+        let key_bytes: &[u8] = if bytes.len() > HMAC_BLOCK_BYTES {
+            let mut digest = Sha256::new();
+            digest.update(bytes);
+            digest.finalize_into((&mut hashed[..]).try_into().expect("32-byte SHA-256 digest"));
+            &hashed[..]
+        } else {
+            bytes
+        };
         let mut ipad = Secret::new(vec![0x36u8; HMAC_BLOCK_BYTES].into_boxed_slice());
         let mut opad = Secret::new(vec![0x5cu8; HMAC_BLOCK_BYTES].into_boxed_slice());
-        for (i, &byte) in bytes.iter().enumerate() {
-            ipad.expose_value_mut()[i] ^= byte;
-            opad.expose_value_mut()[i] ^= byte;
+        let ipad_bytes = ipad.expose_value_mut();
+        let opad_bytes = opad.expose_value_mut();
+        for (i, &byte) in key_bytes.iter().enumerate() {
+            ipad_bytes[i] ^= byte;
+            opad_bytes[i] ^= byte;
         }
         Self { ipad, opad }
     }
@@ -168,6 +180,31 @@ impl RedactionIngress {
         let mut mac = culprit_model::Zeroizing::new(vec![0u8; 32].into_boxed_slice());
         outer.finalize_into((&mut mac[..]).try_into().expect("32-byte SHA-256 digest"));
         mac
+    }
+}
+
+/// Shared RFC 2104 HMAC-SHA256 key backed by heap-boxed `ZeroizeOnDrop` inner and outer pads.
+pub(crate) struct HmacSha256Key(RedactionIngress);
+
+impl HmacSha256Key {
+    pub(crate) fn new(key: &[u8]) -> Self {
+        Self(RedactionIngress::from_key_bytes(key))
+    }
+
+    pub(crate) fn sign(&self, parts: &[&[u8]]) -> culprit_model::Zeroizing<Box<[u8]>> {
+        self.0.hmac_sha256(parts)
+    }
+
+    pub(crate) fn verify(&self, parts: &[&[u8]], expected: &[u8]) -> bool {
+        let mac = self.sign(parts);
+        if mac.len() != expected.len() {
+            return false;
+        }
+        let mut diff = 0u8;
+        for (&a, &b) in mac.iter().zip(expected) {
+            diff |= std::hint::black_box(a ^ b);
+        }
+        std::hint::black_box(diff) == 0
     }
 }
 

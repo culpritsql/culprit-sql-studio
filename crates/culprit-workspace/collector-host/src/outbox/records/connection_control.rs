@@ -143,7 +143,6 @@ pub fn release_results(tx: &CaptureTx<'_>) -> Result<()> {
 /// The oldest failed read whose record is archived, whose work is settled and that nothing refers to. The output
 /// leaves this journal only once its archive is verified, and that archive holds what the read left behind.
 pub fn next_archived(conn: &JournalRead<'_>) -> Result<Option<String>> {
-    let pinned = pins::pinned_ids(conn)?;
     let mut query = conn
         .db()
         .prepare(
@@ -164,7 +163,7 @@ pub fn next_archived(conn: &JournalRead<'_>) -> Result<Option<String>> {
         .map_err(failed_here!())?;
     while let Some(row) = rows.next().map_err(failed_here!())? {
         let id: String = row.get(0).map_err(failed_here!())?;
-        if !pinned.contains(&id) {
+        if !pins::is_pinned(conn, &id)? {
             return Ok(Some(id));
         }
     }

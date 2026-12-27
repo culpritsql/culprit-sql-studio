@@ -12,6 +12,7 @@ pub struct PlanPolicy {
     pub preserves_generated_index_name_case: bool,
     pub requires_sharding_for_index_catalog: bool,
     pub grammar: &'static GrammarProfile,
+    pub read_safety: &'static crate::ReadSafetyProfile,
     pub system_databases: &'static [&'static str],
     pub products: &'static [ProductDescriptor],
     pub read_unit: ReadUnit,

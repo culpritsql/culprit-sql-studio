@@ -122,6 +122,22 @@ impl ObjectTransport for AzureBlobTransport {
         let file = reader::open_upload(path, bytes)?;
         self.upload(key, Upload::File { file, bytes }, Condition::Absent).await
     }
+    async fn put_verified_file(
+        &self,
+        key: &str,
+        file: std::fs::File,
+        _path: &Path,
+        bytes: u64,
+        sha256: &str,
+    ) -> Result<ObjectWrite> {
+        if bytes > MAX_RANGE_BYTES {
+            return Err(DeliveryProblem::Capacity.error());
+        }
+        if !culprit_model::valid_digest(sha256) {
+            return Err(DeliveryProblem::Integrity.error());
+        }
+        self.upload(key, Upload::File { file, bytes }, Condition::Absent).await
+    }
 }
 #[async_trait]
 impl culprit_evidence::delivery::object_store::transport::ObjectReadTransport for AzureBlobTransport {

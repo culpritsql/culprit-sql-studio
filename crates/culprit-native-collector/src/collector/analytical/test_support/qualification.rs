@@ -5,15 +5,12 @@ use crate::collector::{
     capture::SourceFactory,
     outbox::{NativeQualificationDecision, NativeQualificationEvidence, NativeQualificationSource},
 };
-use culprit_core::telemetry::NativeDataset;
 use culprit_core::telemetry::fixture::recorded::{
     native_source_overhead_read_metrics, qualification, query_compilation_evidence, replica_activity_original,
 };
 use culprit_model::ComponentVersion;
 use culprit_model::Result;
 use culprit_model::{CaptureIdentity, error_detail::CollectionStop, plan::digest};
-use culprit_mssql_portable::capture::MssqlDataset;
-use culprit_mssql_portable::capture::MssqlQuestion;
 use culprit_protocol::RecipePurpose;
 use culprit_protocol::RecipeQualificationGap;
 use culprit_protocol::recipes::RecipeSubject;
@@ -77,13 +74,19 @@ impl QualificationFixture {
             let tasks = u32::try_from(metrics.task_count()).unwrap();
             metrics.native_session_work = Some(compilation_session_work(&source, &scope, tasks));
         }
+        let dataset = source.observation.snapshot().unwrap().dataset;
+        let selector = SourceReadQuestion::all()
+            .into_iter()
+            .find(|question| question.dataset() == Some(dataset))
+            .expect("compilation source question")
+            .selector();
         Self {
             recipe: RecipeDescriptor {
                 id: "fixture.native-compilation".into(),
                 version: 1,
                 late_by_seconds: 0,
                 purpose: RecipePurpose::Investigation,
-                selector: SourceReadQuestion::Mssql(MssqlQuestion::CompilationHistory).selector(),
+                selector,
                 subjects: vec![RecipeSubject::Database],
                 budget: CollectionBudget::default(),
                 admission: RecipeAdmission::Unqualified,
@@ -122,9 +125,7 @@ impl QualificationFixture {
             subject: CollectionSubject::Database,
             selection: match &self.recipe.selector {
                 RecipeSelector::Collection(TelemetryCollection::Activity) => CollectionSelection::plain_activity(),
-                _ => CollectionSelection::plain_snapshot(SnapshotDataset::Native(NativeDataset::Mssql(
-                    MssqlDataset::QueryCompilation,
-                ))),
+                _ => CollectionSelection::plain_snapshot(self.source.observation.snapshot().unwrap().dataset),
             },
             budget: CollectionBudget { max_queries: 8, ..Default::default() },
         }

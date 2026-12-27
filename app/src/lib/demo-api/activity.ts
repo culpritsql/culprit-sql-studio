@@ -12,7 +12,7 @@ import type { DemoWorkspace } from "./workspace";
 const DEADLOCKS = "deadlocks" satisfies Ability;
 
 export function demoActivity(
-  { knownConnection, reportName, displayedReport }: Pick<DemoWorkspace, "knownConnection" | "reportName" | "displayedReport">,
+  { knownConnection, savedConnection, reportName, displayedReport }: Pick<DemoWorkspace, "knownConnection" | "savedConnection" | "reportName" | "displayedReport">,
   fallbackEngine: Engine,
 ): ActivityApi {
   const endedSessions = new Map<string, Set<string>>();
@@ -36,7 +36,8 @@ export function demoActivity(
     };
   }
   return {
-    waits: async (name, reportId) => {
+    waits: async (target, reportId) => {
+      const { name } = savedConnection(target);
       if (!displayedReport(name, reportId)) return unsupported();
       return (await waitsSample())?.reports[reportName(name)] ?? null;
     },
@@ -47,7 +48,8 @@ export function demoActivity(
       await delay(seconds * 100);
       return sample ? { ...sample, taken_at: new Date().toISOString() } : unsupported();
     },
-    dashboardLive: async (name, dashboard) => {
+    dashboardLive: async (target, dashboard) => {
+      const { name } = savedConnection(target);
       const view = await liveView(name);
       const now = view.dashboard.tiles.find((t) => t.key === "now")!;
       return {

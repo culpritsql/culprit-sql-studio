@@ -10,7 +10,7 @@ import type { WarehouseFleetRow } from "../gen/WarehouseFleetRow";
 import type { WarehouseWindowComparisonQuery } from "../gen/WarehouseWindowComparisonQuery";
 import type { WarehouseWindowQuery } from "../gen/WarehouseWindowQuery";
 import type { WarehouseWindowReport } from "../gen/WarehouseWindowReport";
-import type { ArchiveReader } from "../../../packages/culprit-archive-client/src/index";
+import type { ArchiveReader } from "@culpritsql/archive-client";
 import type { WarehousesApi } from "./api/warehouses";
 import { type ArtifactSelection, artifactRequest, matchesArtifactRequest } from "./archive-artifacts";
 import { matchesFleetRequest } from "./archive-fleet";

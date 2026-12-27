@@ -75,4 +75,28 @@ impl ObjectTransport for FileObjects {
         open_upload(path, bytes)?.read_to_end(&mut contents).map_err(|_| locate_error!(transport_error()))?;
         self.write(key, &contents, WriteCondition::Absent)
     }
+    async fn put_verified_file(
+        &self,
+        key: &str,
+        mut file: std::fs::File,
+        _path: &Path,
+        bytes: u64,
+        sha256: &str,
+    ) -> Result<ObjectWrite> {
+        use std::io::Seek;
+        if !culprit_model::valid_digest(sha256) {
+            return Err(locate_error!(integrity()));
+        }
+        let metadata = file.metadata().map_err(|_| locate_error!(transport_error()))?;
+        if !metadata.is_file() || metadata.len() != bytes {
+            return Err(locate_error!(integrity()));
+        }
+        file.rewind().map_err(|_| locate_error!(transport_error()))?;
+        let mut contents = Vec::new();
+        (&mut file).take(bytes + 1).read_to_end(&mut contents).map_err(|_| locate_error!(transport_error()))?;
+        if contents.len() as u64 != bytes {
+            return Err(locate_error!(integrity()));
+        }
+        self.write(key, &contents, WriteCondition::Absent)
+    }
 }

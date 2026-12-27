@@ -8,19 +8,28 @@ fn reply(result: Result<String, String>) -> Value {
 
 #[test]
 fn batch_boundaries_follow_the_registered_grammar() {
-    for (engine, first, separator) in [
-        ("postgres", "SELECT id$tag$", ";"),
-        ("postgres", r"SELECT 'C:\' -- trailing", "\n;"),
-        ("yugabyte", "SELECT $tag$; <table>$tag$", ";"),
-        ("mssql", "SELECT [<table>]", "\rGO\r"),
-        ("mysql", r#"SELECT "a\";b", `x;y` # ; comment"#, "\n;"),
-        ("mysql", r"SELECT `a\`", ";"),
-        ("clickhouse", r"SELECT `a\`;b`", ";"),
-        ("sqlite", "SELECT [<column>], '<table>'", ";"),
+    for (engine, first, separator, unambiguous_read) in [
+        ("postgres", "SELECT id$tag$", ";", true),
+        ("postgres", r"SELECT 'C:\' -- trailing", "\n;", true),
+        ("yugabyte", "SELECT $tag$; <table>$tag$", ";", true),
+        ("mssql", "SELECT [<table>]", "\rGO\r", true),
+        ("mysql", r#"SELECT "a\";b", `x;y` # ; comment"#, "\n;", false),
+        ("mysql", r#"SELECT "a"";b", `x;y` # ; comment"#, "\n;", true),
+        ("mysql", r"SELECT `a\`", ";", true),
+        ("clickhouse", r"SELECT `a\`;b`", ";", true),
+        ("sqlite", "SELECT [<column>], '<table>'", ";", true),
     ] {
         let sql = format!("{first}{separator}SELECT 2; SELECT * FROM <table>;");
         let response = reply(prepare_editor_sql(engine, &sql, false));
-        assert_eq!(response["Ok"], json!({ "statements": [first, "SELECT 2"], "can_open": true }), "{engine}");
+        assert_eq!(
+            response["Ok"],
+            json!({ "statements": [first, "SELECT 2"], "can_open": unambiguous_read }),
+            "{engine}: {first}"
+        );
+        if !unambiguous_read {
+            let writable = reply(prepare_editor_sql(engine, &sql, true));
+            assert_eq!(writable["Ok"], json!({ "statements": [first, "SELECT 2"], "can_open": true }), "{engine}");
+        }
     }
     let script = "SELECT 1\nGO\nSELECT 2";
     assert_eq!(reply(prepare_editor_sql("postgres", script, false))["Ok"]["statements"], json!([script]));
@@ -86,5 +95,81 @@ fn local_preparation_requires_a_registered_engine() {
         super::editor_preview("eighth", "{}"),
     ] {
         assert_eq!(reply(response)["Err"]["code"], "invalid_input");
+    }
+}
+
+#[test]
+fn read_only_editor_admission_matches_grammar_and_side_effect_policies() {
+    let admits_read = |engine: &str, statement: &str| {
+        let response = reply(prepare_editor_sql(engine, statement, false));
+        response["Ok"]["can_open"].as_bool() == Some(true)
+    };
+
+    assert!(admits_read("postgres", "WITH cte AS (SELECT 1) SELECT * FROM cte"));
+    assert!(admits_read("mssql", "WITH cte AS (SELECT 1) SELECT * FROM cte"));
+    assert!(admits_read("mysql", "SHOW TABLES"));
+    assert!(admits_read("mysql", "DESCRIBE orders"));
+    assert!(admits_read("clickhouse", "SHOW TABLES"));
+    assert!(admits_read("postgres", "TABLE orders"));
+
+    // SQLite PRAGMA statements can mutate server/database state without `=`, whereas table-valued
+    // `pragma_table_info('t')` is a pure read; `show_writes = true` still admits raw PRAGMA text.
+    assert!(!admits_read("sqlite", "PRAGMA table_info(t)"));
+    assert!(!admits_read("sqlite", "EXPLAIN PRAGMA table_info(t)"));
+    assert!(admits_read("sqlite", "SELECT * FROM pragma_table_info('t')"));
+    assert_eq!(
+        reply(prepare_editor_sql("sqlite", "PRAGMA table_info(t)", true))["Ok"],
+        json!({ "statements": ["PRAGMA table_info(t)"], "can_open": true })
+    );
+
+    // Side-effecting and mutating forms inside read-shaped statements are rejected when `show_writes = false`.
+    assert!(!admits_read("postgres", "SELECT pg_advisory_lock(1)"));
+    assert!(!admits_read("postgres", "SELECT pg_terminate_backend(42)"));
+    assert!(!admits_read("postgres", "WITH d AS (DELETE FROM t RETURNING *) SELECT * FROM d"));
+    assert!(!admits_read("postgres", "SELECT * INTO t2 FROM t"));
+    assert!(!admits_read("postgres", "EXPLAIN ANALYZE SELECT 1"));
+    assert!(!admits_read("postgres", "UPDATE t SET x = 1"));
+    assert!(!admits_read("mysql", "SELECT get_lock('k', 1)"));
+    assert!(!admits_read("mssql", "SELECT NEXT VALUE FOR dbo.seq"));
+    assert!(!admits_read("yugabyte", "SELECT yb_cancel_transaction('x')"));
+    assert!(admits_read("yugabyte", "SELECT * FROM yb_servers()"));
+    assert!(!admits_read("clickhouse", "SELECT * FROM url('https://example.invalid/data.csv', 'CSV')"));
+
+    // Parity check: every registered engine's editor read safety matches the built-in portable roster's `reads_only_for_grammar`.
+    let roster = culprit_portable_roster::builtin_roster();
+    let corpus = [
+        "SELECT 1",
+        "WITH cte AS (SELECT 1) SELECT * FROM cte",
+        "WITH d AS (DELETE FROM t RETURNING *) SELECT * FROM d",
+        "VALUES (1, 2)",
+        "TABLE orders",
+        "SHOW TABLES",
+        "DESCRIBE orders",
+        "DESC orders",
+        "EXPLAIN SELECT 1",
+        "EXPLAIN ANALYZE SELECT 1",
+        "EXPLAIN PRAGMA table_info(t)",
+        "PRAGMA table_info(t)",
+        "SELECT * FROM pragma_table_info('t')",
+        "SELECT pg_advisory_lock(1)",
+        "SELECT pg_wal_lsn_diff('0/10', '0/0')",
+        "SELECT pg_switch_wal()",
+        "SELECT yb_servers()",
+        "SELECT yb_terminate_session(1)",
+        "SELECT get_lock('k', 1)",
+        "SELECT load_extension('x')",
+        "SELECT * FROM openquery(srv, 'SELECT 1')",
+        "SELECT * FROM file('a.csv')",
+        "SELECT NEXT VALUE FOR seq",
+        "SELECT * FROM t FOR SHARE",
+        "SELECT * INTO t2 FROM t",
+        "UPDATE t SET x = 1",
+    ];
+    for engine in roster.engines() {
+        let tag = engine.id();
+        for statement in corpus {
+            let expected = sql::reads_only_for_grammar(statement, engine);
+            assert_eq!(admits_read(tag.as_str(), statement), expected, "{tag}: {statement}");
+        }
     }
 }

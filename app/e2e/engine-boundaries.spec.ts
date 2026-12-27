@@ -70,8 +70,8 @@ test("a foreign dashboard refresh clears the route and stops the refresh", async
     const client = await (await import(apiPath) as typeof import("../src/lib/api")).api();
     const probe = { reads: [] as string[], engine: null as typeof unknownEngine | null };
     Object.assign(window, { foreignDashboard: probe });
-    client.dashboardLive = async (alias, dashboard) => {
-      probe.reads.push(alias);
+    client.dashboardLive = async (target, dashboard) => {
+      probe.reads.push(target.name);
       return { dashboard: { ...dashboard, engine: probe.engine ?? dashboard.engine }, live: null, error: null };
     };
     (await import(storePath) as typeof import("../src/lib/store")).setState({ view: "overview" });
@@ -103,7 +103,7 @@ test("a foreign waits reply closes only its request owner and can be dismissed",
     const reads: string[] = [];
     Object.assign(window, { foreignWaitsReads: reads });
     client.waits = async (...args) => {
-      reads.push(args[0]);
+      reads.push(args[0].name);
       const reply = (await original(...args))!;
       return { ...reply, engine };
     };

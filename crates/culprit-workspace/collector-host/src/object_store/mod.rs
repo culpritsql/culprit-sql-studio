@@ -55,11 +55,20 @@ pub trait RecoveryPolicy: Send + Sync + 'static {
         store: &dyn RecoveryStore<Self::Domain>,
         manifest: &RangeManifest<Self::Domain>,
     ) -> Result<Vec<OriginalHistoryPointer>>;
+    async fn validate_staged_in(
+        roster: Option<&culprit_model::Roster>,
+        store: &dyn RecoveryStore<Self::Domain>,
+        manifest: &RangeManifest<Self::Domain>,
+    ) -> Result<Vec<OriginalHistoryPointer>> {
+        let _ = roster;
+        Self::validate_staged(store, manifest).await
+    }
 }
 
 pub struct ObjectRecoveryStore<P: RecoveryPolicy> {
     reader: TypedRecoveryReader<P::Domain>,
     transport: Arc<Watched>,
+    roster: Option<Arc<culprit_model::Roster>>,
     /// The root and its ETag as this process last saw them. Only a conditional write proves that they are still the
     /// archive's, so whoever answers without one reads the root itself.
     kept_root: tokio::sync::Mutex<Option<(Root, String)>>,
@@ -95,6 +104,7 @@ impl<P: RecoveryPolicy> ObjectRecoveryStore<P> {
         Self {
             reader,
             transport,
+            roster: None,
             kept_root,
             indexed,
             undelivered,
@@ -102,6 +112,10 @@ impl<P: RecoveryPolicy> ObjectRecoveryStore<P> {
             numbers,
             plan_writers: Default::default(),
         }
+    }
+    pub fn with_roster(mut self, roster: Arc<culprit_model::Roster>) -> Self {
+        self.roster = Some(roster);
+        self
     }
     /// How many ranges the warehouse didn't have when this owner last wrote the root, which it does before anything
     /// else. Asks nobody, so an archive that is silent holds nobody up.

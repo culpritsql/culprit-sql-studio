@@ -92,7 +92,11 @@ impl SqlExecutor {
         mode: ExplainMode,
         decoder: DecodePlan<F>,
     ) -> Result<(PlanWire<F>, Option<AdmittedSession>)> {
-        let statement = culprit_model::sql::single_statement_for_grammar(sql, self.connector.owner().grammar())?;
+        let statement = if mode == ExplainMode::Analyze && self.environment.is_production() {
+            culprit_model::sql::read_only_statement_for_grammar(sql, self.connector.owner())?
+        } else {
+            culprit_model::sql::single_statement_for_grammar(sql, self.connector.owner().grammar())?
+        };
         // Both are large. The chosen one stays on the heap, because whoever asks has only the stack of a thread.
         match mode {
             ExplainMode::Estimated => Box::pin(self.plan(statement, decoder)).await,
@@ -337,5 +341,89 @@ mod tests {
         let grammar = owner.grammar();
         assert_eq!(culprit_model::sql::single_statement_for_grammar("  select 1 ;  ", grammar).unwrap(), "select 1");
         assert!(culprit_model::sql::single_statement_for_grammar(" ; ", grammar).is_err());
+    }
+
+    #[tokio::test]
+    async fn production_explain_analyze_refuses_non_reads_before_dialing_for_every_wire_owner() {
+        use culprit_model::{Engine, ErrorCode, plan::NoNativePlanFacts};
+        use culprit_protocol::connection::{ConnectionEndpoint, ConnectionTransport};
+        use std::sync::{
+            Arc,
+            atomic::{AtomicUsize, Ordering},
+        };
+
+        struct CountingRoute(AtomicUsize);
+        #[async_trait::async_trait]
+        impl ConnectionTransport for CountingRoute {
+            async fn endpoint(&self, _: &str, _: u16) -> Result<ConnectionEndpoint> {
+                self.0.fetch_add(1, Ordering::SeqCst);
+                Err(Error::new(ErrorCode::ConnectionFailed, "dialed"))
+            }
+        }
+
+        fn unreachable_decode(_: &str, _: PlanKind, _: &str, _: Engine) -> Result<PlanWire<NoNativePlanFacts>> {
+            unreachable!("transport fails before decoding")
+        }
+
+        let roster = crate::fixture::roster();
+        for id in [engine_ids::POSTGRES, engine_ids::YUGABYTE] {
+            let owner = roster.require(&id).unwrap();
+            let route = Arc::new(CountingRoute(AtomicUsize::new(0)));
+            let spec = ConnectionSpec {
+                engine: Some(id.clone()),
+                host: "db.example.test".into(),
+                environment: Environment::Production,
+                transport: Some(route.clone()),
+                ..Default::default()
+            };
+            let connector = Connector::new_in(&spec, owner, crate::policy::fixture(id.clone())).unwrap();
+            let executor = SqlExecutor::with_connector(&spec, connector);
+            for statement in [
+                "UPDATE orders SET total = 0",
+                "DELETE FROM orders",
+                "SELECT * FROM orders FOR UPDATE",
+                "SELECT pg_advisory_lock(1)",
+                "SELECT set_config('work_mem', '64MB', false)",
+            ] {
+                let error = executor
+                    .explain(statement, ExplainMode::Analyze, unreachable_decode)
+                    .await
+                    .err()
+                    .unwrap_or_else(|| panic!("{id}: must refuse `{statement}`"));
+                assert_eq!(error.code, ErrorCode::PermissionDenied, "{id}: {statement}");
+                assert_eq!(route.0.load(Ordering::SeqCst), 0, "{id}: dialed for `{statement}`");
+            }
+
+            let read_err = executor
+                .explain("SELECT 1", ExplainMode::Analyze, unreachable_decode)
+                .await
+                .err()
+                .expect("transport stops read");
+            assert_eq!(read_err.code, ErrorCode::ConnectionFailed, "{id}: read analyze should reach transport");
+            assert_eq!(route.0.swap(0, Ordering::SeqCst), 1, "{id}");
+
+            let estimated_err = executor
+                .explain("UPDATE orders SET total = 0", ExplainMode::Estimated, unreachable_decode)
+                .await
+                .err()
+                .expect("transport stops estimated");
+            assert_eq!(estimated_err.code, ErrorCode::ConnectionFailed, "{id}: estimated plan should reach transport");
+            assert_eq!(route.0.swap(0, Ordering::SeqCst), 1, "{id}");
+
+            let dev_spec = ConnectionSpec { environment: Environment::Development, ..spec };
+            let dev_connector = Connector::new_in(&dev_spec, owner, crate::policy::fixture(id.clone())).unwrap();
+            let dev_executor = SqlExecutor::with_connector(&dev_spec, dev_connector);
+            let dev_err = dev_executor
+                .explain("UPDATE orders SET total = 0", ExplainMode::Analyze, unreachable_decode)
+                .await
+                .err()
+                .expect("transport stops non-production analyze");
+            assert_eq!(
+                dev_err.code,
+                ErrorCode::ConnectionFailed,
+                "{id}: non-production analyze should reach transport"
+            );
+            assert_eq!(route.0.load(Ordering::SeqCst), 1, "{id}");
+        }
     }
 }

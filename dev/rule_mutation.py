@@ -25,6 +25,8 @@ import tomllib
 from pathlib import Path
 from typing import NamedTuple
 
+from boundary_rust import mask_tokens
+
 ROOT = Path(__file__).resolve().parent.parent
 SURVIVORS = "dev/rule_mutation.toml"
 # The packages that decide what Culprit says about a database, what it hides, or which reads go on after a failure.
@@ -117,29 +119,25 @@ class Change(NamedTuple):
 def changes(path, source, lines=None):
     """Every rule change to try in a file, or only those on the given line numbers."""
     in_test_item = False
-    for number, text in enumerate(source.split("\n"), 1):
-        if in_test_item or (TESTS_BEGIN.match(text) and not text.startswith(" ")):
-            if TEST_MODULE.match(text):
+    for number, (text, code) in enumerate(zip(source.split("\n"), mask_tokens(source, literals=True).split("\n")), 1):
+        if in_test_item or (TESTS_BEGIN.match(code) and not code.startswith(" ")):
+            if TEST_MODULE.match(code):
                 return
             # A test-only declaration or function may come before the rules, so only skip as far as it goes.
-            in_test_item = not ITEM_ENDS.match(text)
+            in_test_item = not (ITEM_ENDS.match(text) and code.rstrip().endswith((";", "}")))
             continue
-        if (lines is not None and number not in lines) or text.strip().startswith(NOT_A_RULE):
+        if (lines is not None and number not in lines) or not code.strip() or code.strip().startswith(NOT_A_RULE):
             continue
-        constant = CONSTANT.match(text)
-        if constant:
+        if constant := CONSTANT.match(code):
             value = constant.group(1)
             larger = str(float(value.replace("_", "")) * 3 + 1) if "." in value else str(int(value) * 3 + 1)
             yield Change(path, number, constant.start(1), value, larger, text.strip())
             continue
         for old, new in FLIPS:
-            start = text.find(old)
+            start = code.find(old)
             while start >= 0:
-                before = text[:start]
-                # An operator inside a string or a trailing comment isn't a rule.
-                if before.count('"') % 2 == 0 and "//" not in before:
-                    yield Change(path, number, start, old, new, text.strip())
-                start = text.find(old, start + 1)
+                yield Change(path, number, start, old, new, text.strip())
+                start = code.find(old, start + 1)
 
 
 def name_once(rules):

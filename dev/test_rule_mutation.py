@@ -53,6 +53,16 @@ class Rules(unittest.TestCase):
         for change in mutation.changes("rule.rs", SOURCE):
             self.assertTrue(SOURCE.split("\n")[change.line - 1].startswith(change.old, change.column), change)
 
+    def test_multiline_strings_raw_strings_and_block_comments_are_not_rules(self):
+        source = ('const SQL: &str = "SELECT 1\nWHERE a > b && c == d\nconst FAKE: u32 = 9;";\n'
+                  'fn check(x: i32) -> bool {\n    let raw = r#"x >= 1 || y.is_some()\n && z != 2"#;\n'
+                  '    /* x < 0 &&\n       x == 1 */ x > 3 && /* y <= 4 */ raw.len() == 1\n}\n')
+        found_changes = list(mutation.changes("rule.rs", source))
+        self.assertEqual([(c.line, c.old.strip(), c.new.strip()) for c in found_changes],
+                         [(8, ">", "<="), (8, "==", "!="), (8, "&&", "||")])
+        for change in found_changes:
+            self.assertTrue(source.split("\n")[change.line - 1].startswith(change.old, change.column), change)
+
     def test_changed_lines_come_from_the_new_side_of_the_diff(self):
         diff = "\n".join([
             "--- a/crates/x/src/old.rs", "+++ b/crates/x/src/new.rs",

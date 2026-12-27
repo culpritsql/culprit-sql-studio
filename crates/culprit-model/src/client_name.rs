@@ -61,7 +61,7 @@ impl std::ops::Deref for ClientName {
 
 impl fmt::Display for ClientName {
     fn fmt(&self, formatter: &mut fmt::Formatter<'_>) -> fmt::Result {
-        formatter.write_str(&self.0)
+        formatter.write_str(&without_secrets(&self.0))
     }
 }
 
@@ -356,5 +356,28 @@ mod tests {
         let mut shared = stored;
         shared.hide_secrets();
         assert_eq!(&*shared, "password=…");
+    }
+
+    #[test]
+    fn display_and_reader_json_hide_stored_secrets_while_store_json_keeps_them() {
+        let raw_json = "\"host=db password=pa55word\"";
+        let name: ClientName = serde_json::from_str(raw_json).unwrap();
+        assert_eq!(&*name, "host=db password=pa55word");
+
+        let displayed = format!("{name}");
+        assert_eq!(displayed, "host=db password=…");
+        assert!(!displayed.contains("pa55word"));
+        assert_eq!(name.to_string(), "host=db password=…");
+
+        let reader_json = crate::advice_sql::for_any_reader(|| serde_json::to_string(&name).unwrap());
+        assert_eq!(reader_json, "\"host=db password=…\"");
+        assert!(!reader_json.contains("pa55word"));
+
+        let store_json = crate::advice_sql::for_the_store(|| serde_json::to_string(&name).unwrap());
+        assert_eq!(store_json, raw_json);
+        let nested_store_json = crate::advice_sql::for_any_reader(|| {
+            crate::advice_sql::for_the_store(|| serde_json::to_string(&name).unwrap())
+        });
+        assert_eq!(nested_store_json, raw_json);
     }
 }

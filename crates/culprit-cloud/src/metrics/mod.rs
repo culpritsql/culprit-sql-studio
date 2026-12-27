@@ -208,6 +208,16 @@ pub(crate) fn normalize_time(text: &str) -> Option<String> {
     epoch(text).map(iso)
 }
 
+/// Closed JSON failure classification that never echoes raw values or input fragments.
+pub(crate) fn safe_json_error(error: &serde_json::Error) -> &'static str {
+    match error.classify() {
+        serde_json::error::Category::Io => "unreadable JSON stream",
+        serde_json::error::Category::Syntax => "malformed JSON",
+        serde_json::error::Category::Data => "unexpected JSON schema",
+        serde_json::error::Category::Eof => "truncated JSON",
+    }
+}
+
 /// Seconds per point: fine enough to see a 10-minute episode, coarse enough to stay under ~400 points.
 pub(crate) fn period_for(span: f64) -> u32 {
     match span {

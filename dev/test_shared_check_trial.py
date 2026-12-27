@@ -147,6 +147,14 @@ class SharedCheckTrial(unittest.TestCase):
                                                       "inside its block, found it 0 times.*trial.toml"):
             self.run_trial()
 
+    def test_uniquely_reindented_or_commented_anchors_still_match_while_duplicates_fail(self):
+        self.edit("labels.txt", "second = [\nearly\n]", "  second = [\n    early\n  ]")
+        self.assertEqual(self.run_trial()[0], [])
+        self.assertEqual(trial.with_line("    mod a; // note\n", {"name": "m", "file": "lib.rs", "after": "    mod a;",
+                                                                  "insert": "    mod b;"}), "    mod a; // note\n    mod b;\n")
+        with self.assertRaisesRegex(trial.TrialError, "found it 0 times"):
+            trial.with_line("  early\n  early\n", {"name": "list", "file": "list.txt", "after": "early", "insert": "often"})
+
     def test_a_guard_only_the_full_run_has_is_left_to_it(self):
         expected = {"hand_edits": 1, "outside": {}, "noticed_by": {"rule": "compiler"}}
         result = ("a rule", expected, 1, {}, {"rule": trial.UNNOTICED})

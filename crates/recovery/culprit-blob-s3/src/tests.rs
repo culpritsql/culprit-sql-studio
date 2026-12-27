@@ -260,3 +260,37 @@ async fn a_missing_bucket_is_an_outage_and_says_nothing_about_the_object() {
         task.join().unwrap();
     }
 }
+
+#[tokio::test]
+async fn verified_file_upload_rewinds_open_handle_and_uses_supplied_sha256_without_reopening_path() {
+    use std::io::{Seek, SeekFrom};
+    let payload = b"already-verified-s3-payload";
+    let expected_sha = signing::sha256(payload);
+    let temp = tempfile::tempdir().unwrap();
+    let path = temp.path().join("payload.ndjson");
+    std::fs::write(&path, payload).unwrap();
+    let mut handle = std::fs::File::open(&path).unwrap();
+    handle.seek(SeekFrom::End(0)).unwrap();
+    // Replace the pathname on disk so reopening `path` would upload the wrong bytes and wrong length.
+    std::fs::write(&path, b"replaced-pathname-bytes").unwrap();
+
+    let (port, server) =
+        server(b"HTTP/1.1 200 OK\r\nETag: \"verified\"\r\nContent-Length: 0\r\nConnection: close\r\n\r\n".to_vec());
+    let transport = transport_at(port);
+    let written =
+        transport.put_verified_file("payloads/batch.ndjson", handle, &path, payload.len() as u64, &expected_sha).await;
+    assert!(matches!(written, Ok(ObjectWrite::Written(Some(etag))) if etag == "\"verified\""));
+    let request = server.join().unwrap();
+    assert!(request.to_ascii_lowercase().contains(&format!("x-amz-content-sha256: {expected_sha}\r\n")));
+    assert!(request.ends_with(std::str::from_utf8(payload).unwrap()));
+
+    let bad_digest = std::fs::File::open(&path).unwrap();
+    let rejected =
+        transport.put_verified_file("payloads/bad.ndjson", bad_digest, &path, 23, "not-a-sha256").await.err().unwrap();
+    assert_eq!(rejected.detail, DeliveryProblem::Integrity.error().detail);
+
+    let wrong_len = std::fs::File::open(&path).unwrap();
+    let rejected =
+        transport.put_verified_file("payloads/short.ndjson", wrong_len, &path, 999, &expected_sha).await.err().unwrap();
+    assert_eq!(rejected.detail, DeliveryProblem::Integrity.error().detail);
+}

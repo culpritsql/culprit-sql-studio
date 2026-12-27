@@ -27,7 +27,7 @@ import {
   type LoadedPlan,
 } from "../lib/plans";
 import { deliver, exportOptions } from "../lib/share";
-import { toast } from "../lib/store";
+import { shownConnection, toast } from "../lib/store";
 import { EngineBoundary } from "../components/EngineBoundary";
 import { engineFacts } from "../lib/engines";
 import { keys } from "../lib/keys";
@@ -264,15 +264,24 @@ function Single({ item }: { item: LoadedPlan }) {
               hint: t(engineFacts(plan.engine).native_plan_save_hint),
               redacts: true,
               unavailable: file.native || item.source ? undefined : t("ui.plans.share.no_native"),
-              run: (redact) =>
-                deliver(
-                  file.native
-                    ? hostApi().then((client) => client.exportPlan(plan, item.name, "native", exportOptions(redact)))
-                    : api().then((client) => client.exportQueryPlan(item.source!.connection, item.source!.reportId,
-                      item.source!.queryId, item.source!.planId, "native", exportOptions(redact))),
+              run: (redact) => {
+                if (file.native) {
+                  return deliver(
+                    hostApi().then((client) => client.exportPlan(plan, item.name, "native", exportOptions(redact))),
+                    "save",
+                    redact,
+                  );
+                }
+                const source = item.source!;
+                const target = item.target ?? shownConnection(source.connection);
+                return deliver(
+                  api().then((client) =>
+                    client.exportQueryPlan(target, source.reportId, source.queryId, source.planId, "native", exportOptions(redact)),
+                  ),
                   "save",
                   redact,
-                ),
+                );
+              },
             },
             {
               id: "json",

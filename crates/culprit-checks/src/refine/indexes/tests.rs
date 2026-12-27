@@ -283,3 +283,71 @@ fn an_automatic_index_joins_the_foreign_key_it_serves() {
         key.facts.catalog_refs = foreign_key("items");
     }));
 }
+
+#[test]
+fn partial_histogram_coverage_records_its_caveat_and_survives_sharing() {
+    let fixture = ScanFixture::healthy().table("orders", |_| {}).admit();
+    let owner = fixture.engine().spec();
+    let grammars = [owner.grammar()];
+
+    let run_case = |wanted: &[&str], covered_keys: &[&str]| -> Finding {
+        let s = snapshot();
+        let id = queries(&s)[0].id.clone();
+        let mut histogram = about("missing-histogram", "shop.orders", &[&id]);
+        histogram.title = "Missing histogram".into();
+        histogram.facts.messages.title = Some("Missing histogram".into());
+        histogram.summary = "Planner lacks column distribution.".into();
+        histogram.facts.messages.summary = Some("Planner lacks column distribution.".into());
+        histogram.facts.refine_role = Some(FindingRole::MissingHistogram);
+        histogram.facts.histogram_columns = wanted.iter().map(|c| (*c).into()).collect();
+        histogram.facts.catalog_refs = vec![observed_table("shop", "orders")];
+
+        let mut findings = vec![histogram];
+        for (i, key) in covered_keys.iter().enumerate() {
+            let mut index = about("missing-index", &format!("shop.orders({i})"), &[&id]);
+            index.facts.catalog_refs = vec![observed_table("shop", "orders")];
+            index.facts.index_keys = vec![(*key).into()];
+            index.fix = Some(Fix {
+                summary: "Suggested index".into(),
+                sql: Some(culprit_model::SuggestedSql::engine_statement("CREATE INDEX ix_orders ON shop.orders (id)")),
+                cost: None,
+            });
+            findings.push(index);
+        }
+        let trace = refine(Rule(Policy::Histogram), &s, &mut findings);
+        assert_eq!(trace.len(), 1);
+        assert!(matches!(trace[0].outcome, RefinementOutcome::ColumnsCovered { .. }));
+        findings.into_iter().next().unwrap()
+    };
+
+    let mut single = run_case(&["state", "region"], &["state"]);
+    let expected_single =
+        "An index is also suggested for state; once it exists the optimizer estimates from the index instead.";
+    assert_eq!(single.caveats, vec![expected_single]);
+    assert_eq!(single.facts.messages.other.len(), 1);
+    crate::finding_names::redact_finding_fields(&mut single, |facts| facts, &grammars, owner, &|_| None).unwrap();
+    assert_eq!(single.caveats, vec![expected_single]);
+    crate::finding_names::redact_finding_fields(&mut single, |facts| facts, &grammars, owner, &|_| None).unwrap();
+    assert_eq!(single.caveats, vec![expected_single]);
+
+    let mut pair = run_case(&["state", "region", "country"], &["state", "region"]);
+    let expected_pair = "An index is also suggested for state and region; once it exists the optimizer estimates from the index instead.";
+    assert_eq!(pair.caveats, vec![expected_pair]);
+    crate::finding_names::redact_finding_fields(&mut pair, |facts| facts, &grammars, owner, &|_| None).unwrap();
+    assert_eq!(pair.caveats, vec![expected_pair]);
+
+    let mut expression = run_case(&["lower('secret')", "region"], &["lower('secret')"]);
+    assert_eq!(
+        expression.caveats,
+        vec![
+            "An index is also suggested for lower('secret'); once it exists the optimizer estimates from the index instead."
+        ]
+    );
+    crate::finding_names::redact_finding_fields(&mut expression, |facts| facts, &grammars, owner, &|_| None).unwrap();
+    assert_eq!(
+        expression.caveats,
+        vec![
+            "An index is also suggested for lower('?'); once it exists the optimizer estimates from the index instead."
+        ]
+    );
+}
