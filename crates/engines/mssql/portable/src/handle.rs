@@ -207,6 +207,20 @@ mod tests {
     }
 
     #[test]
+    fn only_a_batch_handle_carries_the_batch_kind_into_a_shared_copy() {
+        let source = "sys.dm_exec_requests.sql_handle";
+        let batch = Handle::from(OF_A_BATCH).identity(source);
+        let shared = for_any_reader(|| serde_json::to_string(&batch).unwrap());
+        let copy: NativeIdentity = serde_json::from_str(&shared).unwrap();
+        assert!(is_batch(&batch));
+        assert!(is_batch(&copy));
+        assert_eq!(copy.for_the_server(), None);
+        assert!(!is_batch(&NativeIdentity::new("batch").qualified("native_object", source)));
+        assert!(!is_batch(&Handle::from("0x09004aa5").identity(source)));
+        assert!(!is_batch(&Handle::from(OF_A_PROCEDURE).identity(source)));
+    }
+
+    #[test]
     fn a_handle_is_whole_bytes_in_hex_and_names_an_entry_unless_it_is_only_zeros() {
         let longest = format!("0x{}", "aF".repeat(64));
         for handle in ["0x01", "02", "0x020000009c", longest.as_str()] {
