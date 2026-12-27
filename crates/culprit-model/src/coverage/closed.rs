@@ -161,13 +161,12 @@ fn was_read(state: SourceState) -> bool {
 
 impl Coverage {
     /// Some servers leave out the rows that a login may not see and say nothing. `held` is what this login has of a right,
-    /// so one answer of the server serves every source of the scan. A source whose rows can be missing is partial.
+    /// so one answer of the server serves every source of the scan. A source whose rows can be missing is partial. If a part
+    /// of it failed too, it has both reasons: without the failure, the rows would still be missing.
     pub fn seen_with(mut self, held: impl Fn(&'static str) -> Held) -> Self {
         let mut seen: Vec<&str> = Vec::new();
         for source in std::mem::take(&mut self.unproven) {
-            let read =
-                |state| self.sources.iter().any(|one| same_source(&one.source, source.name) && one.state == state);
-            if seen.contains(&source.name) || read(SourceState::Unavailable) {
+            if seen.contains(&source.name) {
                 continue;
             }
             seen.push(source.name);

@@ -250,10 +250,20 @@ fn a_list_that_the_server_shortens_without_a_word_is_whole_only_if_the_login_see
     assert_eq!(report.2.iter().find(|outcome| outcome.source.as_str() == "notes").unwrap().state, SourceState::Partial);
     assert_eq!((report.1.len(), report.3.len()), (1, 0));
 
-    // A source that failed too has said why.
-    let mut failed = read(1, &[NEW]);
-    failed.source_failed(&NOTES, &Error::new(ErrorCode::Timeout, "too slow"));
-    assert!(failed.seen_with(|_| Held::No).closed().is_empty());
+    let slow = Error::new(ErrorCode::Timeout, "too slow");
+    let mut half = read(1, &[NEW]);
+    half.source_failed(&NOTES, &slow);
+    let half = half.seen_with(|_| Held::No);
+    assert_eq!(half.closed()[0].right, named("SEE NOTES"), "a faster server would still leave out rows");
+    let said = half.outcomes().into_iter().find(|outcome| outcome.source.as_str() == "notes").unwrap();
+    assert_eq!(said.state, SourceState::Partial);
+    assert!(said.reason_text().unwrap().contains("too slow"), "{said:?}");
+
+    let mut nothing = Coverage::default().on_platforms(&[NEW]);
+    nothing.source_failed(&NOTES, &slow);
+    let nothing = nothing.seen_with(|_| Held::No);
+    assert_eq!(state(&nothing, &NOTES), SourceState::Unavailable);
+    assert!(nothing.closed().is_empty(), "no row came, so none was left out");
 }
 
 /// A capture keeps one line for each source, so a list that can be short is said there and not in a note.
