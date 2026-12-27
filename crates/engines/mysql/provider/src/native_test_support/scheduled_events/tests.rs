@@ -134,9 +134,7 @@ fn actual_owned_control_and_buffered_source_futures_remain_bounded_without_a_nat
     }
     budget().validate().unwrap();
     let source = event_budget(&CollectionBudget { page_rows: 1, ..Default::default() });
-    assert_eq!(source.max_queries, 25);
-    assert_eq!(source.statement_timeout_ms, 2_000);
-    assert_eq!(source.total_timeout_ms, 10_000);
+    assert_eq!(source, CollectionBudget { page_rows: 1, ..event_budget(&CollectionBudget::upper_limits()) });
 }
 
 fn future_bytes<F: std::future::Future>(_: F) -> usize {
