@@ -64,6 +64,11 @@ pub(super) fn reserve(row: &mut ActivityObservation, bytes: u64) {
 pub(super) type Poll = (CollectionDescription, DiagnosticCaptureRef, Vec<(DiagnosticEvidenceRef, ActivityObservation)>);
 
 pub(super) fn memory_frame(sequence: u64, rows: Vec<ActivityObservation>, complete: bool) -> Poll {
+    memory_frame_of(None, sequence, rows, complete)
+}
+
+/// A question about the plans has to go to a database in the same role, so the poll has to say it.
+fn memory_frame_of(writable: Option<bool>, sequence: u64, rows: Vec<ActivityObservation>, complete: bool) -> Poll {
     let roster = culprit_portable_roster::builtin_roster();
     let (mut source, mut input, rows) = super::frame(sequence, rows, complete);
     source.partition = SourcePartition::InstanceLocal {
@@ -75,6 +80,8 @@ pub(super) fn memory_frame(sequence: u64, rows: Vec<ActivityObservation>, comple
         }),
         epoch: source.observation.activity().unwrap().epoch.clone(),
     };
+    let SourceObservation::Activity { snapshot, .. } = &mut source.observation else { unreachable!() };
+    snapshot.database_writable = writable;
     input.source_scope_id = source.captured_range().unwrap().scope_id;
     let rows = rows
         .into_iter()
@@ -208,7 +215,7 @@ pub(super) fn answered() -> DiagnosticEpisode {
 fn the_question_about_plans_starts_from_the_answer_that_names_their_statements() {
     let mut waiting = memory_actor();
     waiting.statement_identity = Some(statement::identity(0));
-    let poll = memory_frame(1, vec![waiting], true);
+    let poll = memory_frame_of(Some(true), 1, vec![waiting], true);
     let observed = observe(&poll, None);
     let (source, input, rows) = captured(focus(&observed), RequestMemoryMembership::Observed);
     let with_plan = |byte| {
