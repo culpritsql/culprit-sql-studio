@@ -3,24 +3,28 @@ use crate::capture_fixtures::Recovery;
 use crate::evidence::EvidenceRecoveryProvider;
 use async_trait::async_trait;
 use culprit_auth::CredentialResolver;
-use culprit_core::evidence::{CommittedRange, NativePublication, RangeManifest};
+use culprit_collector_host::object_store::{self, RecoveryPolicy};
+use culprit_core::evidence::{CommittedRange, NativePublication, NativeRange, RangeManifest};
 use culprit_evidence::analytical::catalog::PhysicalCatalog;
 use culprit_evidence::analytical::publication::{self, PublicationDomain, PublicationRow, PublicationSource};
 use culprit_evidence::analytical::read_store::AnalyticalReadPage;
 use culprit_evidence::analytical::read_store::AnalyticalReadStore;
 use culprit_evidence::analytical::test_support::JsonProjection;
 use culprit_evidence::analytical::{ProjectionCatalog, RowProjection, schema::ProjectedRow};
+use culprit_evidence::delivery::heads::DiagnosticCompletion;
 use culprit_evidence::delivery::mutations::{RecoveryWrite as _, commit_staged};
 use culprit_evidence::delivery::object_store::transport::ObjectReadTransport;
 use culprit_evidence::delivery::object_store::transport::*;
+use culprit_evidence::delivery::originals::OriginalHistoryPointer;
 use culprit_evidence::delivery::recovery::PayloadObject;
 use culprit_evidence::delivery::recovery::RangeProof;
 use culprit_evidence::delivery::recovery::RecoveryRead as _;
 use culprit_evidence::delivery::recovery::reopen;
 use culprit_model::error::Result;
 use culprit_native_collector::collector::analytical::encoding::BatchEncoder;
-use culprit_native_collector::collector::delivery::object_store::ObjectRecoveryStore;
+use culprit_native_collector::collector::delivery::object_store::{NativeRecovery, ObjectRecoveryStore};
 use culprit_native_collector::collector::delivery::recovery::RecoveryStore;
+use culprit_protocol::DiagnosticCaptureRef;
 use culprit_protocol::PublishedResourcePosition;
 use culprit_protocol::TelemetryStream;
 use serde_json::{Map, Value};
@@ -575,15 +579,30 @@ impl Fixture {
         shown: TelemetryRecord,
     ) -> CommittedRange {
         let native = Recovery::capture("fixture:archive", self.store.catalog.digest(), source, rows, sequence);
-        self.append_written_by(native, Arc::new(Contradicting(shown))).await
+        self.append_written_by::<UncheckedArchive>(native, Arc::new(Contradicting(shown))).await
+    }
+    /// A diagnosis whose references lead to captures that aren't there. The collector's archive would refuse it.
+    pub(in crate::evidence::tests) async fn append_unchecked(
+        &self,
+        source: CollectionDescription,
+        rows: Vec<TelemetryRecord>,
+        sequence: u64,
+    ) -> CommittedRange {
+        let native = Recovery::capture("fixture:archive", self.store.catalog.digest(), source, rows, sequence);
+        self.append_written_by::<UncheckedArchive>(native, Arc::new(NativePublication)).await
     }
     async fn append(&self, native: Recovery) -> CommittedRange {
-        self.append_written_by(native, Arc::new(NativePublication)).await
+        self.append_written_by::<NativeRecovery>(native, Arc::new(NativePublication)).await
     }
-    async fn append_written_by(&self, native: Recovery, writer: Arc<Writer>) -> CommittedRange {
+    async fn append_written_by<P: RecoveryPolicy<Domain = NativeRange>>(
+        &self,
+        native: Recovery,
+        writer: Arc<Writer>,
+    ) -> CommittedRange {
         self.objects.readonly.store(false, Ordering::SeqCst);
+        let contract = native.manifest.contract.clone();
         let archive =
-            Arc::new(ObjectRecoveryStore::open(self.objects.clone(), native.manifest.contract.clone()).await.unwrap());
+            Arc::new(object_store::ObjectRecoveryStore::<P>::open(self.objects.clone(), contract).await.unwrap());
         let material = archive_capture(self.objects.clone(), self.store.catalog.clone(), archive, native, writer).await;
         let range = material.range;
         let mut existing = self.store.rows.lock().unwrap();
@@ -679,16 +698,41 @@ impl PublicationDomain<CollectionDescription, ExportedRecord> for Contradicting 
         NativePublication.prepare_row(input, PublicationRow::new(row.source(), &shown))
     }
 }
+/// Not the collector's archive: it takes a diagnosis without looking up what it refers to. So a test with it proves what
+/// a reader does with an incident, and nothing about whether a collector could have written it.
+struct UncheckedArchive;
+#[async_trait]
+impl RecoveryPolicy for UncheckedArchive {
+    type Domain = NativeRange;
+    fn eligible(manifest: &RangeManifest) -> Result<bool> {
+        NativeRecovery::eligible(manifest)
+    }
+    fn settled_parent(manifest: &RangeManifest) -> Option<&DiagnosticCaptureRef> {
+        NativeRecovery::settled_parent(manifest)
+    }
+    fn completion(manifest: &RangeManifest) -> Option<DiagnosticCompletion<'_>> {
+        NativeRecovery::completion(manifest)
+    }
+    fn validate_pending_input(manifest: &RangeManifest, input: &DiagnosticCaptureRef, controller: u32) -> Result<()> {
+        NativeRecovery::validate_pending_input(manifest, input, controller)
+    }
+    async fn validate_staged(
+        _: &dyn RecoveryStore<NativeRange>,
+        _: &RangeManifest,
+    ) -> Result<Vec<OriginalHistoryPointer>> {
+        Ok(vec![])
+    }
+}
 struct ArchiveMaterial {
     range: CommittedRange,
     rows: BTreeMap<String, Vec<Vec<Value>>>,
     publication: Vec<Value>,
     largest_row_response_bytes: u32,
 }
-async fn archive_capture(
+async fn archive_capture<P: RecoveryPolicy<Domain = NativeRange>>(
     objects: Arc<Objects>,
     catalog: Arc<PhysicalCatalog<JsonProjection>>,
-    archive: Arc<ObjectRecoveryStore>,
+    archive: Arc<object_store::ObjectRecoveryStore<P>>,
     native: Recovery,
     writer: Arc<Writer>,
 ) -> ArchiveMaterial {

@@ -43,7 +43,7 @@ fn sql_server() -> DiagnosticRevision {
     revision.unwrap()
 }
 
-/// An archive with these revisions of one incident, and each revision's capture there.
+/// An archive with these revisions of one incident, and each revision's capture there. What they started from isn't.
 async fn archived(revisions: Vec<DiagnosticRevision>) -> (Scenario, Vec<CommittedRange>) {
     let fixture = Fixture::new().await;
     let mut ranges = Vec::new();
@@ -51,7 +51,8 @@ async fn archived(revisions: Vec<DiagnosticRevision>) -> (Scenario, Vec<Committe
     let original = revisions[0].episode.first.clone();
     for (sequence, revision) in (100_002..).zip(revisions) {
         let parent = revision.episode.latest.capture_ref();
-        ranges.push(append_revision(&fixture, &target, revision, parent, sequence).await);
+        let (source, records) = capture_of_revision(&target, revision, parent, sequence);
+        ranges.push(fixture.append_unchecked(source, records, sequence).await);
     }
     (analyzed(fixture, target, original, &ranges).await, ranges)
 }
@@ -77,7 +78,8 @@ async fn analyzed(
     let last = entries.iter().map(|entry| &entry.last_seen_at).max().unwrap();
     (description.observed_from, description.observed_until) = (first.to_string(), last.to_string());
     let empty = original.capture_ref();
-    published(Recorded { fixture, target, description, entries, original, empty }).await
+    let sequence = 100_002 + ranges.len() as u64;
+    published(Recorded { fixture, target, description, entries, original, empty }, sequence).await
 }
 
 async fn window(scenario: &Scenario) -> WarehouseWindowReport {
