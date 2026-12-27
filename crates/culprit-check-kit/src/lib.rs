@@ -32,6 +32,7 @@ pub mod counter_growth;
 pub mod counter_period;
 pub mod engine_policy;
 pub mod evidence;
+pub mod full_reads;
 pub mod incident_limit;
 pub mod index_definition;
 pub mod index_filter;

@@ -3,7 +3,9 @@
 
 use std::collections::HashMap;
 
-use culprit_check_kit::{counter_period::CounterWindow, index_findings::table_row_writes};
+use culprit_check_kit::{
+    counter_period::CounterWindow, full_reads::full_scans_measured, index_findings::table_row_writes,
+};
 use culprit_model::{
     catalog::TableStat,
     finding::FindingRole,
@@ -13,7 +15,7 @@ use culprit_model::{
 };
 
 use crate::{
-    indexes::{catalog::CatalogReview, scan_heavy::full_scans_measured},
+    indexes::catalog::CatalogReview,
     refine::{RefinableFinding, RefineTable, table_subject},
     workload_evidence::RecordedStatements,
 };

@@ -1,6 +1,7 @@
 //! Evaluate full-table read pressure from admitted portable catalog and statement measurements.
 use culprit_check_kit::evidence::requirements::{Requirement, TableMeasure};
 use culprit_check_kit::first_few;
+use culprit_check_kit::full_reads::{FEW_ROWS, MANY_ROWS, full_scans_measured};
 use std::sync::LazyLock;
 
 use super::*;
@@ -79,24 +80,6 @@ impl<'a> culprit_check_kit::Check for ScanHeavyCheck<'a> {
         culprit_check_kit::run_diagnosis(self, scan)
     }
 }
-/// Full-table reads and rows read without an index since the counters started, and the days that covers. A full read
-/// is the table's rows read once: PostgreSQL's `seq_scan` counts a scan once for every process that runs it (each
-/// parallel worker and the leader) and again on every rescan, and counts a scan a LIMIT stopped early as a whole one,
-/// so the rows it read, divided by the table's rows, is the count to say when it is lower.
-pub fn full_scans_measured(
-    rows: Option<f64>,
-    scans: Option<f64>,
-    scanned: Option<f64>,
-    days: Option<f64>,
-) -> Option<(f64, f64, f64)> {
-    let days = days?;
-    let rows = rows.filter(|r| *r >= 50_000.0)?;
-    let scanned = scanned?;
-    let full_reads = (scanned / rows).round();
-    let scans = scans.map_or(full_reads, |n| n.min(full_reads));
-    Some((scans, scanned, days))
-}
-
 /// The captured statements that read a table in full: their plan scans it, or, without a plan, they read or change rows
 /// of it (SELECT, UPDATE, DELETE, MERGE) and name it. A statement that seeks the table through an index, or only
 /// inserts into it, isn't behind its full reads, so its time isn't theirs. The check sets apart those with no WHERE
@@ -192,14 +175,6 @@ enum Shown {
     /// By their plans, or by the rows they examine.
     Both,
 }
-
-/// Rows read without an index a day. The demo servers took 0.2 to 1.2 seconds for a million of them, so this many are 20
-/// seconds to 2 minutes of work a day, and fewer rarely deserve an index. Tables with a planted problem were read at 7 to
-/// 260 times this rate, and a price list that took 0.1% of the database's time at less than a tenth of it.
-const MANY_ROWS: f64 = 100_000_000.0;
-
-/// Between this and [`MANY_ROWS`], a table counts only if the statements shown to read it take at least a minute a day.
-const FEW_ROWS: f64 = 5_000_000.0;
 
 fn scan_heavy_tables<'s>(selected: &PreparedScans<'s>, profile: &culprit_model::Profile) -> Vec<ScanHeavy<'s>> {
     let catalog = selected.catalog();
