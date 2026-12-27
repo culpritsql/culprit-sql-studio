@@ -3,7 +3,7 @@ use crate::work_share::WorkShareDiagnosis;
 use culprit_check_kit::test_support::{ScanFixture, findings};
 use culprit_model::{
     CheckId, FindingId, Severity,
-    finding::{Actionability, Category, Confidence, Subject},
+    finding::{Actionability, Category, Confidence, FindingFacts, Subject},
     workload::family::RecordedWork,
 };
 
