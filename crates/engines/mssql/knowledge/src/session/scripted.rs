@@ -228,11 +228,15 @@ impl SqlServerSession for FakeRead {
     ) -> ReadResult<Vec<Vec<NativeRow>>> {
         self.held.before_query(self.binding.as_deref())?;
         self.admit_dispatch()?;
+        let began = self.position();
         self.record_call(sql, parameters, row_limits.iter().sum());
         let left = self.replies.len();
         let next = |_: &usize| self.replies.pop_front().expect("unexpected result of a batch");
         let reply = row_limits.iter().map(next).collect::<ReadResult<Vec<_>>>();
         self.joined += (left - self.replies.len()).saturating_sub(1) as u32;
+        if self.pauses_after(began) {
+            std::future::pending::<()>().await;
+        }
         self.held.after_query(&reply, self.binding.as_deref());
         reply
     }

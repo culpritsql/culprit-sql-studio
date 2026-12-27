@@ -1,11 +1,11 @@
-//! One native endpoint statement, called twice by the existing held selected reader. No baseline SQL changes.
+//! Two endpoint snapshots of the same selected requests. The second also proves the source.
 //! Who waits for whom comes from the requests and the locks. `sys.dm_os_waiting_tasks` has it in one row, but its work grows
 //! about eightfold when the sessions behind one lock double.
 use crate::activity::locks::{
     MssqlObjectLockMode,
     list::{MAX_LISTED_LOCKS, if_short_enough},
 };
-use crate::activity::reads::held::participants::CHECK_COLUMNS;
+use crate::activity::reads::held::participants::LOCK_CHECK_COLUMNS;
 
 /// Also those of sessions outside of the cohort.
 const LISTED: &str = "  INSERT @on_objects SELECT l.request_session_id,l.resource_subtype,l.resource_description,l.resource_associated_entity_id,
@@ -19,15 +19,25 @@ const HOLDS_IT: &str = "h.session_id<>l.session_id AND h.status=N'GRANT' AND h.o
  AND NOT EXISTS(SELECT 1 FROM(VALUES{COMPATIBLE}) fits(requested,granted) WHERE fits.requested=l.mode AND fits.granted=h.mode)";
 
 pub fn query() -> String {
+    snapshot("@P1", "@P2")
+}
+
+pub fn settled() -> String {
+    crate::local_source::instance_batch::sql(&snapshot("@P2", "@P3"))
+}
+
+fn snapshot(targets: &str, limit: &str) -> String {
     let holds_it = HOLDS_IT.replace("{COMPATIBLE}", &MssqlObjectLockMode::compatible_pairs());
     TEMPLATE
-        .replace("{CHECK_COLUMNS}", CHECK_COLUMNS)
+        .replace("{TARGETS}", targets)
+        .replace("{LIMIT}", limit)
+        .replace("{CHECK_COLUMNS}", LOCK_CHECK_COLUMNS)
         .replace("{MAX_LISTED_LOCKS}", &MAX_LISTED_LOCKS.to_string())
         .replace("{LISTED}", &if_short_enough(LISTED))
         .replace("{HOLDS_IT}", &holds_it)
 }
 const TEMPLATE: &str = r#"
-DECLARE /* culprit */ @targets xml=CONVERT(xml,@P1),@limit int=@P2,@at datetime2(7)=SYSUTCDATETIME(),
+DECLARE /* culprit */ @targets xml=CONVERT(xml,{TARGETS}),@limit int={LIMIT},@lock_at datetime2(7)=SYSUTCDATETIME(),
  @most bigint={MAX_LISTED_LOCKS},@held bigint,@list varchar(10)='unknown';
 DECLARE @visible bit=CASE WHEN HAS_PERMS_BY_NAME(NULL,NULL,'VIEW SERVER PERFORMANCE STATE')=1 THEN 1 ELSE 0 END;
 DECLARE @selected table(ordinal int PRIMARY KEY,session_id smallint,login_time datetime2(7),request_id int);
@@ -124,7 +134,7 @@ BEGIN
  WHERE l.status IN(N'WAIT',N'CONVERT')
  ORDER BY l.session_id,l.execution_context_id,t.task_address;
 END;
-INSERT @actors(ordinal,observed_at) VALUES(-1,CONVERT(varchar(40),@at,126)+'Z');
+INSERT @actors(ordinal,observed_at) VALUES(-1,CONVERT(varchar(40),@lock_at,126)+'Z');
 SELECT /* culprit */ a.*,@visible AS population_visible,@list AS list,@held AS locks_held,
  CASE WHEN a.ordinal=-1 THEN(SELECT TOP(@limit+1) kind,JSON_QUERY(payload) AS data FROM @entries
  ORDER BY kind,sort_session,sort_address FOR JSON PATH,INCLUDE_NULL_VALUES) END AS lock_payload
@@ -136,7 +146,9 @@ mod tests {
     #[test]
     fn one_bounded_native_endpoint_materializes_the_cohort_before_aggregation_and_reuses_shared_checks() {
         let sql = query();
-        assert!(sql.contains(CHECK_COLUMNS));
+        assert!(sql.contains(LOCK_CHECK_COLUMNS));
+        assert!(!sql.contains("@at"), "the source proof declares its own clock later in the batch");
+        assert!(settled().contains(LOCK_CHECK_COLUMNS));
         assert_eq!(sql.matches("FROM sys.dm_tran_locks").count(), 1);
         assert!(!sql.contains("sys.dm_os_waiting_tasks"));
         assert_eq!(sql.matches("JOIN sys.dm_exec_requests").count(), 2);

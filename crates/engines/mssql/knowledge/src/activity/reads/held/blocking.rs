@@ -47,9 +47,7 @@ impl<R: SqlServerSession> ActivityReader<R> {
         };
         // A truncated/hidden census cannot prove that the original native request is absent.
         pending.require_complete()?;
-        let authority = pending.native_authority()?;
-        let connection_generation = authority.connection_generation();
-        let shows_schema_locks = BlockingScope::shows_schema_locks(&authority.activity);
+        let connection_generation = pending.native_authority()?.connection_generation();
         self.require_blocking_connection(connection_generation)?;
         let selected = if focus.waits_for_lock {
             BlockingSelection::from_frame(&pending.baseline.frame, focus, &self.options.budget)?
@@ -58,23 +56,19 @@ impl<R: SqlServerSession> ActivityReader<R> {
         };
         selected.restrict(&mut pending);
         let origin = focus.origin.as_origin();
-        let mut missing = Vec::new();
-        let lock_snapshot = if shows_schema_locks
-            && origin.work() != RequestWork::Unnamed
+        let locks = if origin.work() != RequestWork::Unnamed
             && selected.observed()
             && selected.context.closure.status == BlockingClosureStatus::Observed
-            && metadata_locks::selected(&pending.baseline.frame, origin.actor)
-            && let Some(limit) = metadata_locks::snapshot_limit(&pending.baseline.frame, &self.options.budget)
         {
-            self.lock_list(&pending.baseline.frame, limit, &mut missing).await?
+            metadata_locks::Selection::for_wait(
+                pending.native_authority()?,
+                &pending.baseline.frame,
+                origin.actor,
+                &self.options.budget,
+            )
         } else {
             None
         };
-        if let Some(first) = lock_snapshot
-            && let Some(last) = self.lock_list(&pending.baseline.frame, first.limit, &mut missing).await?
-        {
-            metadata_locks::attach(&mut pending.baseline.frame, &first, &last)?;
-        }
         let check = if selected.observed() {
             self.check_blocking_request(&pending.baseline.frame, focus).await?
         } else {
@@ -86,57 +80,45 @@ impl<R: SqlServerSession> ActivityReader<R> {
         // Who waited for whom is complete and checked from here on. Everything after it only adds a part.
         let is_shown = selected.observed() && selected.context.closure.status != BlockingClosureStatus::NotRead;
         let shown = if is_shown { selected.context.keys.clone() } else { BTreeSet::new() };
-        let answers = self.answer_about_the_chain(focus, &mut completed.frame, &shown, &mut missing).await?;
-        Ok(finish_observation(completed, selected, check, (answers, missing)))
+        let answer = self.answer_about_the_chain(focus, &mut completed, &shown, locks).await?;
+        Ok(finish_observation(completed, selected, check, answer))
     }
-    /// One of the two lists of locks that have to agree, or a note that they are missing.
-    async fn lock_list(
-        &mut self,
-        frame: &ActivityFrame,
-        limit: u32,
-        missing: &mut Vec<MissingPart>,
-    ) -> Result<Option<metadata_locks::data::Snapshot>> {
-        let connection = self.connection_generation();
-        let list = metadata_locks::read(self, frame, limit).await;
-        // The rest of the chain has to come from the same session.
-        match list {
-            Ok(list) => {
-                self.require_blocking_connection(connection)?;
-                Ok(Some(list))
-            }
-            Err(error) if !self.still_holds(connection) => Err(error),
-            Err(error) => {
-                missing.push(MissingPart { part: AnswerPart::Locks, reason: missing_reason(error)? });
-                Ok(None)
-            }
-        }
-    }
+
     /// The sessions may be gone or may run something else by now. What the poll saw is still known by its name.
     ///
-    /// One query for each part, the texts first. A part that is refused or takes too long costs nothing else.
+    /// Read the exact SQL first. Lock details and names may be unavailable even when the chain is proved.
     async fn answer_about_the_chain(
         &mut self,
         focus: &BlockingLookup,
-        frame: &mut ActivityFrame,
+        completed: &mut CompletedActivityFrame,
         shown: &BTreeSet<ActivityKey>,
-        missing: &mut Vec<MissingPart>,
-    ) -> Result<Vec<ChainAnswer>> {
+        locks: Option<metadata_locks::Selection>,
+    ) -> Result<(Vec<ChainAnswer>, Vec<MissingPart>)> {
+        let mut missing = Vec::new();
         let connection = self.connection_generation();
         // Without the session that read the chain, nobody knows whether another one reaches the same server.
         let gone = |reader: &Self, failed: Option<MissingReason>| failed.filter(|_| !reader.still_holds(connection));
         let mut note = |part, failed: Option<MissingReason>| {
             missing.extend(failed.map(|reason| MissingPart { part, reason }));
         };
-        let (mut answers, failed) = self.read_texts(frame, shown, &focus.recorded).await?;
+        let (mut answers, failed) = self.read_texts(&mut completed.frame, shown, &focus.recorded).await?;
         note(AnswerPart::Statements, failed);
-        let gone_before = gone(self, failed);
+        let mut gone_before = gone(self, failed);
+        if let Some(locks) = locks {
+            let failed = match gone_before {
+                Some(reason) => Some(reason),
+                None => locks.attach_to(self, completed).await.err().map(missing_reason).transpose()?,
+            };
+            note(AnswerPart::Locks, failed);
+            gone_before = gone(self, failed);
+        }
         let failed = self.find_lock_takers(&focus.ends, gone_before, &mut answers).await?;
         note(AnswerPart::LockTaker, failed);
         let gone_before = gone_before.or(gone(self, failed));
         let failed = self.name_locked_objects(&focus.locks, gone_before, &mut answers).await?;
         note(AnswerPart::ObjectName, failed);
         last_change::name_last_changes(&focus.ends, &mut answers);
-        Ok(answers)
+        Ok((answers, missing))
     }
     fn require_blocking_connection(&self, original: Option<u64>) -> Result<()> {
         if self.connection_generation() != original {

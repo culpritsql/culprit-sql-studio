@@ -1,4 +1,4 @@
-use super::fixture::{actors, endpoint, entries, fields, native_lock, replies};
+use super::fixture::{CHECK, FIRST_LOCKS, LAST_LOCKS, TEXTS, actors, endpoint, entries, fields, native_lock, replies};
 use super::*;
 use crate::activity::MssqlActivityPoint;
 use crate::activity::locks::{
@@ -72,10 +72,12 @@ async fn selected_schema_wait_pays_two_same_reader_snapshots_and_proves_the_full
     assert_eq!(gatekeeper.blockers[0].granted_modes, [MssqlObjectLockMode::Other("IX".into())]);
     assert_eq!(current.query_count(), 13);
     let calls = &current.session().calls;
-    assert_eq!(calls[6].sql, calls[7].sql, "nothing comes between the two lists that have to agree");
-    assert!(calls[12].sql.contains("@text"), "the texts come after the last check of the graph");
-    assert_eq!(current.session().calls[6].limit, 4);
-    let [SqlParameter::Text(cohort), SqlParameter::Integer(limit)] = current.session().calls[6].parameters.as_slice()
+    // A census has two dispatches and one scripted reply.
+    assert!(calls[TEXTS + 1].sql.contains("@text"), "SQL comes after the graph proof and before lock details");
+    assert_eq!(calls[FIRST_LOCKS + 1].sql, sql::query());
+    assert_eq!(calls[LAST_LOCKS + 1].sql, sql::settled());
+    assert_eq!(calls[FIRST_LOCKS + 1].limit, 4);
+    let [SqlParameter::Text(cohort), SqlParameter::Integer(limit)] = calls[FIRST_LOCKS + 1].parameters.as_slice()
     else {
         panic!()
     };
@@ -90,9 +92,7 @@ async fn selected_schema_wait_pays_two_same_reader_snapshots_and_proves_the_full
 #[tokio::test]
 async fn another_edition_names_the_blocker_and_isnt_asked_for_its_schema_locks() {
     let mut values = replies(endpoint(entries()), endpoint(entries()));
-    for snapshot in [6, 5] {
-        drop(values.remove(snapshot));
-    }
+    values.truncate(FIRST_LOCKS);
     let server = (2, 16, None);
     let mut current = reader(from_server(server, values), CollectionBudget::default());
     let lookup = lookup_from(server, waiter()).await;
@@ -115,7 +115,7 @@ async fn a_request_that_waits_before_its_first_statement_still_finds_its_blocker
         locks[1] = fields(&locks[1], &checked);
         let mut values = replies(locks.clone(), locks);
         values[4].as_mut().unwrap()[0] = now;
-        values[7] = Ok(vec![check]);
+        values[CHECK] = Ok(vec![check]);
         let mut current = reader(values, CollectionBudget::default());
         let read = current.capture_focused_blocking_with_profile(&lookup, None).await.unwrap();
         assert_eq!(read.outcome.binding, FocusedRequestBinding::Matched);
@@ -183,7 +183,7 @@ async fn an_intent_shared_victim_reaches_the_schema_wait_in_its_existing_native_
     let mut values = replies(first, last);
     let Ok(rows) = &mut values[4] else { panic!() };
     rows[0] = fields(&rows[0], &[("wait_type", Val::Text("LCK_M_IS".into()))]);
-    let Ok(final_check) = &mut values[7] else { panic!() };
+    let Ok(final_check) = &mut values[CHECK] else { panic!() };
     final_check[0] = fields(&final_check[0], &[("checked_wait_type", Val::Text("LCK_M_IS".into()))]);
     let mut current = reader(values, CollectionBudget::default());
     let observed = current.capture_focused_blocking_with_profile(&lookup, None).await.unwrap();
@@ -269,7 +269,7 @@ async fn a_server_with_more_locks_than_culprit_lists_says_so_instead_of_naming_n
 #[tokio::test]
 async fn a_list_of_locks_whose_stop_nobody_confirms_ends_the_read_and_stays_unconfirmed() {
     let lookup = crate::activity::reads::held::blocking::fixture::native_lookup().await;
-    for position in [5, 6] {
+    for position in [FIRST_LOCKS, LAST_LOCKS] {
         let mut values = replies(endpoint(entries()), endpoint(entries()));
         values[position] = Err(ReadError::Stopped(CollectionStop::CancellationUnconfirmed));
         let mut current = reader(values, CollectionBudget::default());
@@ -301,8 +301,7 @@ async fn ordinary_blocking_and_a_tighter_native_evidence_budget_preserve_existin
     assert!(object_points(&observed.frame.rows, "42").is_empty());
     assert_eq!(ordinary.close().await, SourceShutdown::Quiescent);
     let mut values = replies(endpoint(entries()), endpoint(entries()));
-    drop(values.remove(6).expect("scripted final metadata endpoint"));
-    drop(values.remove(5).expect("scripted initial metadata endpoint"));
+    values.truncate(FIRST_LOCKS);
     let budget = CollectionBudget { max_snapshot_rows: 3, ..Default::default() };
     let mut limited = reader(values, budget);
     let observed = limited.capture_focused_blocking_with_profile(&lookup, None).await.unwrap();
@@ -315,7 +314,7 @@ async fn ordinary_blocking_and_a_tighter_native_evidence_budget_preserve_existin
 #[tokio::test]
 async fn a_lost_original_lease_fences_every_subsequent_selected_dispatch() {
     let lookup = crate::activity::reads::held::blocking::fixture::native_lookup().await;
-    for retired_after in [7, 8, 9] {
+    for retired_after in [7, 11, 12, 13] {
         let values = replies(endpoint(entries()), endpoint(entries()));
         let io = FakeRead::new(values).with_generation(1).change_generation_at(retired_after);
         let mut current = ActivityReader::new(
@@ -333,7 +332,7 @@ async fn a_lost_original_lease_fences_every_subsequent_selected_dispatch() {
         assert_eq!(current.close().await, SourceShutdown::Quiescent);
     }
     let mut values = replies(endpoint(entries()), endpoint(entries()));
-    values[11] = Ok(Vec::new()); // The texts are missing, and everything else still stands.
+    values[TEXTS] = Ok(Vec::new()); // The texts are missing, and everything else still stands.
     let io = FakeRead::new(values).with_generation(1);
     let mut current = ActivityReader::new(
         io,

@@ -139,6 +139,14 @@ pub fn endpoint(entries: Vec<NativeEntry>) -> Vec<NativeRow> {
     rows
 }
 
+/// The reader proves the request and its server, obtains SQL, then asks about locks.
+/// The last lock list shares its statement with the three source results.
+pub const CHECK: usize = super::super::fixture::SESSIONS + 1;
+pub const TEXTS: usize = CHECK + 4;
+pub const FIRST_LOCKS: usize = TEXTS + 1;
+pub const LAST_LOCKS: usize = FIRST_LOCKS + 1;
+pub const AFTER_LOCKS: usize = LAST_LOCKS + 4;
+
 pub fn replies(first: Vec<NativeRow>, last: Vec<NativeRow>) -> Vec<ReadResult<Vec<NativeRow>>> {
     Answers {
         server: bound,

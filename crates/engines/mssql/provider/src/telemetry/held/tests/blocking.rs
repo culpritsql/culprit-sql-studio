@@ -222,6 +222,10 @@ pub(super) async fn question(server: Server) -> BlockingRequest {
 
 pub(super) async fn script(read: &CaptureRead, server: Server) -> Captured {
     let sources = |read: &BlockingRead| vec![read.frame.snapshot.coverage.source.clone()];
-    let session = server.answering(answers(server));
+    use culprit_mssql_knowledge::activity::reads::held::blocking::metadata_locks::fixture::{endpoint, entries};
+    let mut session = server.answering(answers(server));
+    if matches!(server, Server::Boxed(_)) {
+        session = session.with_batch("@locks table", server.with_instance_proof(endpoint(entries())));
+    }
     capture(read, question(server).await, session, sources).await
 }

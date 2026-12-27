@@ -182,7 +182,7 @@ async fn a_follow_up_that_needs_every_question_sends_exactly_as_many_queries_as_
     schema[1] = replace(&schema[1], &[("wait_resource", Val::Text(PROCEDURE.into()))]);
     let locks = || schema_locks::endpoint(schema_locks::entries());
     let mut schema_replies = schema_locks::replies(locks(), locks());
-    drop(schema_replies.pop());
+    drop(schema_replies.remove(schema_locks::TEXTS));
     for (sessions, mut values, most, binding) in [
         (rows.clone(), replies(vec![], false, false), MAX_ENDED_WAIT_QUERIES, ParticipantMissing),
         (rows.clone(), replies(rows, true, false), MAX_ROW_LOCK_QUERIES, Matched),
@@ -197,8 +197,11 @@ async fn a_follow_up_that_needs_every_question_sends_exactly_as_many_queries_as_
         };
         // Somebody begins to change a procedure while the texts are read, so they are read again. That takes too long, and
         // the driver asks whether a transaction is open before it goes on.
-        values.push(Err(refusal(ErrorCode::Timeout, 1222)));
-        values.push(Err(ReadError::Stopped(CollectionStop::TimedOut)));
+        let at = values.len().min(schema_locks::TEXTS);
+        values.splice(
+            at..at,
+            [Err(refusal(ErrorCode::Timeout, 1222)), Err(ReadError::Stopped(CollectionStop::TimedOut))],
+        );
         values.push(Ok(vec![row(0, &recorded("8v"))]));
         values.push(Ok(vec![name(0, "dbo.close_day", None, "P ")]));
         let mut current = reader(values, CollectionBudget::default())

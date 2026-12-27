@@ -117,6 +117,17 @@ impl Server {
             })
     }
 
+    /// The optional detail and the three source results that settle it.
+    pub(super) fn with_instance_proof(self, detail: Vec<Rec>) -> Vec<Vec<Rec>> {
+        let mut results = vec![detail];
+        for query in AUTHORITY_CHECKS {
+            results.push(vec![self.proves(query).unwrap()]);
+        }
+        let database = local_source::query(IdentityDetail::Endpoint, Detail::Activity);
+        results.push(vec![self.proves(&database).unwrap()]);
+        results
+    }
+
     /// A statement gets the first answer whose parts are all in it or in its parameters, as often as it asks. An
     /// answer without parts is for what is left.
     pub(in crate::telemetry) fn answering(self, answers: Vec<Answer>) -> ScriptedSession {

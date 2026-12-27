@@ -68,9 +68,14 @@ impl Answers {
         let Self { server, load, sessions, locks, check, parts } = self;
         let mut replies = server();
         replies.extend([load, sessions]);
-        replies.extend(locks);
         replies.extend(check);
         replies.extend(server());
+        let mut parts = parts.into_iter();
+        replies.extend(parts.next());
+        if !locks.is_empty() {
+            replies.extend(locks);
+            replies.extend(server());
+        }
         replies.extend(parts);
         replies
     }

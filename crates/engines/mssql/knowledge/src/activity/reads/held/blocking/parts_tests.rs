@@ -1,5 +1,5 @@
 //! A question after the graph costs only its own part. A second time limit ends the questions, and never the answer.
-use super::fixture::{SESSIONS, asked, lookup_of, reader};
+use super::fixture::{asked, lookup_of, reader};
 use super::metadata_locks::fixture as schema_locks;
 use super::*;
 use crate::request_work::lock_proof::recorded::{recorded, row};
@@ -13,10 +13,7 @@ use std::collections::BTreeMap;
 
 const PROCEDURE: &str = "OBJECT: 5:245575913:0 ";
 const LATE: MissingReason = MissingReason::NotInTime;
-const FIRST_LOCKS: usize = SESSIONS + 1;
-const LAST_LOCKS: usize = FIRST_LOCKS + 1;
-const TEXTS: usize = LAST_LOCKS + 5;
-const PROOF: usize = TEXTS + 1;
+use schema_locks::{AFTER_LOCKS as PROOF, FIRST_LOCKS, LAST_LOCKS, TEXTS};
 const OBJECT_NAME: usize = PROOF + 1;
 /// The position of each question among the replies, and the part that depends on it.
 const QUESTIONS: [(usize, AnswerPart); 5] = [
@@ -136,8 +133,9 @@ async fn a_question_that_runs_out_of_time_or_is_refused_costs_only_its_own_part(
             let (_, mut replies) = everything_arrives();
             replies[position] = Err(error);
             // Without the first list of locks, nobody asks for the second one.
-            if position == FIRST_LOCKS {
-                drop(replies.remove(LAST_LOCKS));
+            if part == AnswerPart::Locks {
+                // A failed list never returns the trailing source proof.
+                replies.drain(position + 1..PROOF);
             }
             let (read, queries) = follow_up(&sessions, replies).await;
             assert_eq!(read.missing, [MissingPart { part, reason }], "{case}");
@@ -162,7 +160,8 @@ async fn any_other_stop_ends_the_question_and_nothing_more_is_sent() {
             let error = read.err().unwrap_or_else(|| panic!("question {position} goes on after {stop:?}"));
             assert_eq!(CollectionStop::from_error(&error), stop, "question {position}");
             // Two queries read the sessions, and one reply answers both.
-            assert_eq!(queries as usize, position + 2, "{stop:?}");
+            let proof_results = if position >= PROOF { 3 } else { 0 };
+            assert_eq!(queries as usize, position + 2 - proof_results, "{stop:?}");
         }
     }
 }

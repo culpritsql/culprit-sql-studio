@@ -249,17 +249,20 @@ fn signed_integer(row: &NativeRow, name: &str) -> Result<Option<i32>> {
 }
 
 macro_rules! checked_columns {
-    () => {
-        r#"CONVERT(varchar(40),@at,126)+'Z' AS observed_at,
+    ($clock:literal) => {
+        concat!("CONVERT(varchar(40),", $clock, r#",126)+'Z' AS observed_at,
  r.session_id AS checked_session_id,CONVERT(varchar(40),CAST(s.login_time AS datetime2),126) AS checked_session_generation,
  r.request_id AS checked_request_id,CONVERT(varchar(40),CAST(r.start_time AS datetime2),126) AS checked_request_generation,
  CONVERT(varchar(128),r.sql_handle,2) AS checked_sql_handle,r.statement_start_offset AS checked_begin,r.statement_end_offset AS checked_end,
  r.database_id AS checked_database_id,r.wait_type AS checked_wait_type,r.wait_resource AS checked_wait_resource,
  CONVERT(varchar(128),r.plan_handle,2) AS checked_plan_handle,CONVERT(varchar(16),r.query_hash,2) AS checked_query_hash,
- CONVERT(varchar(16),r.query_plan_hash,2) AS checked_plan_hash"#
+ CONVERT(varchar(16),r.query_plan_hash,2) AS checked_plan_hash"#)
     };
 }
-pub const CHECK_COLUMNS: &str = concat!("a.ordinal,", checked_columns!());
+pub const CHECK_COLUMNS: &str = concat!("a.ordinal,", checked_columns!("@at"));
+
+/// The lock snapshot can share a batch with a subsequent, independently timed source proof.
+pub(crate) const LOCK_CHECK_COLUMNS: &str = concat!("a.ordinal,", checked_columns!("@lock_at"));
 
 /// Finds the session and the request that `a` names, if they are still there.
 const CHECKED: &str = "LEFT JOIN sys.dm_exec_sessions s ON s.session_id=a.session_id
@@ -274,7 +277,7 @@ FROM({requests}) a
 {CHECKED}
 OPTION(MAXDOP 1,LOOP JOIN);
 ",
-        columns = checked_columns!(),
+        columns = checked_columns!("@at"),
     )
 }
 

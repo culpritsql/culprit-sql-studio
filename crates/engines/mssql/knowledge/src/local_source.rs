@@ -14,6 +14,7 @@ use culprit_model::{
 use culprit_protocol::{CollectionStop, NativeReadContext, SourcePartition};
 #[cfg(any(test, feature = "native-test-support"))]
 pub mod fixture;
+pub(crate) mod instance_batch;
 pub mod process;
 
 #[derive(Clone, PartialEq, Eq)]
@@ -290,13 +291,17 @@ async fn read_initial_context<R: SqlServerSession>(
         result.0.instance = None;
         result.0.qualification_error = Some(ErrorCode::ConnectionFailed.into());
     }
-    if result.0.activity.edition != platform.edition
-        || result.0.activity.major != platform.major
-        || ObservationBounds::new(&platform.observed_at, &result.0.activity.at).is_none()
+    validate_platform(&platform, &result.0)?;
+    Ok(result)
+}
+fn validate_platform(platform: &instance::Observation, owner: &Context) -> Result<()> {
+    if owner.activity.edition != platform.edition
+        || owner.activity.major != platform.major
+        || ObservationBounds::new(&platform.observed_at, &owner.activity.at).is_none()
     {
         return Err(CollectionStop::SourceChanged.error());
     }
-    Ok(result)
+    Ok(())
 }
 pub async fn read_again<R: SqlServerSession>(
     reader: &mut R,
@@ -342,6 +347,16 @@ async fn read_projection<R: SqlServerSession>(
         .query(&query(identity, detail), vec![SqlParameter::Integer(1)], 1)
         .await
         .map_err(ReadError::into_error)?;
+    projection(reader, address, identity, instance, qualification_error, rows)
+}
+fn projection<R: SqlServerSession>(
+    reader: &R,
+    address: Address<'_>,
+    identity: IdentityDetail,
+    instance: Option<instance::Context>,
+    qualification_error: Option<SourceFailure>,
+    rows: Vec<NativeRow>,
+) -> Result<(Context, NativeRow)> {
     let row = crate::database_identity::current_database_row(&rows, identity)?;
     let mut context = decode(row, address.host, address.port, identity, instance, qualification_error)?;
     context.connection_generation = reader.connection_generation();

@@ -670,10 +670,10 @@ async fn bound_settlement_mutations_denial_and_limits_preserve_explicit_metadata
 
     // Another connection brings the second list of locks, so the two say nothing about one server.
     let (mut source, trace) = open_source(whole().in_order(), &request, Some(1));
-    trace.change_generation_at(8);
+    trace.change_generation_at(13);
     let error = source.describe().await.unwrap_err();
     assert_eq!(CollectionStop::from_error(&error), CollectionStop::SourceChanged);
-    assert_eq!(source.query_count(), 8);
+    assert_eq!(source.query_count(), 13);
     assert_eq!(source.close().await, SourceShutdown::Quiescent);
 
     // The server refuses or loses the question for the texts, or it names none. The graph is complete by then. The last
@@ -687,13 +687,18 @@ async fn bound_settlement_mutations_denial_and_limits_preserve_explicit_metadata
     for (texts, reason, gives_up_the_connection) in lost.into_iter().chain(others) {
         let (mut source, trace) = open_source(Answers { parts: vec![texts], ..whole() }.in_order(), &request, Some(1));
         if gives_up_the_connection {
-            trace.change_generation_at(13);
+            trace.change_generation_at(11);
         }
         let description = source.describe().await.unwrap();
         let records = drain(&mut *source, TelemetryStream::ActivityObservations).await;
         assert_eq!(source.finish().await.unwrap(), SourceCompletion::Verified);
         let evidence = explain_blocking(&description, &records).metadata_queue.evidence;
-        assert_eq!(evidence.status, MetadataQueueStatus::Observed, "{reason:?}");
+        if gives_up_the_connection || reason == PayloadUnavailable::NotInTime {
+            assert_eq!(source.query_count(), 11, "a lost connection cannot supply lock details");
+            assert!(evidence.issues.contains(&MetadataQueueIssue::NativeDetailsNotRecorded));
+        } else {
+            assert_eq!(evidence.status, MetadataQueueStatus::Observed, "{reason:?}");
+        }
         assert!(
             activity_observations(&records)
                 .into_iter()
