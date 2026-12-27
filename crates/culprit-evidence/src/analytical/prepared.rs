@@ -1,1 +1,1 @@
-pub const PREPARATION_VERSION: u32 = 68;
+pub const PREPARATION_VERSION: u32 = 69;
