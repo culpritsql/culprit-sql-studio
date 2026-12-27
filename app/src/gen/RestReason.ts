@@ -3,4 +3,4 @@
 /**
  * What made a pool rest after a read for as long as it did.
  */
-export type RestReason = "pause" | "duration" | "statements" | "bytes" | "cpu" | "logical-reads";
+export type RestReason = "pause" | "duration" | "statements" | "bytes" | "cpu" | "logical-reads" | "pool-allowance";
