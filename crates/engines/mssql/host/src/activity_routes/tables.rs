@@ -1,6 +1,6 @@
 //! Verify SQL Server table decoding and `TelemetryRecord` wire round-trip through the installed `MssqlBinding`.
 
-use crate::MssqlBinding;
+use crate::{MssqlBinding, scripted::catalog::scheduled};
 use culprit_core::{
     ObservationBody,
     facts::{EngineFact, MssqlFact},
@@ -13,42 +13,19 @@ use culprit_mssql::{
 };
 use culprit_mssql_provider::{
     CatalogRead,
-    native_test_support::scripted::{StreamScript, catalog as native, replace},
+    native_test_support::scripted::{catalog as native, replace},
     sources,
 };
 use culprit_protocol::{CollectionBudget, CollectionSubject, SourceShutdown, TelemetryStream};
 use culprit_provider_contract::{TelemetryProvider, TelemetryRequest};
-use culprit_read::ReadBatch;
-
-fn identity() -> NativeRow {
-    NativeRow::of(&[
-        ("database_name", Val::Text("sample".into())),
-        ("incarnation", Val::Text("logical-guid".into())),
-        ("physical_incarnation", Val::Text("physical-guid".into())),
-        ("updateability", Val::Text("READ_WRITE".into())),
-    ])
-}
 
 async fn bind_table_row(row: NativeRow) -> (TelemetryRecord, MssqlTableSnapshot) {
-    let metadata_at = |at| replace(&native::clock(at), &[("metadata_visibility", Val::Int(1))]);
-    let script = StreamScript {
-        replies: vec![
-            Ok(vec![NativeRow::of(&[("edition", Val::Int(5))])]),
-            Ok(vec![identity()]),
-            Ok(vec![metadata_at("2020-01-01T06:02:00Z")]),
-            Ok(vec![native::pressure()]),
-            Ok(vec![native::pressure()]),
-            Ok(vec![identity()]),
-            Ok(vec![metadata_at("2020-01-01T06:02:01Z")]),
-        ],
-        batches: vec![Ok(ReadBatch { rows: vec![row], complete: true })],
-        ..Default::default()
-    };
     let request = CollectionRequest {
         subject: CollectionSubject::Database,
         selection: CollectionSelection::plain_snapshot(SnapshotDataset::Tables),
         budget: CollectionBudget::default(),
     };
+    let script = scheduled::script(CatalogRead::Tables, scheduled::EDITIONS[0], vec![row]);
     let (provider, trace) = script.provider("fixture.invalid", 1433).unwrap();
     let mut source = MssqlBinding(provider).telemetry_source(TelemetryRequest::Ordinary(&request)).unwrap();
     let initial = source.describe().await.unwrap();
@@ -72,8 +49,8 @@ async fn bind_table_row(row: NativeRow) -> (TelemetryRecord, MssqlTableSnapshot)
     let completed = initial.completed(source.finish().await.unwrap()).unwrap().unwrap();
     assert_eq!(completed.observation.snapshot().unwrap().records, 1);
     assert_eq!(completed.observation.snapshot().unwrap().sources[0].source, sources::TABLES.name);
-    assert_eq!(trace.stream_count(), 1);
-    assert_eq!(source.query_count(), 8);
+    assert_eq!(trace.stream_count(), 2, "first which tables there are, then what they have");
+    assert_eq!(source.query_count(), 10);
     assert_eq!(source.close().await, SourceShutdown::Quiescent);
     assert_eq!(trace.close_count(), 1);
     (round_tripped, table)
