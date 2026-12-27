@@ -324,3 +324,45 @@ impl<'s> Scan<'s> {
         &self.contributions.sections
     }
 }
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::{
+        CheckText,
+        evidence::requirements::{QueryMeasure, Requirement},
+        test_support::ScanFixture,
+    };
+    use culprit_model::finding::Category;
+
+    #[test]
+    fn each_saved_hour_requirement_needs_its_own_observation_even_when_empty() {
+        let eligible = |scan: &Scan<'_>, hours| {
+            let mut declaration = CheckDecl::new(
+                SharedCheck::HeavyQuery,
+                Category::Queries,
+                crate::who::MEASURED_STATEMENT,
+                &[Requirement::Query(QueryMeasure::Work)],
+                || CheckText { title: String::new(), description: String::new() },
+            );
+            declaration.needs_hours = Some(hours);
+            scan.is_for(&declaration)
+        };
+        let observed = |scan: &Scan<'_>| {
+            [SavedHours::ContendedTime, SavedHours::GrowingWork, SavedHours::RepeatedWaits, SavedHours::SampledHours]
+                .map(|hours| eligible(scan, hours))
+        };
+        let fixture = || ScanFixture::healthy().query("q", "SELECT 1", |_| {});
+        let live = fixture().admit();
+        let waits = fixture().admit().with_repeated_waits([]);
+        let samples = fixture().admit().with_sampled_hours([]);
+        let history = fixture().contended(24, 0.0, vec![]).admit();
+        assert_eq!(observed(&live.scan()), [false; 4]);
+        assert_eq!(observed(&waits.scan()), [false, false, true, false]);
+        assert_eq!(observed(&samples.scan()), [false, false, false, true]);
+        assert_eq!(observed(&history.scan()), [true, true, false, false]);
+        assert!(!live.scan().is_of_a_saved_hour());
+        let saved = live.with_plans_of_day("q", vec![]);
+        assert!(saved.scan().is_of_a_saved_hour());
+    }
+}
