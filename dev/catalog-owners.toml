@@ -2140,6 +2140,7 @@ keys = [
   "evidence.deadlocks.none_retained",
   "evidence.families_left_out",
   "evidence.forcing_unknown",
+  "evidence.full_reads_untimed",
   "evidence.foreign_keys_unestablished",
   "evidence.grown_statement_left_out",
   "evidence.incomplete_coverage",

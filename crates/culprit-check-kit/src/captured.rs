@@ -78,7 +78,7 @@ impl Captured {
             Requirement::Tables(TableMeasure::Writes) if named(&[sources::TABLE_WRITES]) => {
                 Some(Brought { a_companion: true, brought: true })
             }
-            Requirement::Tables(_) => {
+            Requirement::Tables(_) | Requirement::TimeOfFullReads => {
                 companion(&[sources::TABLES, sources::TABLE_STORAGE, sources::PARTITIONS, sources::CATALOG])
             }
             Requirement::Statistics => companion(&[sources::STATISTICS, sources::TABLES]),

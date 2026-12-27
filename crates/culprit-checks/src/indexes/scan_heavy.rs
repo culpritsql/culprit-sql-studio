@@ -1,7 +1,7 @@
 //! Evaluate full-table read pressure from admitted portable catalog and statement measurements.
 use culprit_check_kit::evidence::requirements::{Requirement, TableMeasure};
 use culprit_check_kit::first_few;
-use culprit_check_kit::full_reads::{FEW_ROWS, MANY_ROWS, full_scans_measured};
+use culprit_check_kit::full_reads::{FullReadWeight, full_scans_measured, weight_of_full_reads};
 use std::sync::LazyLock;
 
 use super::*;
@@ -29,7 +29,7 @@ pub static DECLARATION: LazyLock<CheckDecl> = LazyLock::new(|| {
         SharedCheck::ScanHeavy,
         Category::Indexes,
         culprit_protocol::derived_diagnosis::responsibility::Responsibility::ItsSubject,
-        &[Requirement::Tables(TableMeasure::Scans)],
+        &[Requirement::Tables(TableMeasure::Scans), Requirement::TimeOfFullReads],
         || culprit_check_kit::CheckText {
             title: culprit_model::t!("check.scan_heavy.info.title"),
             description: culprit_model::t!("check.scan_heavy.info.description"),
@@ -192,7 +192,8 @@ fn scan_heavy_tables<'s>(selected: &PreparedScans<'s>, profile: &culprit_model::
         // Judged per day; said per day only over 20 hours of counters, otherwise as counted.
         let (scans, rows_read) = (scans_total / days, read_total / days);
         let measured = reading.say_per_day;
-        if scans < 50.0 || rows_read < FEW_ROWS {
+        let weight = weight_of_full_reads(scans, rows_read);
+        if weight == FullReadWeight::Little {
             continue;
         }
         // A captured plan already names the filter and the index to add: the filtered-scan finding says it better.
@@ -262,7 +263,7 @@ fn scan_heavy_tables<'s>(selected: &PreparedScans<'s>, profile: &culprit_model::
             // Rows alone don't say how much of the database's time they take.
             None => Severity::Low,
         };
-        if rows_read < MANY_ROWS && severity < Severity::Medium {
+        if weight == FullReadWeight::UpToTheirStatements && severity < Severity::Medium {
             continue;
         }
         out.push(ScanHeavy {

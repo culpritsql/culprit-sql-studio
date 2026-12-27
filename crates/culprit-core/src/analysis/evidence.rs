@@ -136,9 +136,8 @@ impl ScanEvidenceSource for Snapshot {
         })
     }
 
-    fn all_tables_dated(&self) -> bool {
-        let days = |table| culprit_check_kit::settings::table_counter_days(table, &self.taken_at);
-        self.tables.iter().all(|table| days(&table.base).is_some())
+    fn tables(&self) -> Vec<&culprit_model::catalog::TableStat> {
+        self.tables.iter().map(|table| &table.base).collect()
     }
 
     fn index_usage_scope(&self) -> Option<culprit_model::catalog::IndexUsageScope> {

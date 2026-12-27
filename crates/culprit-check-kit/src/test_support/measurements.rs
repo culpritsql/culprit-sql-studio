@@ -54,6 +54,7 @@ pub fn is_blanked(requires: &[Requirement<'_>]) -> bool {
         | Requirement::IndexHistory
         | Requirement::UnreadIndexes
         | Requirement::UnreadIndexSizes
+        | Requirement::TimeOfFullReads
         | Requirement::ForeignKeys
         | Requirement::Statistics
         | Requirement::Settings

@@ -734,7 +734,7 @@ fn snapshot_base_assesses_tables_statistics_foreign_keys_pressure_settings_deadl
     let access = EngineAccess::admitted(engine);
 
     let mut f = fields();
-    f.tables = vec![table("orders")];
+    f.tables = vec![TableStat { counted_from: counted_from("2026-10-01T12:00:00Z"), ..table("orders") }];
     f.pressure = Some(Pressure {
         signals: vec![Signal {
             key: "fixture-signal".into(),
@@ -981,6 +981,39 @@ fn a_failed_storage_read_leaves_the_counted_dead_rows_to_judge() {
 }
 
 /// Rows read and written are judged by the day, so a count with no usable period measures nothing.
+fn counted_from(at: &str) -> Option<culprit_model::CountedFrom> {
+    let at = culprit_model::UtcInstant::parse(at).unwrap();
+    Some(culprit_model::CountedFrom { at, proof: culprit_model::CounterStart::StatisticsReset })
+}
+
+/// Between 5 and 100 million rows a day, only the time of the statements says whether an index is worth it.
+#[test]
+fn a_table_that_is_read_in_full_stays_open_until_the_time_of_its_statements_is_known() {
+    let access = EngineAccess::admitted(profile::engine());
+    let assess = |tables: &[(&str, f64)], hours: Option<Option<f64>>| {
+        let read = |(name, million_rows): &(&str, f64)| TableStat {
+            rows: Some(100_000.0),
+            seq_scans: Some(million_rows * 100.0),
+            seq_rows_read: Some(million_rows * 1e7),
+            counted_from: counted_from("2026-10-01T12:00:00Z"),
+            ..table(name)
+        };
+        let mut f = fields();
+        f.tables = tables.iter().map(read).collect();
+        f.workload = hours.map(|window_hours| Workload { window_hours, ..workload(vec![query("q1")]) });
+        assess_in(&[Requirement::TimeOfFullReads], &assemble(f), access)
+    };
+    let tables = [("rarely", 4.9), ("sometimes", 20.0), ("often", 100.0)];
+    assert!(matches!(assess(&tables, Some(Some(24.0))), CheckEvidence::Available));
+    for unknown in [None, Some(None)] {
+        let CheckEvidence::AllBut { findings, reason } = assess(&tables, unknown) else { panic!("{unknown:?}") };
+        assert_eq!(findings.iter().map(ToString::to_string).collect::<Vec<_>>(), ["scan-heavy:app.sometimes"]);
+        assert_eq!(reason.text(), t!("evidence.full_reads_untimed"));
+        assert!(matches!(assess(&tables[1..2], unknown), CheckEvidence::Insufficient(_)), "there is no other table");
+        assert!(matches!(assess(&[tables[0], tables[2]], unknown), CheckEvidence::Available), "it doesn't matter");
+    }
+}
+
 #[test]
 fn a_daily_number_of_a_table_needs_the_time_that_its_counters_ran() {
     let access = EngineAccess::admitted(profile::engine());
@@ -1273,8 +1306,8 @@ impl ScanEvidenceSource for ScopedSource {
     fn all_tables_measured(&self, m: TableMeasure) -> bool {
         self.0.all_tables_measured(m)
     }
-    fn all_tables_dated(&self) -> bool {
-        self.0.all_tables_dated()
+    fn tables(&self) -> Vec<&TableStat> {
+        self.0.tables()
     }
     fn index_usage_scope(&self) -> Option<IndexUsageScope> {
         Some(IndexUsageScope::ConnectedMember)

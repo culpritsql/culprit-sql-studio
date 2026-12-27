@@ -5495,6 +5495,7 @@
   "evidence.families_left_out": "Only the {count} query families with the most copies were read. There can be others.",
   "evidence.forcing_unknown": "Some statements ran with several plans, but it isn't known whether one of those is forced, so nobody can say that their plan changed by itself.",
   "evidence.foreign_keys_unestablished": "No foreign keys were recorded, but this scan does not establish a complete foreign-key catalog.",
+  "evidence.full_reads_untimed": "Some tables are read in full, and nobody knows how much time their statements take a day. So Culprit can’t say whether an index is worth it.",
   "evidence.grown_statement_left_out": "A statement took far more time than in the weeks before, but this report holds none of its queries.",
   "evidence.incomplete_coverage": "The available evidence does not establish complete coverage of this check.",
   "evidence.index_sizes": "Some indexes that nobody read were recorded without their size. It's unknown whether they take enough space to matter.",

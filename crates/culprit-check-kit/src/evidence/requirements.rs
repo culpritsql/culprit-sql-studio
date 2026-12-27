@@ -164,6 +164,9 @@ pub enum Requirement<'a> {
     UnreadIndexes,
     /// The size of every index that nobody read so far. A small one isn't reported.
     UnreadIndexSizes,
+    /// How much time a day the statements take, if a table is read in full so often that only this can say whether it
+    /// matters.
+    TimeOfFullReads,
     Query(QueryMeasure),
     Tables(TableMeasure),
     Posture(PostureMeasure),
@@ -334,8 +337,7 @@ pub trait ScanEvidenceSource {
     fn indexes(&self) -> Vec<&IndexStat>;
     fn tables_empty(&self) -> bool;
     fn all_tables_measured(&self, measure: TableMeasure) -> bool;
-    /// Whether every table's usage counters ran for a known time, long enough for a daily number.
-    fn all_tables_dated(&self) -> bool;
+    fn tables(&self) -> Vec<&TableStat>;
 
     /// Whose reads the index-usage counters hold. Plain `SnapshotBase` doesn't record it and therefore fails closed.
     fn index_usage_scope(&self) -> Option<IndexUsageScope> {
@@ -804,12 +806,31 @@ fn unread_index_sizes<S: ScanEvidenceSource + ?Sized>(s: &S) -> CheckEvidence {
 
 /// Leaves the tables of these indexes open, or everything if there is no other index that nobody read.
 fn all_but_unread(open: &[&IndexStat], all: usize, reason: LocalizedText) -> CheckEvidence {
-    if open.is_empty() {
+    let tables = open.iter().map(|index| index.qualified_table());
+    all_but(SharedCheck::UnusedIndex, tables, open.len() < all, reason)
+}
+
+fn time_of_full_reads<S: ScanEvidenceSource + ?Sized>(s: &S) -> CheckEvidence {
+    let time_is_known = s.workload().is_some_and(|workload| !workload.window_unknown());
+    if time_is_known && workload_absence_problem(s).is_none() {
         return CheckEvidence::Available;
     }
-    let of_table = |index: &&IndexStat| FindingId::new(&SharedCheck::UnusedIndex.id(), &index.qualified_table());
-    match open.iter().map(of_table).collect::<Result<BTreeSet<_>, _>>() {
-        Ok(findings) if open.len() < all => CheckEvidence::AllBut { findings: findings.into_iter().collect(), reason },
+    let (open, judged): (Vec<_>, Vec<_>) =
+        s.tables().into_iter().partition(|table| crate::full_reads::up_to_its_statements(table, s.taken_at()));
+    let tables = open.iter().map(|table| table.qualified());
+    all_but(SharedCheck::ScanHeavy, tables, !judged.is_empty(), message!("evidence.full_reads_untimed").into())
+}
+
+/// Leaves the findings of a check about these tables open, or the whole check if it judged nothing else.
+fn all_but(
+    check: SharedCheck,
+    tables: impl Iterator<Item = String>,
+    judged_others: bool,
+    reason: LocalizedText,
+) -> CheckEvidence {
+    match tables.map(|table| FindingId::new(&check.id(), &table)).collect::<Result<BTreeSet<_>, _>>() {
+        Ok(findings) if findings.is_empty() => CheckEvidence::Available,
+        Ok(findings) if judged_others => CheckEvidence::AllBut { findings: findings.into_iter().collect(), reason },
         _ => CheckEvidence::Insufficient(reason),
     }
 }
@@ -945,6 +966,7 @@ impl Requirement<'_> {
             Self::IndexHistory => index_history(s, engine.profile(), own),
             Self::UnreadIndexes => unread_indexes(s, engine.profile(), own),
             Self::UnreadIndexSizes => unread_index_sizes(s),
+            Self::TimeOfFullReads => time_of_full_reads(s),
             Self::Query(measure) => query(*measure, s, engine, own, beside.plans_of_day),
             Self::Tables(measure) => tables(*measure, s, policy),
             Self::Posture(measure) => posture_evidence(*measure, s, policy),
@@ -1290,7 +1312,9 @@ fn tables<S: ScanEvidenceSource + ?Sized>(measure: TableMeasure, s: &S, policy: 
         return Insufficient(reason);
     }
     let complete = !s.tables_empty() && s.all_tables_measured(measure);
-    if complete && matches!(measure, TableMeasure::Scans | TableMeasure::Writes) && !s.all_tables_dated() {
+    // Their usage counters ran for a known time, long enough for a daily number.
+    let dated = |table: &&TableStat| crate::settings::table_counter_days(table, s.taken_at()).is_some();
+    if complete && matches!(measure, TableMeasure::Scans | TableMeasure::Writes) && !s.tables().iter().all(dated) {
         return Insufficient(message!("evidence.tables_undated").into());
     }
     if complete
@@ -1417,10 +1441,8 @@ impl ScanEvidenceSource for SnapshotBase {
         })
     }
 
-    fn all_tables_dated(&self) -> bool {
-        let fields = self.fields();
-        let days = |table| crate::settings::table_counter_days(table, fields.taken_at.as_str());
-        fields.tables.iter().all(|table| days(table).is_some())
+    fn tables(&self) -> Vec<&TableStat> {
+        self.fields().tables.iter().collect()
     }
 }
 
