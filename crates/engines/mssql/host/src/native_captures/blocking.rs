@@ -122,6 +122,48 @@ async fn prove(fixture: &mut PageFixture<'_>, cancellation: &CancellationToken) 
     save_prerequisite_receipt(&original, &current, &ended, &focus, &report, reader_queries, work.elapsed())
 }
 
+#[tokio::test]
+#[ignore = "requires the disposable loopback SQL Server page fixture"]
+async fn the_original_waiter_gets_its_sql_without_a_new_blocking_observation() {
+    run_page_case(|fixture| Box::pin(prove_original_sql(fixture))).await;
+}
+
+async fn prove_original_sql(fixture: &mut PageFixture<'_>) -> Result<()> {
+    use culprit_core::facts::{EngineFact, MssqlFact};
+    use culprit_mssql::activity::reads::held::telemetry::blocking_statements;
+    let cancellation = CancellationToken::new();
+    let mut captures = OwnedCaptures::new(fixture.provider()?)?;
+    fixture.start_holder_gate().await?;
+    fixture.start_holder_workload().await?;
+    let original = Box::new(captures.capture(CollectionSelection::plain_activity(), &cancellation).await?);
+    let focus = select_original(&original)?;
+    let chain = original.with_activity_frame(|frame| {
+        Ok(culprit_checks::blocking::rest_of_the_chain(&frame.into(), &focus.original.key, None))
+    })?;
+    let question = MssqlDiagnosticFocus::BlockingStatements { focus: Box::new(focus.clone()), chain: chain.clone() };
+    let selection = DiagnosticFocus::own(question).activity_selection().ok_or_else(unexpected)?;
+    let lookup = Box::new(captures.capture(selection, &cancellation).await?);
+
+    fixture.release_holder_gate().await?;
+    fixture.finish_workload().await?;
+    captures.verify_retained(&original).await?;
+    captures.verify_retained(&lookup).await?;
+    assert!(lookup.records.is_empty());
+    assert!(
+        lookup.manifest.source_queries
+            <= blocking_statements::budget(&culprit_protocol::CollectionBudget::default()).max_queries
+    );
+    let observation = &lookup.source()?.observation;
+    assert!(observation.focused_blocking_result().is_none());
+    let Some(EngineFact::Mssql(MssqlFact::BlockingStatementsScope { result })) = observation.engine_scope() else {
+        return Err(unexpected());
+    };
+    assert_eq!(result.focus, focus);
+    assert_eq!(result.asked, chain);
+    assert!(result.statements.answers.iter().any(|answer| answer.key == focus.original.key && answer.has_text()));
+    Ok(())
+}
+
 fn save_prerequisite_receipt(
     original: &Captured,
     current: &Captured,
