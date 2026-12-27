@@ -83,6 +83,9 @@ fn an_early_stop_or_a_repeat_in_the_parent_keeps_the_input_size_unknown() {
 #[test]
 fn only_the_build_side_of_a_serial_inner_hash_join_is_known_to_be_fully_read() {
     assert_eq!(measured_input(&plan(PlanKind::Actual, hash_join())), (true, true));
+    let mut detached = hash_join();
+    detached.facts.hash_build_input = Some(42);
+    assert!(!consumes_complete_input(&detached, 42), "the build ID must identify a child of this join");
     incomplete(hash_join(), |join| join.facts.hash_build_input = Some(2));
     incomplete(hash_join(), |join| join.facts.inner_join = Some(false));
     incomplete(hash_join(), |join| join.facts.parallel_operator = None);
