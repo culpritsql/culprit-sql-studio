@@ -76,7 +76,11 @@ impl QueryTransport for Queries {
     async fn query(&self, request: QueryRequest) -> Result<QueryTable> {
         let columns = request.columns.clone();
         let aliases = aliases(&request.text);
-        assert_no_alias_hides_a_column(&request.text, aliases, columns.iter().map(|column| column.column_name.as_str()));
+        assert_no_alias_hides_a_column(
+            &request.text,
+            aliases,
+            columns.iter().map(|column| column.column_name.as_str()),
+        );
         let rows = self.response(&request);
         self.requests.lock().unwrap().push(request);
         let rows = rows?;
