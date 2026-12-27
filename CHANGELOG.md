@@ -40,6 +40,7 @@ Culprit can now trace an incident to the statement behind it. For example, when 
 
 ### Collector
 
+- **Lower memory use after large reads.** The Linux collector image returns unused pages in the background. SQL Server reads now avoid extra copies of text and binary data.
 - **A failure costs only itself.** A damaged capture, a question without an answer or an analysis that fails no longer holds up the rest. The collector tries it again a few times, then gives it up and says so. The same goes for an incident that Culprit can't bring up to date because of a fault of its own: the others of that poll go on, and this one says that nobody follows it any more. One wrong connection no longer prevents the start. If nobody can use what was seen when an incident began, its answer begins with a later look and says when that was. If the newest look can't be used, the statement that an earlier one named stays.
 - **Pending investigations.** When the analysis rules change within the same storage format, the collector can finish queued work under the new rules. Each rules version runs once per capture. The 0.7.4 storage format requires a fresh queue.
 - **Fewer routine delivery messages.** The collector groups successful delivery transitions into a five-minute JSON `service-status` event. It reports new failures, quarantines and recoveries immediately. The summary includes process memory where available, journal sizes and queue counts so you can compare memory use with the work still waiting.

@@ -3743,6 +3743,19 @@ and are omitted from `/metrics`.
 | `culprit_collector_journal_bytes{owner,file}` | File lengths for the outbox, archive, delivery and fleet journals. Each has a database file and, while present, a write-ahead log. A missing log beside a known database measures zero. |
 | `culprit_collector_scratch_bytes` | Sum of temporary file lengths. The collector skips the sample on an unreadable entry, a subdirectory, a symbolic link or more than 256 entries. |
 
+The Linux collector image uses Debian's jemalloc. Two arenas limit separate pools of free memory.
+A background thread returns unused pages after bursts of plan processing. The image sets
+`MALLOC_CONF=narenas:2,background_thread:true,dirty_decay_ms:2000,muzzy_decay_ms:1000`.
+The [decay settings](https://manpages.debian.org/bookworm/libjemalloc-dev/jemalloc.3.en.html)
+control the average pace of reclamation. They do not impose a memory limit. A host installation keeps
+the platform allocator. To compare the image with the system allocator, set both `LD_PRELOAD`
+and `MALLOC_CONF` to empty strings in a separate test run.
+
+For a sizing test, replay the same completed intervals, verify that coverage and plan hashes match,
+and compare peak RSS, anonymous memory after the queue drains and CPU time per delivered capture.
+Watch the container working set separately since it also includes memory outside the process.
+Keep enough headroom for archive recovery and concurrent reads.
+
 The body of `/ready` names every reason, also when it answers 200, and puts the ones that need somebody first.
 `culprit_collector_readiness_reason{reason,blocking}` has the same reasons:
 
