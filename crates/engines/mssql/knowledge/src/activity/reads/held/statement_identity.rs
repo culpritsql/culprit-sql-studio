@@ -70,6 +70,12 @@ impl RequestLocator {
         recorded == RequestWork::Unnamed || Self::of(recorded).is_some()
     }
 
+    /// The handle of another database must never reach a statement lookup for this database.
+    pub(super) fn belongs_to(work: RequestWork<'_>, database: u32) -> bool {
+        work == RequestWork::Unnamed
+            || Self::of(work).is_some_and(|locator| u32::try_from(locator.database) == Ok(database))
+    }
+
     /// Whether the request still does what was recorded: it runs the same statement, or one of the recorded text if it
     /// had none then.
     pub fn continues(&self, recorded: &Self) -> bool {

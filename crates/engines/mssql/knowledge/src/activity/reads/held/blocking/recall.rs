@@ -75,6 +75,10 @@ impl RecordedWork {
         }
     }
 
+    pub(in crate::activity::reads::held) fn belongs_to(&self, database: u32) -> bool {
+        RequestLocator::belongs_to(self.recorded(), database)
+    }
+
     /// The row of the same request shows the text already, and it still ran the same.
     fn is_shown_by(&self, row: &ActivityRecord) -> bool {
         let named = self.recorded();
@@ -202,8 +206,13 @@ impl<R: SqlServerSession> ActivityReader<R> {
     ) -> Result<AskedTexts> {
         let mut wanted = Vec::new();
         let asked = ask_for(recorded, &mut wanted);
+        let budget = &self.options.budget;
+        if wanted.len() > budget.page_rows.min(budget.max_snapshot_rows) as usize {
+            return Err(CollectionStop::RowLimit.error());
+        }
+        let limit = self.text_byte_limit(wanted.len());
         for text in &mut wanted {
-            text.limit_bytes(self.options.budget.max_sql_bytes);
+            text.limit_bytes(limit);
         }
         let read = crate::statement_texts::client_texts(&mut self.io, &wanted).await?;
         let answers = asked.into_iter().map(|(work, at)| work.answered(read.texts[at].clone()));

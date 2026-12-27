@@ -48,11 +48,17 @@ impl HeldRequest for StatementRequest {
         reader.observed = true;
         let (before, _) = database_context::read_initial(reader, Detail::Authority).await?;
         let scope = BlockingScope::resolve(&before, lookup)?;
+        if !RequestLocator::belongs_to(lookup.origin.as_origin().work(), before.database_id)
+            || !lookup.recorded.iter().all(|work| work.belongs_to(before.database_id))
+        {
+            return Err(CollectionStop::SourceChanged.error());
+        }
         reader.admit_blocking(&scope).await?;
         before.check_transport(reader.connection_generation())?;
         let texts = reader.read_client_texts(&lookup.recorded).await?;
         before.check_transport(reader.connection_generation())?;
         let (after, _) = database_context::read_again(reader, &before, Detail::Authority).await?;
+        BlockingScope::resolve(&after, lookup)?;
         let context = before.completed(&after)?;
         Ok((StatementRead { context, texts }, ()))
     }

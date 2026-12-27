@@ -515,6 +515,15 @@ impl<R: SqlServerSession> ActivityReader<R> {
         Ok(targets.attach(frame, read))
     }
 
+    /// Share a single page across the selected texts. Allow for native metadata and UTF-8 expansion.
+    fn text_byte_limit(&self, count: usize) -> u32 {
+        const UTF8_EXPANSION: u32 = 3;
+        let budget = &self.options.budget;
+        let share = budget.page_bytes.min(budget.total_bytes) / count.max(1) as u32;
+        let available = share.saturating_sub(DETAIL_METADATA_ALLOWANCE) / UTF8_EXPANSION;
+        available.min(budget.max_sql_bytes)
+    }
+
     /// The texts that these rows need, each with the position of its row.
     fn wanted_texts(
         &self,
@@ -528,9 +537,7 @@ impl<R: SqlServerSession> ActivityReader<R> {
                 && (record.current_locator.is_some() || previous_batches && record.previous_locator.is_some())
         };
         let targets = frame.records.iter().enumerate().filter(|(_, record)| needs_a_text(record)).collect::<Vec<_>>();
-        let share = self.options.budget.page_bytes / (targets.len().max(1) as u32);
-        let cap = share.saturating_sub(DETAIL_METADATA_ALLOWANCE) / 3;
-        let cap = cap.min(max_sql_bytes).min(self.options.budget.max_sql_bytes);
+        let cap = self.text_byte_limit(targets.len()).min(max_sql_bytes);
         let wanted = targets.into_iter().map(|(index, record)| Some((index, record.wanted_text(cap)?)));
         let (rows, wanted) = wanted.collect::<Option<Vec<_>>>().ok_or_else(invalid_data)?.into_iter().unzip();
         Ok(RowTexts { rows, wanted })
