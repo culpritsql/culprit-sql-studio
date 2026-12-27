@@ -879,8 +879,9 @@ fn local_file_census_registration_keeps_ordinary_bounds_and_unqualified_admissio
 }
 
 #[test]
-fn durable_catalogs_share_bounded_native_read_policies_and_preserve_stricter_caller_limits() {
+fn a_list_and_a_single_catalog_read_each_have_a_limit_and_a_stricter_caller_keeps_his() {
     use culprit_mssql::dataset::LocalResourceRead;
+    const MIB: u32 = 1024 * 1024;
     let catalogs = registrations()
         .filter(|registration| {
             matches!(registration.selector, RecipeSelector::Collection(TelemetryCollection::Snapshot(dataset))
@@ -895,11 +896,13 @@ fn durable_catalogs_share_bounded_native_read_policies_and_preserve_stricter_cal
         assert_eq!(declaration.subjects, [RecipeSubject::Database]);
         assert_eq!(catalog.read.editions, [2, 3, 4, 5, 8]);
         let RecipeSelector::Collection(TelemetryCollection::Snapshot(dataset)) = catalog.selector else { panic!() };
-        let paged = matches!(
-            dataset,
-            SnapshotDataset::Tables | SnapshotDataset::Indexes | SnapshotDataset::Columns | SnapshotDataset::Statistics
-        );
-        assert_eq!(declaration.budget.max_queries, if paged { 35 } else { 13 }, "{}", declaration.id);
+        // A list comes in parts, and each statement counts with the question about the load before it.
+        let is_list = !matches!(declaration.id.as_str(), "mssql.index-operations" | "mssql.missing-indexes");
+        let (queries, bytes) = if is_list { (232, 128 * MIB) } else { (13, 32 * MIB) };
+        assert_eq!(declaration.budget.max_queries, queries, "{}", declaration.id);
+        assert_eq!(declaration.budget.total_bytes, bytes, "{}", declaration.id);
+        assert_eq!(declaration.budget.statement_timeout_ms, 1_000, "{}", declaration.id);
+        assert!(declaration.budget.total_timeout_ms <= 15_000, "{}", declaration.id);
         let caller = CollectionRequest {
             subject: CollectionSubject::Database,
             selection: CollectionSelection::plain_snapshot(dataset),
@@ -910,7 +913,7 @@ fn durable_catalogs_share_bounded_native_read_policies_and_preserve_stricter_cal
         assert_eq!(selected.budget.max_queries, 12);
         assert_eq!(selected.budget.statement_timeout_ms, 100);
         assert_eq!(selected.budget.page_rows, 250);
-        assert_eq!(selected.budget.total_bytes, 32 * 1024 * 1024);
+        assert_eq!(selected.budget.total_bytes, bytes.min(caller.budget.total_bytes));
     }
 }
 
