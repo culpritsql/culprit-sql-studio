@@ -13,7 +13,7 @@ pub struct MysqlEventsMetadata {
     /// This is the global configured value. ON does not establish that a scheduler thread is running.
     pub scheduler_setting: Option<MysqlEventSchedulerSetting>,
     pub scheduler_observed_at: String,
-    /// Direct native global/schema EVENT privileges prove visibility; role-only grants remain unknown.
+    /// Whether the login is known to see every event of the database.
     pub database_event_visibility: bool,
     pub layout: MysqlEventCatalogLayout,
     /// Retained native local fields keep the original event and catalog-session zone context; no UTC conversion.

@@ -1,7 +1,12 @@
 use culprit_protocol::CollectionBudget;
 
+use crate::reads::{
+    native::metadata::{CLOSING_IDENTITY_QUERIES, IDENTITY_QUERIES},
+    session::SESSION_SETUP_QUERIES,
+};
 use crate::settings::MAX_ROWS as MAX_SETTINGS_ROWS;
-const MAX_SETTINGS_QUERIES: u32 = 18; // Setup7 + initial native context5 + SHOW1 + final native context5.
+/// The setup, which server it is at both ends, and one SHOW.
+const MAX_SETTINGS_QUERIES: u32 = SESSION_SETUP_QUERIES + IDENTITY_QUERIES + 1 + CLOSING_IDENTITY_QUERIES;
 const MAX_PAGE_BYTES: u32 = 64 * 1024;
 const MAX_TOTAL_BYTES: u32 = 256 * 1024;
 const MAX_STATEMENT_MS: u32 = 1000;

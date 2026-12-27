@@ -3,6 +3,7 @@ use super::*;
 use crate::{
     activity::SOURCE as ACTIVITY,
     blocking_capture::BlockingCapture,
+    grants::{self, SHOW_GRANTS_SQL},
     innodb_transactions::{
         gaps::{self, EarlierPolls},
         lists::InnodbLists,
@@ -225,6 +226,11 @@ impl Session {
             identity::UPTIME_SHOW_SQL if self.host.uptime_denied => {
                 return Err(Error::new(ErrorCode::PermissionDenied, "denied"));
             }
+            SHOW_GRANTS_SQL => grants::test_support::answer(if self.host.without_process {
+                "SELECT, EVENT"
+            } else {
+                "SELECT, EVENT, PROCESS"
+            }),
             workload::DIGEST_COLUMNS_QUERY => {
                 workload::known_digest_columns().into_iter().map(|name| named("name", name)).collect()
             }
@@ -334,7 +340,7 @@ impl Session {
             {
                 vec![]
             }
-            _ => vec![self.point(sql)],
+            _ => vec![self.point()],
         })
     }
 
@@ -372,8 +378,7 @@ impl Session {
     }
 
     /// One row with every column that a read of a single row can ask for.
-    fn point(&self, sql: &str) -> Rec {
-        let member = if sql.contains("NULL AS native_member") { Value::Null } else { self.host.member().into() };
+    fn point(&self) -> Rec {
         Rec::from_values(vec![
             ("database_name", "shop".into()),
             ("server_id", 1u64.into()),
@@ -387,8 +392,7 @@ impl Session {
             ("observed_at", self.now().into()),
             ("observed_second", 1_577_858_400u64.into()),
             ("uptime", 100u64.into()),
-            ("process_wide", u64::from(!self.host.without_process).into()),
-            ("native_member", member),
+            ("native_member", self.host.member().into()),
             ("server_uuid", self.host.member().into()),
             ("server_uid", self.host.member().into()),
             ("wsrep_on", "ON".into()),
@@ -400,7 +404,6 @@ impl Session {
             ("groups_visible", 1u64.into()),
             ("event_scheduler", "OFF".into()),
             ("session_time_zone", "+00:00".into()),
-            ("event_visibility", 1u64.into()),
             ("at", "2026-03-04T12:00:00Z".into()),
             ("status", STATUS.into()),
             ("enabled", "YES".into()),
@@ -884,7 +887,7 @@ fn a_scan_names_every_right_that_opens_the_statistics_of_innodb() {
 #[test]
 fn a_question_about_a_lock_is_no_regular_read_and_has_a_limit_of_its_own() {
     assert!(ReadKind::Activity.declared().is_profiled_baseline());
-    for (kind, queries) in [(ReadKind::Blocking, 48), (ReadKind::MetadataLocks, 52)] {
+    for (kind, queries) in [(ReadKind::Blocking, 45), (ReadKind::MetadataLocks, 49)] {
         assert!(kind.declared().is_guarded() && !kind.declared().is_profiled_baseline());
         assert_eq!(kind.declared().budget().max_queries, queries);
     }

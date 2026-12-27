@@ -6,23 +6,25 @@ use std::time::{Duration, Instant};
 
 use culprit_model::{
     Coverage, Result,
+    error::Held,
     resources::{OpenTransaction, Pressure},
     waits::WaitSample,
 };
 
+use crate::grants::Grants;
 use crate::innodb_transactions::lists::{InnodbLists, was_read};
-use crate::instance::grantee;
 use crate::operations::METADATA_LOCKS;
 use crate::reads::Flavor;
+use crate::reads::capture::recipes::rights::SEE_SESSIONS;
 use crate::reads::session::{QueryRead, TAG, VERSION_SQL, Value, query, query_one, query_with};
 use crate::reads::sources;
 
 use crate::scan::pressure::readings::{ConnectionLimit, PressureReadings};
 use crate::scan::pressure::{
     MAX_CONNECTIONS_SQL, MAX_USED_CONNECTIONS_TIME_SQL, NOW_SQL, OWN_SESSIONS_NAMED_SQL, OWN_SESSIONS_TAGGED_SQL,
-    PERFORMANCE_SCHEMA_SQL, STATUS_NAMES, Sampled, TRX_HISTORY_LEN_SQL, WAIT_TOTALS_SQL, WaitReading,
-    decode_oldest_transaction, decode_wait_totals, fold, left_out, observation, oldest_sql, peak_age_sql,
-    running_statements_sql, sessions_sample_sql,
+    PERFORMANCE_SCHEMA_SQL, RUNNING_STATEMENTS_SQL, STATUS_NAMES, Sampled, TRX_HISTORY_LEN_SQL, WAIT_TOTALS_SQL,
+    WaitReading, decode_oldest_transaction, decode_wait_totals, fold, left_out, observation, oldest_sql, peak_age_sql,
+    sessions_sample_sql,
 };
 
 async fn wait_totals(conn: &mut impl QueryRead) -> Result<HashMap<String, (f64, f64)>> {
@@ -72,10 +74,12 @@ async fn own_sessions(conn: &mut impl QueryRead) -> Result<Option<f64>> {
 
 /// Statements running right now, counted the way Live counts them: other sessions' work, never Culprit's own. The
 /// process list shows a login without PROCESS only its own sessions, so that count says nothing about the server.
-async fn running_statements(conn: &mut impl QueryRead, login: &str) -> Result<Option<f64>> {
-    let parameters = vec![Value::from(grantee(login)?), Value::from(format!("%{TAG}%"))];
-    let rows = query_with(conn, &running_statements_sql(), parameters).await?;
-    Ok(rows.first().filter(|row| row.flag("process_wide")).and_then(|row| row.number("n")))
+async fn running_statements(conn: &mut impl QueryRead, grants: &Grants) -> Result<Option<f64>> {
+    if grants.held(SEE_SESSIONS) != Held::Yes {
+        return Ok(None);
+    }
+    let rows = query_with(conn, RUNNING_STATEMENTS_SQL, vec![Value::from(format!("%{TAG}%"))]).await?;
+    Ok(rows.first().and_then(|row| row.number("n")))
 }
 
 async fn history_length(conn: &mut impl QueryRead) -> Result<Option<f64>> {
@@ -86,13 +90,13 @@ async fn history_length(conn: &mut impl QueryRead) -> Result<Option<f64>> {
 pub async fn collect(
     conn: &mut impl QueryRead,
     flavor: Flavor,
-    login: &str,
+    grants: &Grants,
     metadata_lock_ms: Option<f64>,
     lists: InnodbLists,
 ) -> (Pressure, Coverage) {
     let mut coverage = Coverage::default();
     let running_statements =
-        coverage.read(&sources::RUNNING_STATEMENTS, running_statements(conn, login).await).flatten();
+        coverage.read(&sources::RUNNING_STATEMENTS, running_statements(conn, grants).await).flatten();
     let status = coverage.read(&sources::GLOBAL_STATUS, status(conn).await);
     let connections = match &status {
         Some(counters) => connection_limit(conn, flavor, counters, &mut coverage).await,
@@ -210,10 +214,13 @@ pub async fn sample<F: std::future::Future<Output = ()>>(
 #[cfg(test)]
 mod tests {
     use super::{InnodbLists, collect, oldest_transaction, sources};
-    use crate::reads::{
-        Flavor,
-        session::{Rec, Value},
-        testing::{Read, complete},
+    use crate::{
+        grants::{Grants, test_support::login},
+        reads::{
+            Flavor,
+            session::{Rec, Value},
+            testing::{Read, complete},
+        },
     };
     use culprit_model::{
         Error, ErrorCode, Result,
@@ -221,26 +228,21 @@ mod tests {
         resources::signal_id,
     };
 
-    const LOGIN: &str = "observer@%";
-
-    fn process_list(process_wide: bool, running: u64) -> Rec {
-        Rec::from_values(vec![("process_wide", Value::UInt(process_wide.into())), ("n", Value::UInt(running))])
+    fn process_list(running: u64) -> Rec {
+        Rec::from_values(vec![("n", Value::UInt(running))])
     }
 
     #[test]
     fn a_login_without_process_takes_the_running_statements_from_the_server() {
-        for (process_wide, expected) in [(true, 0.0), (false, 7.0)] {
+        for (grants, expected) in [(login("PROCESS"), 0.0), (login("USAGE"), 7.0), (Grants::default(), 7.0)] {
+            let sees_all = grants == login("PROCESS");
             let threads = Rec::from_values(vec![("Variable_name", "Threads_running".into()), ("Value", "8".into())]);
-            let mut reader = Read::with(vec![
-                Ok(vec![process_list(process_wide, 0)]),
-                Ok(vec![threads]),
-                Ok(vec![]),
-                Ok(vec![]),
-                Ok(vec![]),
-            ]);
-            let (pressure, _) = complete(collect(&mut reader, Flavor::Mysql, LOGIN, None, InnodbLists::Cheap));
+            let mut replies = Vec::from_iter(sees_all.then(|| Ok(vec![process_list(0)])));
+            replies.extend([Ok(vec![threads]), Ok(vec![]), Ok(vec![]), Ok(vec![])]);
+            let mut reader = Read::with(replies);
+            let (pressure, _) = complete(collect(&mut reader, Flavor::Mysql, &grants, None, InnodbLists::Cheap));
             assert!(reader.replies.is_empty());
-            assert_eq!(reader.queries[0].1[0], Value::from("'observer'@'%'"));
+            assert_eq!(reader.queries[0].0.contains("PROCESSLIST"), sees_all, "it would count only its own sessions");
             let [signal] = pressure.signals.as_slice() else { panic!("expected only the running statements") };
             assert_eq!((signal.key.as_str(), signal.value), (signal_id::THREADS_RUNNING, expected));
         }
@@ -253,11 +255,12 @@ mod tests {
             let connected =
                 Rec::from_values(vec![("Variable_name", "Threads_connected".into()), ("Value", "80".into())]);
             let limit = Rec::from_values(vec![("max", Value::UInt(max))]);
-            let mut replies = vec![Ok(vec![process_list(true, 0)]), Ok(vec![connected]), Ok(vec![limit])];
+            let mut replies = vec![Ok(vec![process_list(0)]), Ok(vec![connected]), Ok(vec![limit])];
             replies.extend((0..sessions_asked).map(|_| Ok(vec![Rec::from_values(vec![("n", Value::UInt(1))])])));
             replies.extend([Ok(vec![]), Ok(vec![])]);
             let mut reader = Read::with(replies);
-            let (pressure, _) = complete(collect(&mut reader, Flavor::Mysql, LOGIN, None, InnodbLists::Cheap));
+            let (pressure, _) =
+                complete(collect(&mut reader, Flavor::Mysql, &login("PROCESS"), None, InnodbLists::Cheap));
             assert!(reader.replies.is_empty());
             let compared = pressure.signals.iter().any(|signal| signal.key == signal_id::CONNECTIONS);
             assert_eq!(compared, max > 0, "a limit of {max}");
@@ -267,12 +270,13 @@ mod tests {
     #[test]
     fn a_failed_status_read_keeps_the_process_list_and_its_own_coverage_gap() {
         let mut reader = Read::with(vec![
-            Ok(vec![process_list(true, 0)]),
+            Ok(vec![process_list(0)]),
             Err(Error::invalid("global status unavailable")),
             Ok(vec![]),
             Ok(vec![]),
         ]);
-        let (pressure, coverage) = complete(collect(&mut reader, Flavor::Mysql, LOGIN, None, InnodbLists::Cheap));
+        let (pressure, coverage) =
+            complete(collect(&mut reader, Flavor::Mysql, &login("PROCESS"), None, InnodbLists::Cheap));
         assert!(reader.replies.is_empty());
         let [signal] = pressure.signals.as_slice() else { panic!("expected the observed process list count") };
         assert_eq!(signal.key, signal_id::THREADS_RUNNING);
@@ -301,7 +305,7 @@ mod tests {
             (vec![refused(), refused()], true, None, &[sources::OWN_SESSIONS.name]),
             (vec![one("n", Value::UInt(1))], false, Some(79.0), &[sources::CONNECTION_PEAK.name]),
         ] {
-            let mut replies = vec![Ok(vec![process_list(true, 0)]), status(), one("max", Value::UInt(100))];
+            let mut replies = vec![Ok(vec![process_list(0)]), status(), one("max", Value::UInt(100))];
             replies.extend(sessions);
             if peak_read {
                 replies.extend([one("Value", "2026-03-04 12:00:00".into()), one("ago", Value::UInt(60))]);
@@ -310,7 +314,8 @@ mod tests {
             }
             replies.extend([Ok(vec![]), Ok(vec![])]);
             let mut reader = Read::with(replies);
-            let (pressure, coverage) = complete(collect(&mut reader, Flavor::Mysql, LOGIN, None, InnodbLists::Cheap));
+            let (pressure, coverage) =
+                complete(collect(&mut reader, Flavor::Mysql, &login("PROCESS"), None, InnodbLists::Cheap));
             assert!(reader.replies.is_empty());
             let used = pressure.signals.iter().find(|signal| signal.key == signal_id::CONNECTIONS);
             assert_eq!(used.map(|signal| signal.value), connections);
@@ -374,7 +379,8 @@ mod tests {
         let refused = || Err(Error::invalid("PROCESS privilege needed"));
         let counters = Rec::from_values(vec![("Variable_name", "Questions".into()), ("Value", "7".into())]);
         let mut reader = Read::with(vec![refused(), Ok(vec![counters]), refused(), refused(), Ok(vec![])]);
-        let (pressure, coverage) = complete(collect(&mut reader, Flavor::Mysql, LOGIN, None, InnodbLists::Cheap));
+        let (pressure, coverage) =
+            complete(collect(&mut reader, Flavor::Mysql, &login("PROCESS"), None, InnodbLists::Cheap));
         assert!(reader.replies.is_empty());
         assert!(pressure.signals.iter().all(|signal| signal.key != signal_id::HISTORY_LENGTH));
         let (_, _, _, outcomes) = coverage.into_parts();

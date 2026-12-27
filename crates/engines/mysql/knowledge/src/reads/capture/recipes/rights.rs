@@ -7,7 +7,8 @@ pub(crate) const MYSQL: &str = "MySQL";
 pub(crate) const MARIADB: &str = "MariaDB";
 
 /// What InnoDB and the thread pool do for every session.
-pub const PROCESS: &[DeclaredRight] = &[DeclaredRight::everywhere("PROCESS")];
+pub const PROCESS: &[DeclaredRight] = &[DeclaredRight::everywhere(SEE_SESSIONS)];
+pub(crate) const SEE_SESSIONS: &str = "PROCESS";
 /// What the server measures itself.
 pub const INSTRUMENTS: &[DeclaredRight] = &[DeclaredRight::everywhere("SELECT ON performance_schema.*")];
 /// What InnoDB last counted in each table and index. It keeps that in two tables, and the names of partitions in a list of
@@ -16,9 +17,10 @@ pub const STORED_STATISTICS: &[DeclaredRight] =
     &[DeclaredRight::everywhere("PROCESS + SELECT ON mysql.innodb_table_stats + SELECT ON mysql.innodb_index_stats")];
 /// Slow statements, where the server writes them into a table.
 pub const SLOW_LOG: &[DeclaredRight] = &[DeclaredRight::everywhere("SELECT ON mysql.slow_log")];
-/// Who is connected and what runs. Any login sees only its own sessions.
-pub const EVERY_SESSION: &[DeclaredRight] = &[DeclaredRight::everywhere("PROCESS + SELECT ON performance_schema.*")];
-pub const COUNTERS: &[DeclaredRight] = EVERY_SESSION;
+/// Who is connected and what runs. Without a word, the server leaves out the sessions of others.
+pub const EVERY_SESSION: &[DeclaredRight] =
+    &[DeclaredRight::everywhere("PROCESS + SELECT ON performance_schema.*").shows_every_row_with(SEE_SESSIONS)];
+pub const COUNTERS: &[DeclaredRight] = &[DeclaredRight::everywhere("PROCESS + SELECT ON performance_schema.*")];
 pub const REPLICATION: &[DeclaredRight] = &[
     DeclaredRight::on_platforms("REPLICATION CLIENT", &[MYSQL]),
     DeclaredRight::on_platforms("REPLICA MONITOR", &[MARIADB]),

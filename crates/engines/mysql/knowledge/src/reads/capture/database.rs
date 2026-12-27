@@ -48,7 +48,7 @@ impl DatabaseQuery for ScheduledEvents {
         before: &Self::Context,
     ) -> Result<bool> {
         let (before, until) = before;
-        let after = events::Context::read(reader, host.target()).await?;
+        let after = events::Context::read(reader, host.target(), Some(before)).await?;
         Ok(before.verifies(&after, until))
     }
 }

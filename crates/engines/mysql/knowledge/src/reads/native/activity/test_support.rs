@@ -23,7 +23,7 @@ pub fn metadata() -> Metadata {
             performance_schema: true,
             read_only: false,
         },
-        process_wide: true,
+        grants: crate::grants::test_support::login("SELECT, PROCESS"),
         started_second: Some(1),
         member: None,
     }

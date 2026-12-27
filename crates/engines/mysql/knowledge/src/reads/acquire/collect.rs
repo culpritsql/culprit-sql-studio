@@ -73,7 +73,10 @@ async fn acquire_with_event_validation(
         Ok(probe) => probe,
         Err(error) => return crate::reads::session::confirmed_result(&mut reader, Err(error)).await,
     };
-    let probe = Probe { grants: Grants::read(&mut reader, &probe.database).await, ..probe };
+    let probe = match Grants::read(&mut reader, &probe.database).await {
+        Ok(grants) => Probe { grants, ..probe },
+        Err(error) => return crate::reads::session::confirmed_result(&mut reader, Err(error)).await,
+    };
     let taken_at = match UtcInstant::parse(&probe.now) {
         Ok(taken_at) => taken_at,
         Err(error) => return crate::reads::session::confirmed_result(&mut reader, Err(error)).await,
@@ -112,7 +115,8 @@ async fn acquire_with_event_validation(
     }
     let lists = InnodbLists::of(probe.flavor, &probe.version);
     let (pressure, pressure_coverage) =
-        crate::reads::acquire::pressure::collect(&mut reader, probe.flavor, &probe.user, metadata_lock_ms, lists).await;
+        crate::reads::acquire::pressure::collect(&mut reader, probe.flavor, &probe.grants, metadata_lock_ms, lists)
+            .await;
 
     let mut server = probe.server_info(host.owner().spec());
     // What the sources could read, starting from what the probe found (`Coverage`).

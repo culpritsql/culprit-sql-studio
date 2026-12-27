@@ -1,15 +1,16 @@
 use culprit_protocol::CollectionBudget;
 use culprit_protocol::MAX_BLOCKING_PARTICIPANTS;
-// Seven owned setup phases, both metadata5 bounds, consumers+MDL2, exact root2,
+// The setup and both bounds, consumers+MDL2, exact root2,
 // paired data/metadata edges8, paired selected participants4 and their texts2. PREPARE is always charged.
 // Only if somebody waits in front of the request, paired edges4 say who is at the head of that queue. A server without a
 // list of metadata locks needs neither those nor the metadata edges4. A row can also belong to a transaction without a
 // session. One query more says what that is called, and without room for it the whole question would fail.
-pub const MAX_QUERIES: u32 = 40 + QUERIES_BY_NAME;
+pub const MAX_QUERIES: u32 =
+    SESSION_SETUP_QUERIES + metadata::IDENTITY_QUERIES + metadata::CLOSING_IDENTITY_QUERIES + 23 + QUERIES_BY_NAME;
 /// Paired texts4 and owners4. They are sent only if somebody waits in `GET_LOCK()` and the list doesn't have whoever has
 /// that lock, because somebody turned the list on after that, or because there is none. Then nothing else names the
-/// session that everybody waits for. A question of 47 queries took 0.2 to 1.5 seconds on MariaDB 11.8 and MySQL 8.4 on a
-/// very busy machine. 1,000 other sessions that each had such a lock made no difference on 8.4.
+/// session that everybody waits for. A question of 47 queries, which would be 44 today, took 0.2 to 1.5 seconds on MariaDB
+/// 11.8 and MySQL 8.4 on a very busy machine. 1,000 other sessions that each had such a lock made no difference on 8.4.
 pub const QUERIES_BY_NAME: u32 = 8;
 /// PREPARE and execute.
 const ONE_READ: u32 = 2;
@@ -17,7 +18,7 @@ const ONE_READ: u32 = 2;
 /// locks, the sessions once more, and the closing bound. Whoever is in the way of the request itself stays in the answer
 /// if there is no room for more.
 const KEPT_AT_THE_FIRST_LOOK: u32 = 3 * ONE_READ + KEPT_AT_THE_SECOND_LOOK;
-const KEPT_AT_THE_SECOND_LOOK: u32 = ONE_READ + metadata::IDENTITY_QUERIES;
+const KEPT_AT_THE_SECOND_LOOK: u32 = ONE_READ + metadata::CLOSING_IDENTITY_QUERIES;
 /// The status text, the session in front, and what it ran.
 const IN_A_LONG_QUEUE: u32 = 1 + 2 * ONE_READ;
 // Explicit deep ticket endpoints each pay PREPARE + execute.
@@ -61,7 +62,7 @@ use crate::reads::{
         activity::row_waits::{read_status, show_status},
         metadata::{self, Metadata},
     },
-    session::{QueryRead, Rec, SameConnection, Value, missing_reason},
+    session::{QueryRead, Rec, SESSION_SETUP_QUERIES, SameConnection, Value, missing_reason},
 };
 use crate::{
     activity::MysqlActivityPoint,
@@ -109,7 +110,7 @@ pub async fn capture<R: QueryRead>(
     let detail = selection.detail();
     host.check_profile()?;
     let opening = reader.connection_generation();
-    let before = Box::new(Box::pin(metadata::activity(reader, host.target())).await?);
+    let before = Box::new(Box::pin(metadata::activity(reader, host.target(), None)).await?);
     if matches!(detail, Detail::MetadataLocks) {
         let approved = selection.kind().declared().approved;
         super::profile::check_release(approved, before.connection.flavor, &before.connection.version)?;
@@ -150,12 +151,9 @@ pub async fn capture<R: QueryRead>(
             Box::pin(metadata_context::observe(&mut held, &before, focus, budget, grammar)).await?
         }
     };
-    let after = Box::pin(metadata::activity(&mut held, host.target())).await?;
+    let after = Box::pin(metadata::activity(&mut held, host.target(), Some(&before))).await?;
     let context = before.activity_context(&after)?;
-    if !after.process_wide
-        || !focus.matches_scope(&context)
-        || ObservationBounds::new(&observed.frame.at, &context.observed_until).is_none()
-    {
+    if !focus.matches_scope(&context) || ObservationBounds::new(&observed.frame.at, &context.observed_until).is_none() {
         return Err(CollectionStop::SourceChanged.error());
     }
     if let Some(profile) = host.profile() {

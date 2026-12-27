@@ -1,7 +1,9 @@
 //! The statements of each read, in the order of their first use. Bound values never enter their text.
 use super::{Flavor, Server};
 use crate::{
-    activity as sessions, galera as cluster, group_replication as group,
+    activity as sessions, galera as cluster,
+    grants::SHOW_GRANTS_SQL,
+    group_replication as group,
     innodb_transactions::{gaps, lists::InnodbLists},
     instance, jobs as scheduler,
     lock_capture::{self, RowLockList, SelectedLockFamily},
@@ -21,7 +23,12 @@ type Statements = Result<Vec<String>>;
 
 impl Server<'_> {
     pub(crate) fn started(&self) -> String {
-        instance::process_started_sql(self.flavor).into()
+        instance::process_started_sql(self.flavor)
+    }
+
+    /// Which server it is, beside its start.
+    pub(crate) fn started_member(&self) -> String {
+        instance::started_member_sql(self.flavor, self.member())
     }
 
     pub(crate) fn member(&self) -> &'static str {
@@ -42,9 +49,8 @@ fn rows_and_sentinel(read: &ReadDeclaration) -> Result<u32> {
 fn instrumented_context(server: Server<'_>) -> Vec<String> {
     vec![
         instance::connection_context_sql(),
-        server.started(),
-        instance::visibility_sql(server.member(), false),
-        instance::visibility_sql("NULL", false),
+        server.started_member(),
+        SHOW_GRANTS_SQL.into(),
         sessions::consumers_query(false).into(),
     ]
 }
@@ -103,7 +109,7 @@ fn who_blocks_whom(read: &ReadDeclaration, server: Server<'_>) -> Statements {
 pub(super) fn deadlocks(_: &ReadDeclaration, _: Server<'_>) -> Statements {
     Ok(vec![
         instance::connection_context_sql(),
-        instance::visibility_sql("NULL", false),
+        SHOW_GRANTS_SQL.into(),
         history::LATEST_SQL.into(),
         lock_capture::printed_time_sql(),
     ])
@@ -138,6 +144,7 @@ pub(super) fn jobs(_: &ReadDeclaration, server: Server<'_>) -> Statements {
     Ok(vec![
         instance::connection_context_sql(),
         scheduler::configuration_query(server.flavor),
+        SHOW_GRANTS_SQL.into(),
         server.started(),
         scheduler::layout_query(),
         scheduler::events_query(server.flavor),
@@ -145,7 +152,7 @@ pub(super) fn jobs(_: &ReadDeclaration, server: Server<'_>) -> Statements {
 }
 
 fn instance_context(configuration: &str, flavor: Flavor) -> Vec<String> {
-    vec![instance::PLATFORM_SQL.into(), configuration.into(), instance::process_started_sql(flavor).into()]
+    vec![instance::PLATFORM_SQL.into(), configuration.into(), instance::process_started_sql(flavor)]
 }
 
 pub(super) fn error_log(_: &ReadDeclaration, _: Server<'_>) -> Statements {

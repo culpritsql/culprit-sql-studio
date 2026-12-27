@@ -1,18 +1,17 @@
-use super::*;
+use super::{test_support::lines as answer, *};
 use crate::reads::{
     Flavor,
     capture::recipes::rights,
-    session::{Rec, Value},
+    testing::{Read, complete},
 };
 use culprit_model::{
-    Error, ErrorCode,
     coverage::HiddenRows,
     error::{DeclaredRight, Held::*},
 };
+use culprit_protocol::CollectionStop;
 
 fn login(lines: &[&str]) -> Grants {
-    let row = |line: &&str| Rec::from_values(vec![("Grants for small@localhost", Value::from(*line))]);
-    Grants::of_answer(Ok(lines.iter().map(row).collect()), "shop")
+    Grants::of_rows(&answer(lines), "shop")
 }
 
 fn held(lines: &[&str]) -> [Held; 2] {
@@ -56,8 +55,11 @@ fn a_right_that_is_taken_back_or_answered_by_two_lines_is_not_simply_there() {
 
 #[test]
 fn without_an_answer_that_can_be_read_no_right_counts_as_missing() {
-    let nothing = Grants::of_answer(Err::<Vec<Rec>, _>(Error::new(ErrorCode::Timeout, "too slow")), "shop");
+    let read = |answer| complete(Grants::read(&mut Read::with(vec![Err(answer)]), "shop"));
+    let nothing = read(CollectionStop::TimedOut.error()).unwrap();
     assert_eq!((nothing.held("TRIGGER"), held(&[])), (NotKnown, [NotKnown; 2]));
+    let left = read(CollectionStop::Cancelled.error()).unwrap_err();
+    assert_eq!(CollectionStop::from_error(&left), CollectionStop::Cancelled, "then nobody asks for more");
     let strange = "ALLOW TRIGGER ON `shop`.* TO `small`@`localhost`";
     assert_eq!(held(&[strange]), [NotKnown; 2]);
     assert_eq!(held(&[strange, "GRANT SELECT ON *.* TO `small`@`localhost`"]), [Yes, NotKnown]);
@@ -107,6 +109,26 @@ fn a_procedure_needs_a_right_of_its_own() {
     let not_known = Some(HiddenRows::NotKnown("SHOW_ROUTINE"));
     assert_eq!(hidden(&nothing, rights::ROUTINES, Flavor::Mysql), not_known);
     assert_eq!(hidden(&nothing, rights::PROCESS, Flavor::Mysql), None, "the server refuses that read");
+}
+
+/// The server gives the right to see every session only for all databases at once, also through a role.
+#[test]
+fn a_right_on_one_database_never_shows_the_sessions_of_others() {
+    const NOBODY: &str = "GRANT USAGE ON *.* TO `small`@`localhost`";
+    let hidden = |lines: &[&str]| hidden(&login(lines), rights::EVERY_SESSION, Flavor::Mysql);
+    for sees in ["PROCESS", "SELECT, PROCESS, REPLICATION CLIENT", "ALL PRIVILEGES"] {
+        assert_eq!(hidden(&[&format!("GRANT {sees} ON *.* TO `small`@`localhost`")]), None, "{sees}");
+    }
+    let by_role = ["GRANT PROCESS ON *.* TO `small`@`localhost`", "GRANT `watcher`@`%` TO `small`@`localhost`"];
+    assert_eq!(hidden(&by_role), None, "MySQL answers with what the active roles give");
+    let role_of_mariadb = ["GRANT `watcher` TO `small`@`localhost`", NOBODY, "GRANT PROCESS ON *.* TO `watcher`"];
+    assert_eq!(hidden(&role_of_mariadb), None);
+    for line in
+        ["GRANT ALL PRIVILEGES ON `shop`.* TO `small`@`localhost`", "GRANT `watcher`@`%` TO `small`@`localhost`"]
+    {
+        assert_eq!(hidden(&[NOBODY, line]), Some(HiddenRows::Lacks("PROCESS")), "{line}");
+    }
+    assert_eq!(hidden(&[]), Some(HiddenRows::NotKnown("PROCESS")), "no answer isn't a no");
 }
 
 /// MariaDB 10.6 and 11.8 list every foreign key to all of these logins, and its rules only to those that may do more than

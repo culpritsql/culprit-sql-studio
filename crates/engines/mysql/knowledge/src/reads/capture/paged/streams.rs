@@ -6,7 +6,6 @@ use super::{
     list_limits,
     table_list::{Schema, TableList},
 };
-use crate::grants::Grants;
 use crate::reads::{
     native::{self, metadata::Metadata},
     session::{Rec, ended_at_time_limit, statement_limit},
@@ -92,12 +91,12 @@ pub(super) struct NativeStreams {
     scopes: Vec<SnapshotScope>,
 }
 impl NativeStreams {
-    fn new(recipes: &[Recipe], meta: &Metadata, grants: &Grants) -> Self {
+    fn new(recipes: &[Recipe], meta: &Metadata) -> Self {
         let mut pending = VecDeque::new();
         let scopes = recipes
             .iter()
             .map(|&recipe| {
-                let scope = recipe.scope(meta, grants);
+                let scope = recipe.scope(meta);
                 if matches!(scope, SnapshotScope::Available { .. }) {
                     pending.push_back(recipe);
                 }
@@ -170,7 +169,7 @@ impl PagedRead {
         if self.streams.is_some() {
             return Err(native::invalid());
         }
-        self.streams = Some(NativeStreams::new(&self.declared, self.metadata()?, &self.grants));
+        self.streams = Some(NativeStreams::new(&self.declared, self.metadata()?));
         Ok(())
     }
 
@@ -249,8 +248,7 @@ mod tests {
     }
 
     fn started(recipe: Recipe) -> NativeStreams {
-        let mut streams =
-            NativeStreams::new(&[recipe], &native::activity::test_support::metadata(), &Grants::default());
+        let mut streams = NativeStreams::new(&[recipe], &native::activity::test_support::metadata());
         assert!(streams.begin(&budget()).unwrap().is_some());
         streams
     }

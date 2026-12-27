@@ -46,9 +46,9 @@ const BASELINES: [&str; 5] =
 /// The most queries a scheduled read may send, with its setup.
 fn query_limit(schedule: &str) -> u32 {
     match schedule {
-        "mysql.activity" => 26,
-        "mysql.deadlock-history" => 25,
-        "mysql.settings" => 18,
+        "mysql.activity" => 25,
+        "mysql.deadlock-history" => 20,
+        "mysql.settings" => 15,
         // A long list needs more statements than the configured budget allows here.
         "mysql.tables" | "mysql.indexes" => CollectionBudget::default().max_queries,
         "mysql.blocking" => MAX_QUERIES,
@@ -64,10 +64,10 @@ fn assert_queries(schedule: &str, manifest: &culprit_core::telemetry::Collection
     assert_eq!(manifest.request.budget.max_queries, limit, "{schedule}");
     let sent = manifest.source_queries;
     let is_expected = match schedule {
-        "mysql.activity" => (20..=limit).contains(&sent),
+        "mysql.activity" => (17..=limit).contains(&sent),
         "mysql.deadlock-history" | "mysql.blocking" => sent <= limit,
         // Which tables there are, and their rows.
-        "mysql.tables" | "mysql.indexes" => sent == 20,
+        "mysql.tables" | "mysql.indexes" => sent == 18,
         _ => sent == limit,
     };
     assert!(is_expected, "{schedule}: {sent}");

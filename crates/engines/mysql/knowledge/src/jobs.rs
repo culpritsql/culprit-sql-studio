@@ -60,7 +60,9 @@ pub fn event_budget(requested: &CollectionBudget) -> CollectionBudget {
 
 fn budget() -> CollectionBudget {
     CollectionBudget {
-        max_queries: 7 + 3 * 5 + 1 + 2,
+        // The setup, the context three times, which asks for the rights of the login only once, the columns of the
+        // catalog, and the events.
+        max_queries: 7 + 5 + 2 * 4 + 1 + 2,
         max_snapshot_rows: MAX_EVENTS,
         page_rows: 32,
         page_bytes: 64 * 1024,
@@ -377,7 +379,8 @@ pub fn present(
         message!("view.mysql_events.limit.clock"),
         message!("view.mysql_events.limit.setting"),
     ];
-    match coverage.error_code {
+    // A login that sees only some of the events can lack a right although the server answered.
+    match coverage.error_code.filter(|_| coverage.state == SourceState::Unavailable) {
         Some(culprit_model::ErrorCode::PermissionDenied) => {
             limitations.push(message!("view.mysql_events.limit.denied"))
         }

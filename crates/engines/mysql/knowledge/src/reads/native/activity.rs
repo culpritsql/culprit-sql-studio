@@ -1,7 +1,7 @@
 //! Current foreground metadata and who has a transaction open or waits for a row. No SQL text precedes baseline persistence.
 //! For whom somebody waits is the last question of a poll. It's asked about a few of them, never with a walk over all locks.
 use super::*;
-use crate::reads::{capture::recipes::rights::PROCESS, session::Value};
+use crate::reads::session::Value;
 use crate::{
     activity::{
         ActivityRow, LEFT_OPEN_SESSIONS, LOCK_WAITING_SESSIONS, OWN_PAUSE_STATE, RUNNING_SESSIONS, SESSIONS,
@@ -14,8 +14,9 @@ use crate::{
     session_context::MysqlSessionContext,
 };
 use culprit_model::{
-    ActivityKey, ActivityScopeBasis, ClientName, Counter, NativeActivityIdentity, SourceFailure, StateSourceCoverage,
+    ActivityKey, ActivityScopeBasis, ClientName, Counter, ErrorCode, NativeActivityIdentity, StateSourceCoverage,
     UtcInstant,
+    coverage::HiddenRows,
     plan::{ActivityClient, DefinitionPayload, PayloadUnavailable},
     time::canonical_time,
 };
@@ -60,7 +61,8 @@ pub async fn observe<R: QueryRead>(
     let instrumented = instrumentation_enabled(reader).await?;
     let limit = budget.max_snapshot_rows as usize;
     let server = &meta.connection;
-    let rows = sessions(reader, meta, meta.process_wide, limit + 1).await?;
+    let (rows, hidden) = sessions(reader, meta, limit + 1).await?;
+    let sees_every_session = hidden.is_none();
     if rows.len() > limit + 1 {
         return Err(invalid());
     }
@@ -112,7 +114,7 @@ pub async fn observe<R: QueryRead>(
     let surplus = rows.first().map(gaps::surplus).transpose()?.flatten();
     // MySQL 8 was asked about everybody whom its list can lack.
     let lists_everybody = surplus.is_some_and(|surplus| surplus == 0 || can_ask_threads && !unlisted.missing);
-    if meta.process_wide && instrumented && lists_everybody && unlisted.stopped.is_none() {
+    if sees_every_session && instrumented && lists_everybody && unlisted.stopped.is_none() {
         // Whoever waits in `GET_LOCK()` isn't called blocked here, but doesn't run on either.
         let runs_on = |row: &&mut MysqlActivityPoint| {
             row.waiting_on_lock != Some(true) && !crate::activity::waits_for_the_application(&row.state)
@@ -121,14 +123,12 @@ pub async fn observe<R: QueryRead>(
     }
     let too_many = rows.first().map(ListGap::too_many).transpose()?.flatten();
     // MySQL 8 always makes its list, so only a login that may not see it does without.
-    let too_many = too_many.filter(|_| !can_ask_threads || !meta.process_wide);
-    let too_many = too_many.map(|waiting| TooMany { waiting, may_ask: meta.process_wide });
+    let too_many = too_many.filter(|_| !can_ask_threads || !sees_every_session);
+    let too_many = too_many.map(|waiting| TooMany { waiting, may_ask: sees_every_session });
     let limited = rows.len() > limit;
-    let complete = meta.process_wide && instrumented && fully_represented && !limited && unlisted.stopped.is_none();
-    let mut coverage = StateSourceCoverage::observed(SOURCE.into(), observations.len() as u32, complete);
-    if !meta.process_wide {
-        coverage = coverage.with_failure(Some(SourceFailure::missing(PROCESS)));
-    }
+    let complete = sees_every_session && instrumented && fully_represented && !limited && unlisted.stopped.is_none();
+    let mut coverage =
+        StateSourceCoverage::observed(SOURCE.into(), observations.len() as u32, complete).without_hidden(hidden);
     if limited {
         coverage.stopped = Some(CollectionStop::RowLimit);
     } else if unlisted.stopped.is_some() {
@@ -145,7 +145,7 @@ pub async fn observe<R: QueryRead>(
         idle_in_transaction: of_a_kind(LEFT_OPEN_SESSIONS)?,
     };
     // With every session here, its rows are as good as the server's own count.
-    let every_session = meta.process_wide && !limited && observations.len() == rows.len();
+    let every_session = sees_every_session && !limited && observations.len() == rows.len();
     if unlisted.missing || unlisted.stopped.is_some() {
         // Who waits and who has a transaction open comes from the list, so the server's counts have the same gap.
         counted = CountedSessions::default();
@@ -280,16 +280,28 @@ pub fn target_query() -> String {
     selected_request_query("t.PROCESSLIST_INFO AS info", 1)
 }
 
+/// The sessions, and whether the server left out those of others. It refuses its list of transactions to a login without
+/// the right to see every session, so where nobody knows whether the login has it, that answer says it.
 async fn sessions<R: QueryRead>(
     reader: &mut R,
     meta: &metadata::Metadata,
-    transactions: bool,
     limit: usize,
-) -> Result<Vec<Rec>> {
+) -> Result<(Vec<Rec>, Option<HiddenRows>)> {
     let limit_for_sql = u32::try_from(limit).map_err(|_| invalid())?;
     let server = &meta.connection;
-    let sql = crate::activity::instrumented_query(server.flavor, &server.version, limit_for_sql, transactions);
-    reader.read(&sql, vec![Value::from(server.database_name.as_str())], limit).await
+    let sql =
+        |transactions| crate::activity::instrumented_query(server.flavor, &server.version, limit_for_sql, transactions);
+    let database = || vec![Value::from(server.database_name.as_str())];
+    let mut hidden = meta.hidden_sessions();
+    if !matches!(hidden, Some(HiddenRows::Lacks(_))) {
+        match (reader.read(&sql(true), database(), limit).await, hidden) {
+            (Err(error), Some(HiddenRows::NotKnown(right))) if error.code == ErrorCode::PermissionDenied => {
+                hidden = Some(HiddenRows::Lacks(right));
+            }
+            (answer, _) => return Ok((answer?, None)),
+        }
+    }
+    Ok((reader.read(&sql(false), database(), limit).await?, hidden))
 }
 
 /// When a session that runs nothing began its last statement, and how long that took.

@@ -1,11 +1,15 @@
 use culprit_protocol::CollectionBudget;
 
 const MAX_BASELINE_ROWS: u32 = 500;
-// PREPARE and EXECUTE each consume one native phase: seven owned setup phases, five metadata phases at
-// each bound, one consumer read and two phases for the selected-database frame. Two more only if the server counts more
-// waits for rows than it lists, or if its last list was cut. Four more only if somebody waits for a row: for whom, and once
-// more if there are more than ten queues.
-const MAX_BASELINE_QUERIES: u32 = 26;
+// The setup of the session, which server it is at both ends, the switches of the instruments, and the sessions. A second
+// time for the sessions only where nobody knew that the server refuses its list of transactions. Once for the waiting
+// threads only if the server counts more waits for rows than it lists, or if its last list was cut. Twice only if somebody
+// waits for a row: for whom, and once more if there are more than ten queues.
+const MAX_BASELINE_QUERIES: u32 = SESSION_SETUP_QUERIES
+    + metadata::IDENTITY_QUERIES
+    + metadata::CLOSING_IDENTITY_QUERIES
+    + 1
+    + 5 * QUERIES_WITH_VALUES;
 pub fn bounded_budget(requested: &CollectionBudget) -> CollectionBudget {
     let mut budget = requested.intersection(&CollectionBudget::ordinary_read());
     budget.max_snapshot_rows = budget.max_snapshot_rows.min(MAX_BASELINE_ROWS);
@@ -16,13 +20,13 @@ pub fn bounded_budget(requested: &CollectionBudget) -> CollectionBudget {
     budget
 }
 
-use super::{profile::CaptureHost, recipes::rights::PROCESS};
+use super::profile::CaptureHost;
 pub use crate::innodb_transactions::gaps::EarlierPolls;
 use crate::reads::{
     native::{self, metadata},
-    session::{QueryRead, SameConnection},
+    session::{QUERIES_WITH_VALUES, QueryRead, SESSION_SETUP_QUERIES, SameConnection},
 };
-use culprit_model::{MeasurementScope, Result, SourceFailure};
+use culprit_model::{MeasurementScope, Result};
 use culprit_protocol::{
     CollectionStop,
     activity::{ActivityFrame, ActivityPopulation, ActivitySnapshotDescription},
@@ -36,7 +40,7 @@ pub async fn capture<R: QueryRead>(
 ) -> Result<ActivityFrame<native::activity::MysqlActivityPoint>> {
     host.check_profile()?;
     let opening = reader.connection_generation();
-    let before = metadata::activity(reader, host.target()).await?;
+    let before = metadata::activity(reader, host.target(), None).await?;
     let generation =
         reader.connection_generation().filter(|id| *id > 0).ok_or_else(|| CollectionStop::SourceUnavailable.error())?;
     if opening.is_some_and(|old| old != generation) {
@@ -51,19 +55,13 @@ pub async fn capture<R: QueryRead>(
         profile.bind_native(&before.activity_context(&before)?, reader.connection_generation())?;
     }
     let frame = native::activity::observe(reader, &before, budget, earlier).await?;
-    let after = metadata::activity(reader, host.target()).await?;
+    let after = metadata::activity(reader, host.target(), Some(&before)).await?;
     let context = before.activity_context(&after)?;
     if let Some(profile) = host.profile() {
         profile.verify_final(&context, reader.connection_generation())?;
     }
     let started_at = before.started_second.and_then(native::local_context::started_at);
     let mut coverage = frame.coverage.with_server_start(started_at);
-    if !after.process_wide {
-        coverage = coverage.with_failure(Some(SourceFailure::missing(PROCESS)));
-        coverage.state = culprit_model::SourceState::Partial;
-        coverage.complete_scope = false;
-        coverage.stopped.get_or_insert(CollectionStop::SourceUnavailable);
-    }
     let epoch = context.partition.native_epoch().ok_or_else(native::invalid)?.to_owned();
     if !context.partition.is_qualified() {
         coverage.state = culprit_model::SourceState::Partial;

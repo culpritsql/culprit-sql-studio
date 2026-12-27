@@ -1,4 +1,6 @@
-use super::super::activity::tests::{connector, context, epoch, original_actor_on, visibility};
+#[cfg(test)]
+use super::super::activity::tests::GRANTS;
+use super::super::activity::tests::{connector, context, epoch, grants, original_actor_on};
 use super::*;
 use crate::{native::activity::test_support as actor, read::test_support::Read};
 #[cfg(test)]
@@ -132,7 +134,7 @@ pub(super) fn reader(request: &Fixture) -> Reader<Read> {
         io: Read::with(vec![
             context("2020-01-01T06:00:01Z", 1),
             epoch(),
-            visibility(),
+            grants(),
             Ok(actor::consumers(true)),
             Ok(vec![Rec::from_values(vec![("enabled", "YES".into())])]),
             Ok(vec![waiter("2020-01-01T06:00:01.100000Z", true)]),
@@ -144,7 +146,6 @@ pub(super) fn reader(request: &Fixture) -> Reader<Read> {
             Ok(vec![waiter("2020-01-01T06:00:01.300000Z", false), holder("2020-01-01T06:00:01.300000Z", 102)]),
             context("2020-01-01T06:00:01.400000Z", 1),
             epoch(),
-            visibility(),
             Ok(vec![last_text_of_the_holder()]),
         ])
         .with_native_phases()
@@ -162,7 +163,7 @@ pub(super) async fn observe_blocking(reader: &mut Reader<Read>) -> Result<Box<Bl
 }
 #[cfg(test)]
 #[tokio::test]
-async fn selected_native_metadata_owner_survives_both_points_eof_and_all_thirty_five_owned_phases() {
+async fn selected_native_metadata_owner_survives_both_points_eof_and_all_thirty_two_owned_phases() {
     for version in ["8.4.6", "11.8.9-MariaDB-ubu2404"] {
         let request = request_on(version).await;
         let mut reader = reader(&request);
@@ -170,12 +171,12 @@ async fn selected_native_metadata_owner_survives_both_points_eof_and_all_thirty_
             let row = reader.io.replies[index].as_mut().unwrap().remove(0);
             reader.io.replies[index] = Ok(vec![row.with_fields(&[("version", version.into())])]);
         }
-        for index in [2, 14] {
+        for index in [1, 13] {
             let row = reader.io.replies[index].as_mut().unwrap().remove(0);
             reader.io.replies[index] = Ok(vec![row.with_fields(&[("native_member", member(version).into())])]);
         }
         let capture = observe_blocking(&mut reader).await.unwrap();
-        assert_eq!(reader.query_count(), 35);
+        assert_eq!(reader.query_count(), 32);
         assert!(capture.missing.is_empty());
         assert!(request.selection().origin().matches_scope(&capture.frame.context));
         assert_eq!(capture.outcome.binding, FocusedRequestBinding::Matched);
@@ -196,7 +197,7 @@ async fn selected_native_metadata_owner_survives_both_points_eof_and_all_thirty_
             CollectionReadFields::Page { records, next_cursor: None } if records.len() == 2
         ));
         assert!(reader.verify().await.unwrap());
-        assert_eq!(reader.query_count(), 35, "paging and verification cannot dispatch another native phase");
+        assert_eq!(reader.query_count(), 32, "paging and verification cannot dispatch another native phase");
         assert_eq!(reader.close().await, SourceShutdown::Quiescent);
     }
 }
@@ -267,7 +268,7 @@ async fn row_lock(held_by: RowHolder) -> (Fixture, Reader<Read>) {
     }
     if held_by == RowHolder::Prepared {
         // Nobody ran a statement in it that the server still has, so the last question is for its name.
-        reader.io.replies[15] = Ok(vec![Rec::from_values(vec![
+        reader.io.replies[14] = Ok(vec![Rec::from_values(vec![
             ("formatID", 1u64.into()),
             ("gtrid_length", 7u64.into()),
             ("bqual_length", 0u64.into()),
@@ -295,7 +296,7 @@ async fn an_update_that_waits_for_a_row_names_the_idle_session_with_its_transact
     let capture = observe_blocking(&mut reader).await.unwrap();
     assert_eq!(capture.closure.status, BlockingClosureStatus::Observed);
     assert_eq!(capture.request_end, BlockingRequestState::SameStatement);
-    assert_eq!(reader.query_count(), 35, "one more query for the last statement");
+    assert_eq!(reader.query_count(), 32, "one more query for the last statement");
     let [waiter, holder] = capture.frame.rows.as_slice() else { panic!("both sessions") };
     assert!(waiter.statement.is_available() && waiter.waiting_on_lock == Some(true));
     let wait = waiter.wait.as_ref().unwrap();
@@ -459,7 +460,7 @@ async fn an_owner_that_works_keeps_its_statement_only_while_it_runs_the_same_one
         for (index, at, event) in [(8, "2020-01-01T06:00:01.200000Z", 3), (11, "2020-01-01T06:00:01.300000Z", last)] {
             reader.io.replies[index] = Ok(vec![waiter(at, false), working(at, event)]);
         }
-        reader.io.replies[15] = Ok(vec![actor::text(2, last, "UPDATE shop.items SET price=price+1")]);
+        reader.io.replies[14] = Ok(vec![actor::text(2, last, "UPDATE shop.items SET price=price+1")]);
         let capture = observe_blocking(&mut reader).await.unwrap();
         let owner = capture.frame.rows.iter().find(|row| row.key.session.id == "2").unwrap();
         assert_eq!(owner.statement.is_available(), kept, "event {last}");
@@ -478,7 +479,7 @@ async fn a_queue_in_front_of_the_request_costs_four_more_queries_and_names_its_h
     }
     behind_an_alter(&mut reader, [7, 10]);
     let capture = observe_blocking(&mut reader).await.unwrap();
-    assert_eq!((reader.query_count(), MAX_QUERIES), (39, 48));
+    assert_eq!((reader.query_count(), MAX_QUERIES), (36, 45));
     assert_eq!(reader.io.queries[8].1, [Value::UInt(103)], "only the one in front is asked about");
     assert_eq!(capture.closure.status, BlockingClosureStatus::Observed);
     let behind = |id: &str| {
@@ -523,7 +524,7 @@ async fn a_transaction_without_a_session_beside_an_owner_that_waits_fits_into_th
     // The server lists no prepared transaction, so it's one that a crash left open.
     reader.io.replies.push_back(Ok(vec![]));
     let capture = observe_blocking(&mut reader).await.unwrap();
-    assert_eq!((reader.query_count(), MAX_QUERIES), (40, 48));
+    assert_eq!((reader.query_count(), MAX_QUERIES), (37, 45));
     let [waiter, queued, _] = capture.frame.rows.as_slice() else { panic!("three sessions") };
     let [ActivityWaitOwner::Session { id, .. }, ActivityWaitOwner::Transaction { native_id, .. }] =
         waiter.wait.as_ref().unwrap().owners.as_slice()
@@ -539,7 +540,7 @@ async fn a_transaction_without_a_session_beside_an_owner_that_waits_fits_into_th
 #[cfg(test)]
 #[tokio::test]
 async fn whoever_has_the_lock_of_a_get_lock_is_named_within_the_declared_queries() {
-    for (has_list, queries) in [(false, 39), (true, 47)] {
+    for (has_list, queries) in [(false, 36), (true, 44)] {
         let (_, mut reader) = row_lock(RowHolder::Asleep).await;
         reader.io.replies[4] =
             Ok(vec![Rec::from_values(vec![("enabled", if has_list { "YES" } else { "NO" }.into())])]);
@@ -568,7 +569,7 @@ async fn whoever_has_the_lock_of_a_get_lock_is_named_within_the_declared_queries
             }
         }
         let capture = observe_blocking(&mut reader).await.unwrap();
-        assert_eq!((reader.query_count(), MAX_QUERIES), (queries, 48));
+        assert_eq!((reader.query_count(), MAX_QUERIES), (queries, 45));
         let [_, queued, _] = capture.frame.rows.as_slice() else { panic!("three sessions") };
         assert!(matches!(queued.wait.as_ref().unwrap().owners.as_slice(),
             [ActivityWaitOwner::Session { id, .. }] if id == "3"));
@@ -581,12 +582,12 @@ async fn whoever_has_the_lock_of_a_get_lock_is_named_within_the_declared_queries
 #[tokio::test]
 async fn a_caller_with_too_few_queries_for_the_texts_gets_the_whole_chain_without_them() {
     use culprit_protocol::activity::{AnswerPart, MissingPart, MissingReason};
-    for limit in [32, 33, 34] {
+    for limit in [29, 30, 31] {
         let mut request = request().await;
         request.budget.max_queries = limit;
         let mut reader = reader(&request);
         reader.io = reader.io.with_query_budget(limit, 7);
-        if limit == 32 {
+        if limit == 29 {
             // The closing bound is missing, so nobody knows whether all of it was one server at one time.
             let error = reader.observe().await.err().unwrap();
             assert_eq!(CollectionStop::from_error(&error), CollectionStop::QueryLimit);
@@ -634,7 +635,7 @@ async fn ended_reused_or_changed_requests_cannot_donate_later_lock_edges_or_sql_
         let observed = observe_blocking(&mut reader).await.unwrap();
         assert!(observed.closure.status.is_limited(), "{defect}");
         assert_eq!(observed.frame.rows.len(), 1, "{defect} must not name a different current holder or query");
-        assert_eq!(reader.query_count(), 33, "nobody is left whose text is unknown");
+        assert_eq!(reader.query_count(), 30, "nobody is left whose text is unknown");
         assert_eq!(reader.close().await, SourceShutdown::Quiescent);
     }
 }
@@ -646,8 +647,8 @@ async fn original_member_epoch_role_and_held_transport_remain_mandatory_before_p
         let mut reader = reader(&request);
         match defect {
             "member" => {
-                reader.io.replies[14] = Ok(vec![
-                    visibility()
+                reader.io.replies[13] = Ok(vec![
+                    epoch()
                         .unwrap()
                         .remove(0)
                         .with_fields(&[("native_member", "f54a461c-0001-4000-8000-000000000002".into())]),
@@ -673,8 +674,11 @@ async fn original_member_epoch_role_and_held_transport_remain_mandatory_before_p
 #[cfg(test)]
 #[tokio::test]
 async fn native_errors_at_every_selected_phase_stop_once_preserve_first_cause_and_close_the_same_owner() {
-    for index in 0..15 {
+    for index in 0..14 {
         for stop in [CollectionStop::Cancelled, CollectionStop::TimedOut, CollectionStop::CancellationUnconfirmed] {
+            if (index, stop) == (GRANTS, CollectionStop::TimedOut) {
+                continue;
+            }
             let request = request().await;
             let mut reader = reader(&request);
             reader.io.replies[index] = Err(stop.error());
@@ -691,6 +695,17 @@ async fn native_errors_at_every_selected_phase_stop_once_preserve_first_cause_an
         }
     }
 }
+/// A login that sees too little gets no answer to the list of the locks, and the server says so then.
+#[cfg(test)]
+#[tokio::test]
+async fn an_answer_about_the_rights_that_comes_too_late_costs_nothing_else() {
+    let mut native = reader(&request().await);
+    native.io.replies[GRANTS] = Err(CollectionStop::TimedOut.error());
+    let capture = observe_blocking(&mut native).await.unwrap();
+    assert_eq!((capture.frame.rows.len(), capture.closure.status), (2, BlockingClosureStatus::Observed));
+    assert!(native.verify().await.unwrap());
+    assert_eq!(native.close().await, SourceShutdown::Quiescent);
+}
 /// The server has confirmed that it stopped the query, so the chain that it already told stays.
 #[cfg(test)]
 #[tokio::test]
@@ -698,7 +713,7 @@ async fn texts_that_come_too_late_leave_the_whole_chain() {
     use culprit_protocol::activity::{AnswerPart, MissingPart, MissingReason};
     let request = request().await;
     let mut native = reader(&request);
-    native.io.replies[15] = Err(CollectionStop::TimedOut.error());
+    native.io.replies[14] = Err(CollectionStop::TimedOut.error());
     let capture = observe_blocking(&mut native).await.unwrap();
     let late = MissingPart { part: AnswerPart::Statements, reason: MissingReason::NotInTime };
     assert_eq!(
@@ -711,7 +726,7 @@ async fn texts_that_come_too_late_leave_the_whole_chain() {
 
     for stop in [CollectionStop::Cancelled, CollectionStop::CancellationUnconfirmed] {
         let mut native = reader(&request);
-        native.io.replies[15] = Err(stop.error());
+        native.io.replies[14] = Err(stop.error());
         assert_eq!(CollectionStop::from_error(&native.observe().await.err().unwrap()), stop);
         assert!(native.verified.is_none());
         assert_eq!(native.close().await, SourceShutdown::Quiescent);
@@ -768,13 +783,13 @@ async fn source_owned_admission_binds_compiled_profile_and_refuses_a_foreign_epo
             let capture = observe_blocking(&mut native).await.unwrap();
             assert_eq!(capture.frame.rows.len(), 2);
             assert!(native.verify().await.unwrap());
-            assert_eq!(native.query_count(), 35);
+            assert_eq!(native.query_count(), 32);
         } else {
             assert_eq!(
                 CollectionStop::from_error(&native.observe().await.err().unwrap()),
                 CollectionStop::SourceChanged
             );
-            assert_eq!(native.query_count(), 12, "native admission precedes any population query");
+            assert_eq!(native.query_count(), 11, "native admission precedes any population query");
             assert!(native.verified.is_none());
         }
         assert_eq!(native.close().await, SourceShutdown::Quiescent);
@@ -803,13 +818,13 @@ async fn actual_selected_reader_binds_native_index_keys_and_bounds_the_text_of_e
             let row = native.io.replies[index].as_mut().unwrap().remove(0);
             native.io.replies[index] = Ok(vec![row.with_fields(&[("version", version.into())])]);
         }
-        for index in [2, 14] {
+        for index in [1, 13] {
             let row = native.io.replies[index].as_mut().unwrap().remove(0);
             native.io.replies[index] = Ok(vec![row.with_fields(&[("native_member", member(version).into())])]);
         }
         let result = observe_blocking(&mut native).await.unwrap();
         assert_eq!(result.frame.rows.len(), 2);
-        assert_eq!(native.io.queries.len(), 16);
+        assert_eq!(native.io.queries.len(), 15);
         for index in [6, 9] {
             assert_eq!(native.io.queries[index].1, [Value::UInt(1)]);
         }
@@ -820,7 +835,7 @@ async fn actual_selected_reader_binds_native_index_keys_and_bounds_the_text_of_e
             assert_eq!(native.io.queries[index].1, [Value::UInt(1), Value::UInt(2)]);
             assert!(!native.io.queries[index].0.contains("AS sql_text"), "the texts are the last query");
         }
-        let [Value::UInt(bytes), thread] = native.io.queries[15].1.as_slice() else {
+        let [Value::UInt(bytes), thread] = native.io.queries[14].1.as_slice() else {
             panic!("a limit and one session")
         };
         assert!((1..=u64::from(request.budget.max_sql_bytes)).contains(bytes));
@@ -832,7 +847,7 @@ async fn actual_selected_reader_binds_native_index_keys_and_bounds_the_text_of_e
             !native.io.queries.iter().any(|(sql, _, _)| sql.contains("sys.")),
             "selected work cannot materialize an unrelated global TEMPTABLE view"
         );
-        assert_eq!(native.query_count(), 35);
+        assert_eq!(native.query_count(), 32);
         assert_eq!(native.close().await, SourceShutdown::Quiescent);
     }
 }
@@ -861,7 +876,7 @@ async fn a_blocking_read_that_the_server_can_not_answer_names_the_right_or_the_s
         (0, field(context(at, 1), "performance_schema"), no_performance_schema()),
         (
             2,
-            field(visibility(), "process_wide"),
+            Ok(culprit_mysql_knowledge::grants::test_support::answer("SELECT")),
             SourceRefusal::missing_right(&[culprit_model::error::DeclaredRight::everywhere("PROCESS")]),
         ),
         (3, Ok(actor::consumers(false)), statements_not_recorded()),

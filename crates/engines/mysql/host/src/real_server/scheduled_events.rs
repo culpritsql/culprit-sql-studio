@@ -26,7 +26,7 @@ use tokio_util::sync::CancellationToken;
 mod original;
 
 const CASE_TIMEOUT: Duration = Duration::from_secs(90);
-const SOURCE_QUERIES: u32 = 25;
+const SOURCE_QUERIES: u32 = 23;
 
 #[tokio::test]
 #[ignore = "requires the nonce-owned MySQL/MariaDB smoke fixture; metadata acceptance only, never event execution or cost qualification"]
@@ -131,7 +131,7 @@ async fn owned_scheduled_events_preserve_native_catalog_visibility_privacy_and_o
     assert_eq!(recipe.admission, RecipeAdmission::Unqualified);
     assert_eq!(recipe.purpose, RecipePurpose::Investigation);
     eprintln!(
-        "scheduled-event native: four authenticated root captures x25 source queries, one same-reader buffered acquisition x20, one original limited-reader attempt; disabled/future-enabled catalog points only, no event invocation, native run outcome or production cost qualification"
+        "scheduled-event native: four authenticated root captures x23 source queries, one same-reader buffered acquisition x19, one original limited-reader attempt; disabled/future-enabled catalog points only, no event invocation, native run outcome or production cost qualification"
     );
 }
 

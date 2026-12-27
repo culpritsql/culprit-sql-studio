@@ -19,9 +19,9 @@ fn persisted_event_status_last_start_nulls_and_native_clocks_share_one_bounded_c
         assert_eq!(point.time_zone.as_deref(), Some("SYSTEM"));
         assert!(point.observed_at.as_str().ends_with('Z'));
         assert!(point.created_without_offset.as_ref().is_some_and(|time| !time.ends_with('Z')));
-        assert_eq!(io.queries.len(), 8);
+        assert_eq!(io.queries.len(), 9);
         assert_eq!(io.finish(), SourceShutdown::Quiescent);
-        let query = &io.queries[4];
+        let query = &io.queries[5];
         assert_eq!(query.1, vec![Value::from("shop"), Value::from(129_u64)]);
         for private in ["EVENT_DEFINITION", "DEFINER", "EVENT_COMMENT", "mysql.event", "ORDER BY", "COUNT("] {
             assert!(!query.0.contains(private), "{private}");
@@ -33,9 +33,9 @@ fn native_permission_or_missing_layout_keeps_original_scheduler_setting_without_
     crate::reads::testing::complete(async {
         for denied in [false, true] {
             let mut rows = replies(vec![event("unused")]);
-            rows[3] =
+            rows[4] =
                 if denied { Err(Error::new(ErrorCode::PermissionDenied, "native catalog denied")) } else { Ok(vec![]) };
-            rows.remove(4).expect("remove the event response when catalog layout prevents that query");
+            rows.remove(5).expect("remove the event response when catalog layout prevents that query");
             let mut io = Read::with(rows);
             let captured = capture(&mut io, target(), &budget()).await.unwrap();
             assert_eq!(captured.snapshot.metadata.scheduler_setting, Some(MysqlEventSchedulerSetting::Off));
@@ -45,7 +45,7 @@ fn native_permission_or_missing_layout_keeps_original_scheduler_setting_without_
                 captured.snapshot.sources[0].error_code,
                 Some(if denied { ErrorCode::PermissionDenied } else { ErrorCode::Unsupported })
             );
-            assert_eq!(io.queries.len(), 7);
+            assert_eq!(io.queries.len(), 8);
             assert!(!io.queries.iter().any(|(sql, _, _)| sql.contains("FROM information_schema.EVENTS")));
             let _ = io.finish();
         }
@@ -55,21 +55,16 @@ fn native_permission_or_missing_layout_keeps_original_scheduler_setting_without_
 fn partial_or_unknown_visibility_null_status_and_truncated_rows_never_become_complete_empty_health() {
     crate::reads::testing::complete(async {
         for unknown in [false, true] {
-            let mut rows =
-                replies(if unknown { vec![event("one").with_fields(&[("status", Value::Null)])] } else { vec![] });
-            for index in [1, 6] {
-                rows[index] = Ok(vec![context("2026-11-20T12:00:00Z").remove(1).unwrap().remove(0).with_fields(&[
-                    ("event_visibility", Value::UInt(0)),
-                    (
-                        "observed_at",
-                        Value::from(if index == 1 { "2026-11-20T12:00:00Z" } else { "2026-11-20T12:00:02Z" }),
-                    ),
-                ])]);
-            }
+            let events = if unknown { vec![event("one").with_fields(&[("status", Value::Null)])] } else { vec![] };
+            let rows = if unknown { replies(events) } else { replies_to("SELECT", events) };
             let mut io = Read::with(rows);
             let captured = capture(&mut io, target(), &budget()).await.unwrap();
-            assert_eq!(captured.snapshot.sources[0].state, culprit_model::SourceState::Partial);
-            assert!(!captured.snapshot.sources[0].complete_scope);
+            let [source] = captured.snapshot.sources.as_slice() else { panic!("one source") };
+            assert_eq!(source.state, culprit_model::SourceState::Partial);
+            assert!(!source.complete_scope);
+            assert_eq!(captured.snapshot.metadata.database_event_visibility, unknown);
+            let lacks = culprit_model::MissingRight::Named { rights: vec!["EVENT".into()] };
+            assert_eq!(source.missing_right, (!unknown).then_some(lacks));
             let _ = io.finish();
         }
         let mut limits = budget();
@@ -103,14 +98,14 @@ fn duplicate_foreign_malformed_and_late_lookahead_rows_refuse_without_partial_re
 fn native_member_process_connection_database_role_setting_and_clock_changes_refuse_original_authority() {
     crate::reads::testing::complete(async {
         for (index, field, value) in [
-            (5, "connection_id", Value::UInt(56)),
-            (5, "database_name", Value::from("other")),
-            (5, "read_only", Value::UInt(1)),
-            (5, "innodb_read_only", Value::UInt(1)),
-            (6, "server_uuid", Value::from("bbbbbbbb-bbbb-cccc-dddd-eeeeeeeeeeee")),
-            (6, "event_scheduler", Value::from("ON")),
-            (6, "observed_at", Value::from("2026-11-20T11:00:00Z")),
-            (7, "uptime", Value::UInt(99)),
+            (6, "connection_id", Value::UInt(56)),
+            (6, "database_name", Value::from("other")),
+            (6, "read_only", Value::UInt(1)),
+            (6, "innodb_read_only", Value::UInt(1)),
+            (7, "server_uuid", Value::from("bbbbbbbb-bbbb-cccc-dddd-eeeeeeeeeeee")),
+            (7, "event_scheduler", Value::from("ON")),
+            (7, "observed_at", Value::from("2026-11-20T11:00:00Z")),
+            (8, "uptime", Value::UInt(99)),
         ] {
             let mut rows = replies(vec![event("one")]);
             let original = std::mem::replace(&mut rows[index], Ok(vec![])).unwrap().remove(0);
@@ -132,10 +127,10 @@ fn terminal_native_fences_never_continue_into_a_later_source_or_context() {
             CollectionStop::ByteLimit,
         ] {
             let mut rows = replies(vec![event("one")]);
-            rows[4] = Err(stop.error());
+            rows[5] = Err(stop.error());
             let mut io = Read::with(rows);
             assert_eq!(CollectionStop::from_error(&capture(&mut io, target(), &budget()).await.err().unwrap()), stop);
-            assert_eq!(io.queries.len(), 5);
+            assert_eq!(io.queries.len(), 6);
             let _ = io.finish();
         }
     });
@@ -158,7 +153,7 @@ fn native_scheduler_and_replica_statuses_preserve_null_and_unknown_instead_of_a_
 fn denied_event_rows_and_nullable_configuration_keep_independent_native_context_without_retry() {
     crate::reads::testing::complete(async {
         let mut rows = replies(vec![]);
-        rows[4] = Err(Error::new(ErrorCode::PermissionDenied, "event catalog denied"));
+        rows[5] = Err(Error::new(ErrorCode::PermissionDenied, "event catalog denied"));
         let mut io = Read::with(rows);
         let captured = capture(&mut io, target(), &budget()).await.unwrap();
         assert!(captured.snapshot.observations.is_empty());
@@ -168,10 +163,10 @@ fn denied_event_rows_and_nullable_configuration_keep_independent_native_context_
             captured.snapshot.sources[0].missing_right,
             Some(culprit_model::MissingRight::Named { rights: vec!["EVENT".into()] })
         );
-        assert_eq!(io.queries.len(), 8);
+        assert_eq!(io.queries.len(), 9);
         let _ = io.finish();
         let mut rows = replies(vec![event("known").with_fields(&[("source_scheduler", Value::Null)])]);
-        for index in [1, 6] {
+        for index in [1, 7] {
             let original = std::mem::replace(&mut rows[index], Ok(vec![])).unwrap().remove(0);
             rows[index] = Ok(vec![original.with_fields(&[("event_scheduler", Value::Null)])]);
         }
@@ -189,14 +184,14 @@ fn mariadb_uses_its_native_uid_and_status_clock_without_requiring_statement_inst
             ("status", Value::from("SLAVESIDE_DISABLED")),
             ("source_member", Value::from("AAAAAAAAAAAAAAAAAAAAAAAAAAA=")),
         ])]);
-        for index in [0, 5] {
+        for index in [0, 6] {
             let original = std::mem::replace(&mut rows[index], Ok(vec![])).unwrap().remove(0);
             rows[index] = Ok(vec![
                 original
                     .with_fields(&[("version", Value::from("11.8.9-MariaDB")), ("performance_schema", Value::UInt(0))]),
             ]);
         }
-        for index in [1, 6] {
+        for index in [1, 7] {
             let original = std::mem::replace(&mut rows[index], Ok(vec![])).unwrap().remove(0);
             rows[index] =
                 Ok(vec![original.with_fields(&[("server_uid", Value::from("AAAAAAAAAAAAAAAAAAAAAAAAAAA="))])]);

@@ -223,7 +223,7 @@ fn profiles_reuse_native_caps_and_preserve_every_stricter_caller_dimension() {
     }
     let activity = declarations().into_iter().find(|recipe| recipe.id == "mysql.activity").unwrap();
     // The first poll of a session sends up to 22. Only if somebody waits for a row, 4 more ask for whom.
-    assert_eq!((activity.budget.max_queries, activity.budget.max_snapshot_rows), (26, 500));
+    assert_eq!((activity.budget.max_queries, activity.budget.max_snapshot_rows), (25, 500));
     assert_eq!((activity.budget.statement_timeout_ms, activity.budget.total_timeout_ms), (1000, 5000));
     let blocking = declarations().into_iter().find(|recipe| recipe.id == "mysql.blocking").unwrap();
     assert_eq!(blocking.selector, RecipeSelector::Focused(FocusedRecipeKind::Blocking));

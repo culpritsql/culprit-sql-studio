@@ -33,7 +33,7 @@ pub fn configuration_query(flavor: Flavor) -> String {
         Flavor::Mariadb => "@@GLOBAL.server_uid AS server_uid",
     };
     format!(
-        "/* culprit */ SELECT {member},@@GLOBAL.event_scheduler AS event_scheduler,@@SESSION.time_zone AS session_time_zone,DATE_FORMAT(UTC_TIMESTAMP(6),'%Y-%m-%dT%H:%i:%s.%fZ') AS observed_at,(EXISTS(SELECT 1 FROM information_schema.USER_PRIVILEGES WHERE GRANTEE=? AND PRIVILEGE_TYPE='EVENT') OR EXISTS(SELECT 1 FROM information_schema.SCHEMA_PRIVILEGES WHERE GRANTEE=? AND TABLE_SCHEMA=? AND PRIVILEGE_TYPE='EVENT')) AS event_visibility"
+        "/* culprit */ SELECT {member},@@GLOBAL.event_scheduler AS event_scheduler,@@SESSION.time_zone AS session_time_zone,DATE_FORMAT(UTC_TIMESTAMP(6),'%Y-%m-%dT%H:%i:%s.%fZ') AS observed_at"
     )
 }
 pub fn events_query(flavor: Flavor) -> String {

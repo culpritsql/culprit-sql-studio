@@ -2,11 +2,11 @@ use super::*;
 use crate::native::activity::test_support as actor;
 use crate::native::locks::metadata_context::tests::{endpoint, ticket};
 use crate::read::test_support::Read;
-#[cfg(test)]
-use crate::telemetry::blocking::tests::behind_an_alter;
 use crate::telemetry::blocking::tests::{
     Fixture, gate, holder, member, metadata_request_on as request, observe_blocking, reader as blocking_reader,
 };
+#[cfg(test)]
+use crate::telemetry::{activity::tests::GRANTS, blocking::tests::behind_an_alter};
 #[cfg(feature = "native-test-support")]
 use culprit_mysql_knowledge::{activity::MysqlActivityPoint, blocking_capture::BlockingCapture};
 #[cfg(feature = "native-test-support")]
@@ -22,12 +22,12 @@ fn reader(request: &Fixture, version: &str) -> Reader<Read> {
     reader.io.replies[9] = Ok(current_rows("2020-01-01T06:00:01.200000Z"));
     reader.io.replies[13] = Ok(current_rows("2020-01-01T06:00:01.300000Z"));
     let alter = actor::text(3, 3, "ALTER TABLE shop.items ADD COLUMN owned_value INT NULL");
-    reader.io.replies[17].as_mut().unwrap().push(alter);
+    reader.io.replies[16].as_mut().unwrap().push(alter);
     for index in [0, 14] {
         let row = reader.io.replies[index].as_mut().unwrap().remove(0);
         reader.io.replies[index] = Ok(vec![row.with_fields(&[("version", version.into())])]);
     }
-    for index in [2, 16] {
+    for index in [1, 15] {
         let row = reader.io.replies[index].as_mut().unwrap().remove(0);
         reader.io.replies[index] = Ok(vec![row.with_fields(&[("native_member", member(version).into())])]);
     }
@@ -36,13 +36,13 @@ fn reader(request: &Fixture, version: &str) -> Reader<Read> {
 }
 #[cfg(test)]
 #[tokio::test]
-async fn deep_both_flavor_frame_pays_thirty_nine_phases_and_never_invents_a_pending_edge() {
+async fn deep_both_flavor_frame_pays_thirty_six_phases_and_never_invents_a_pending_edge() {
     for version in ["8.4.6", "11.8.9-MariaDB-ubu2404"] {
         let request = request(version).await;
         let mut reader = reader(&request, version);
         let observed = observe_blocking(&mut reader).await.unwrap();
-        assert_eq!(reader.query_count(), 39);
-        assert_eq!(reader.io.queries.len(), 18);
+        assert_eq!(reader.query_count(), 36);
+        assert_eq!(reader.io.queries.len(), 17);
         assert_eq!(observed.frame.rows.len(), 3);
         assert_eq!(observed.closure.max_participants, request.budget.max_snapshot_rows);
         assert_eq!(
@@ -61,12 +61,12 @@ async fn deep_both_flavor_frame_pays_thirty_nine_phases_and_never_invents_a_pend
             assert_eq!(reader.io.queries[index].2, 65);
         }
         assert_eq!(reader.io.queries[9].1, vec![Value::UInt(1), Value::UInt(2), Value::UInt(3)]);
-        assert_eq!(reader.io.queries[17].1[1..], vec![Value::UInt(102), Value::UInt(103)]);
+        assert_eq!(reader.io.queries[16].1[1..], vec![Value::UInt(102), Value::UInt(103)]);
         let next = observed.frame.rows.iter().find(|actor| actor.key.session.id == "3").unwrap();
         assert!(next.statement.is_available(), "it waits for the same table");
 
         assert!(reader.verify().await.unwrap());
-        assert_eq!(reader.query_count(), 39);
+        assert_eq!(reader.query_count(), 36);
         assert_eq!(reader.close().await, SourceShutdown::Quiescent);
     }
 }
@@ -78,7 +78,7 @@ async fn a_queue_in_front_of_the_request_costs_four_more_queries() {
     behind_an_alter(&mut reader, [7, 11]);
     let observed = observe_blocking(&mut reader).await.unwrap();
     assert_eq!(observed.closure.status, BlockingClosureStatus::Observed);
-    assert_eq!((reader.query_count(), METADATA_MAX_QUERIES), (43, 52));
+    assert_eq!((reader.query_count(), METADATA_MAX_QUERIES), (40, 49));
     assert_eq!(reader.close().await, SourceShutdown::Quiescent);
 }
 #[cfg(test)]
@@ -91,15 +91,15 @@ async fn unknown_event_changed_ticket_ended_request_prefix_and_conversion_preser
         let observed = observe_blocking(&mut reader).await.unwrap();
         assert!(observed.frame.context.has_qualified_local_owner(), "{defect}");
         assert!(!observed.frame.rows.is_empty(), "{defect} still carries the admitted context");
-        assert_eq!(reader.query_count(), 39);
+        assert_eq!(reader.query_count(), 36);
         assert_eq!(reader.close().await, SourceShutdown::Quiescent);
     }
 }
 #[cfg(test)]
 #[tokio::test]
 async fn stricter_query_rows_and_final_native_owner_cannot_be_repaired_by_the_deep_profile() {
-    // The texts take the last two of 39. Without room for them it still answers, but never without the closing bound.
-    for (limit, is_refused) in [(37, false), (36, true)] {
+    // The texts take the last two of 36. Without room for them it still answers, but never without the closing bound.
+    for (limit, is_refused) in [(34, false), (33, true)] {
         let mut request = request("8.4.6").await;
         request.budget.max_queries = limit;
         let mut reader = reader(&request, "8.4.6");
@@ -116,13 +116,14 @@ async fn stricter_query_rows_and_final_native_owner_cannot_be_repaired_by_the_de
         }
         let mut reader = reader(&request, "8.4.6");
         let (index, field, value) = match defect {
-            "member" => (16, "native_member", Value::from("f54a461c-0001-4000-8000-000000000002")),
+            "member" => (15, "native_member", Value::from("f54a461c-0001-4000-8000-000000000002")),
             "role" => (14, "read_only", Value::UInt(1)),
             "process" => (15, "uptime", Value::UInt(999)),
-            "permission" => (16, "process_wide", Value::UInt(0)),
             _ => (0, "version", Value::from("8.4.6")),
         };
-        if defect == "transport" {
+        if defect == "permission" {
+            reader.io.replies[GRANTS] = Ok(culprit_mysql_knowledge::grants::test_support::answer("SELECT"));
+        } else if defect == "transport" {
             reader.io.change_generation_after = Some(9);
         } else if defect != "rows" {
             let row = reader.io.replies[index].as_mut().unwrap()[0].with_fields(&[]);
@@ -136,8 +137,11 @@ async fn stricter_query_rows_and_final_native_owner_cannot_be_repaired_by_the_de
 #[cfg(test)]
 #[tokio::test]
 async fn every_deep_phase_stops_on_the_original_failure_and_never_dispatches_after_retirement() {
-    for index in 0..17 {
+    for index in 0..16 {
         for stop in [CollectionStop::Cancelled, CollectionStop::TimedOut, CollectionStop::CancellationUnconfirmed] {
+            if (index, stop) == (GRANTS, CollectionStop::TimedOut) {
+                continue;
+            }
             let request = request("8.4.6").await;
             let mut reader = reader(&request, "8.4.6");
             reader.io.replies[index] = Err(stop.error());
@@ -163,7 +167,7 @@ async fn the_last_statement_of_an_idle_session_is_never_what_it_runs() {
     let holder = result.frame.rows.iter().find(|actor| actor.key.session.id == "2").unwrap();
     assert!(holder.idle && holder.key.request.is_none() && holder.statement_identity.is_none());
     assert!(!holder.statement.is_available() && holder.previous.is_some());
-    assert_eq!(reader.query_count(), 39);
+    assert_eq!(reader.query_count(), 36);
     assert_eq!(reader.close().await, SourceShutdown::Quiescent);
 }
 

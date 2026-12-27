@@ -11,7 +11,6 @@ use crate::{
         lists::{self, InnodbLists, TRANSACTIONS},
         waits_for_a_row,
     },
-    instance::PROCESS_WIDE,
     operations::measured_metadata_locks,
     reads::{Flavor, NativeEvidenceRow, ScanRow},
     server_clock,
@@ -89,14 +88,10 @@ pub const OWN_SESSIONS_NAMED_SQL: &str =
 pub const OWN_SESSIONS_TAGGED_SQL: &str =
     "SELECT COUNT(*) AS n FROM information_schema.PROCESSLIST WHERE ID = CONNECTION_ID() OR INFO LIKE ?";
 
-/// Bind `(grantee, own_statements)`.
-pub fn running_statements_sql() -> String {
-    format!(
-        "SELECT {PROCESS_WIDE}, (SELECT COUNT(*) FROM information_schema.PROCESSLIST
+/// Bind the mark of Culprit's own statements.
+pub const RUNNING_STATEMENTS_SQL: &str = "SELECT COUNT(*) AS n FROM information_schema.PROCESSLIST
                 WHERE ID <> CONNECTION_ID() AND COMMAND NOT IN ('Sleep', 'Daemon', 'Binlog Dump', 'Binlog Dump GTID')
-                  AND USER <> 'system user' AND (INFO IS NULL OR INFO NOT LIKE ?)) AS n"
-    )
-}
+                  AND USER <> 'system user' AND (INFO IS NULL OR INFO NOT LIKE ?)";
 
 pub const MAX_CONNECTIONS_SQL: &str = "SELECT @@max_connections AS max";
 

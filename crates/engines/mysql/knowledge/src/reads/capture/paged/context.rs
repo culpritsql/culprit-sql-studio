@@ -1,5 +1,5 @@
 //! The same observed member, native connection and layout must survive the entire read.
-use super::{DigestRead, MysqlSettingsFrame, MysqlSnapshotKind, PagedRead, Recipe};
+use super::{CONTEXT_QUERIES, DigestRead, MysqlSettingsFrame, MysqlSnapshotKind, PagedRead, Recipe};
 use crate::read_request::ReadKind;
 use crate::reads::{
     capture::{
@@ -29,11 +29,11 @@ impl PagedRead {
     }
 
     fn binds_instance_owner(&self) -> bool {
-        // Setup, native metadata at both ends and the data read. Digest captures also recheck their Performance Schema
-        // layout, look at all digests before and after, and can have to choose among them. Smaller budgets can still
-        // return raw observations.
-        const CHANNEL_QUERIES: u32 = 17;
-        const DIGEST_QUERIES: u32 = 25;
+        // Beside the context, one query reads the channels. Digest captures also recheck their Performance Schema layout,
+        // look at all digests before and after, and can have to choose among them. Smaller budgets can still return raw
+        // observations.
+        const CHANNEL_QUERIES: u32 = CONTEXT_QUERIES + 1;
+        const DIGEST_QUERIES: u32 = CONTEXT_QUERIES + 9;
         let required = match self.declared.as_ref() {
             [Recipe::Replication] => CHANNEL_QUERIES,
             [Recipe::Statements | Recipe::Definitions] => DIGEST_QUERIES,
@@ -47,19 +47,19 @@ impl PagedRead {
         target: Target<'_>,
         acquired: bool,
     ) -> Result<Metadata> {
+        let before = self.metadata.as_ref();
         if acquired {
-            metadata::settings(reader, target).await
+            metadata::settings(reader, target, before).await
         } else if self
             .declared
             .iter()
             .any(|recipe| matches!(recipe, Recipe::Operational(native::operational::Kind::Status)))
         {
-            metadata::operational(reader, target).await
-        } else if self.binds_instance_owner() && self.metadata.as_ref().is_none_or(|before| before.member.is_some()) {
-            metadata::instance_snapshot(reader, target, self.metadata.as_ref().and_then(|before| before.started_second))
-                .await
+            metadata::operational(reader, target, before).await
+        } else if self.binds_instance_owner() && before.is_none_or(|before| before.member.is_some()) {
+            metadata::instance_snapshot(reader, target, before).await
         } else {
-            metadata::read(reader, target).await
+            metadata::read(reader, target, before).await
         }
     }
 
@@ -215,9 +215,9 @@ mod tests {
             PagedRead::new(kind, &budget).binds_instance_owner()
         };
         for (kind, queries) in [
-            (MysqlSnapshotKind::Replication, 17),
-            (MysqlSnapshotKind::StatementCounters, 25),
-            (MysqlSnapshotKind::StatementDefinitions, 25),
+            (MysqlSnapshotKind::Replication, 16),
+            (MysqlSnapshotKind::StatementCounters, 24),
+            (MysqlSnapshotKind::StatementDefinitions, 24),
         ] {
             assert!(names(kind, queries) && !names(kind, queries - 1), "{queries}");
         }

@@ -6,6 +6,7 @@ use super::super::{
 };
 use super::*;
 use crate::{
+    grants::test_support::login,
     innodb_transactions::gaps::StatusTexts,
     reads::{
         Flavor,
@@ -21,7 +22,7 @@ const MARIADB: &str = "10.6.28-MariaDB";
 fn server(version: &str, process: bool) -> Metadata {
     let mut meta = metadata();
     (meta.connection.version, meta.connection.flavor) = (version.into(), Flavor::of_version(version));
-    meta.process_wide = process;
+    meta.grants = login(if process { "SELECT, PROCESS" } else { "SELECT" });
     meta
 }
 

@@ -59,32 +59,32 @@ pub fn reads_only(row: &impl NativeEvidenceRow, server: &str, storage: &str) -> 
     Ok(server || storage)
 }
 
-/// Whether the login sees every session of the server. Bind its `grantee`.
-pub const PROCESS_WIDE: &str = "EXISTS(SELECT 1 FROM information_schema.USER_PRIVILEGES WHERE GRANTEE=? AND PRIVILEGE_TYPE='PROCESS') AS process_wide";
-
-/// Bind the `grantee`.
-pub fn visibility_sql(member_expr: &str, include_clock: bool) -> String {
+/// Which server the session is on, and with `include_clock` the second of this answer.
+pub fn member_sql(member_expr: &str, include_clock: bool) -> String {
     let clock_projection = if include_clock { ", UNIX_TIMESTAMP() AS observed_second" } else { "" };
-    format!(
-        "SELECT
-        {PROCESS_WIDE},
-        {member_expr} AS native_member{clock_projection}"
-    )
+    format!("SELECT {member_expr} AS native_member{clock_projection}")
 }
 
 /// Fixed server startup time in whole Unix seconds from a single query where both `Uptime` and `UNIX_TIMESTAMP()`
 /// read the same query-start second.
-pub fn process_started_sql(flavor: Flavor) -> &'static str {
-    match flavor {
-        Flavor::Mysql => {
-            "SELECT UNIX_TIMESTAMP() AS observed_second,
-            CAST(VARIABLE_VALUE AS UNSIGNED) AS uptime FROM performance_schema.global_status WHERE VARIABLE_NAME='Uptime'"
-        }
-        Flavor::Mariadb => {
-            "SELECT UNIX_TIMESTAMP() AS observed_second,
-            CAST(VARIABLE_VALUE AS UNSIGNED) AS uptime FROM information_schema.GLOBAL_STATUS WHERE VARIABLE_NAME='Uptime'"
-        }
-    }
+pub fn process_started_sql(flavor: Flavor) -> String {
+    started_sql("", flavor)
+}
+
+/// The same with the answer to [`member_sql`].
+pub fn started_member_sql(flavor: Flavor, member_expr: &str) -> String {
+    started_sql(&format!("{member_expr} AS native_member, "), flavor)
+}
+
+fn started_sql(first: &str, flavor: Flavor) -> String {
+    let counters = match flavor {
+        Flavor::Mysql => "performance_schema.global_status",
+        Flavor::Mariadb => "information_schema.GLOBAL_STATUS",
+    };
+    format!(
+        "SELECT {first}UNIX_TIMESTAMP() AS observed_second,
+            CAST(VARIABLE_VALUE AS UNSIGNED) AS uptime FROM {counters} WHERE VARIABLE_NAME='Uptime'"
+    )
 }
 
 pub fn decode_process_started(row: &impl NativeEvidenceRow) -> Result<u64> {
@@ -96,15 +96,6 @@ pub fn decode_uptime_show(row: &impl NativeEvidenceRow) -> Result<u64> {
         return Err(invalid());
     }
     row_integer(row, "value")
-}
-
-pub fn grantee(login: &str) -> Result<String> {
-    let (user, host) = login.rsplit_once('@').ok_or_else(invalid)?;
-    Ok(format!(
-        "{}@{}",
-        culprit_mysql_portable::quote_string_literal(user)?,
-        culprit_mysql_portable::quote_string_literal(host)?,
-    ))
 }
 
 pub struct DecodedPlatform {
@@ -182,23 +173,4 @@ pub(crate) fn valid_uuid(uuid: &str) -> bool {
 
 pub fn identifies(flavor: Flavor, member: &SharedResourceIdentity) -> bool {
     resource(flavor, &member.native.id).is_ok_and(|identity| &identity == member)
-}
-
-#[cfg(test)]
-mod tests {
-    use super::*;
-
-    #[test]
-    fn grantee_escapes_backslashes_and_quotes_in_user_and_host() {
-        assert_eq!(grantee(r"app\@host\").unwrap(), r"'app\\'@'host\\'");
-        assert_eq!(grantee(r"o'brien\@10.0.0.1\").unwrap(), r"'o''brien\\'@'10.0.0.1\\'");
-    }
-
-    #[test]
-    fn grantee_rejects_nul_and_ctrl_z() {
-        for bad in ["app\0@host", "app@host\0", "app\x1a@host", "app@host\x1a"] {
-            let err = grantee(bad).expect_err(&format!("grantee must reject {bad:?}"));
-            assert_eq!(err.code, culprit_model::ErrorCode::InvalidInput, "{bad:?}");
-        }
-    }
 }

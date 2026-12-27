@@ -4,10 +4,12 @@
 //!
 //! `SHOW GRANTS` answers every login about itself. It also names what the login has through its active roles, which the
 //! tables of `information_schema` don't.
+//!
+//! A session keeps the rights on every database that it had when it connected, so one answer is enough for it.
 use crate::reads::{
     ScanRow,
-    capture::recipes::rights::{READ_ROUTINES, SHOW_ROUTINE, SHOW_VIEW},
-    session::{QueryRead, query},
+    capture::recipes::rights::{READ_ROUTINES, SEE_SESSIONS, SHOW_ROUTINE, SHOW_VIEW},
+    session::{QueryRead, missing_reason, query},
 };
 use culprit_model::{Result, error::Held};
 
@@ -39,13 +41,15 @@ struct Line {
 }
 
 impl Grants {
-    /// What this login has in `database`. If the server doesn't answer, nothing is known.
-    pub async fn read(reader: &mut impl QueryRead, database: &str) -> Self {
-        Self::of_answer(query(reader, SHOW_GRANTS_SQL).await, database)
+    /// What this login has in `database`. If only this answer is missing, nothing is known.
+    pub async fn read(reader: &mut impl QueryRead, database: &str) -> Result<Self> {
+        match query(reader, SHOW_GRANTS_SQL).await {
+            Ok(rows) => Ok(Self::of_rows(&rows, database)),
+            Err(error) => missing_reason(error).map(|_| Self::default()),
+        }
     }
 
-    fn of_answer(answer: Result<Vec<impl ScanRow>>, database: &str) -> Self {
-        let Ok(rows) = answer else { return Self::default() };
+    fn of_rows(rows: &[impl ScanRow], database: &str) -> Self {
         let lines: Vec<_> = rows.iter().filter_map(ScanRow::first_text).collect();
         let mut grants = Self { complete: !lines.is_empty() && lines.len() == rows.len(), ..Self::default() };
         for line in &lines {
@@ -80,6 +84,13 @@ impl Grants {
             rights.iter().any(|one| one == "ALL PRIVILEGES" || enough.contains(&one.as_str()))
         };
         let enough = enough_for(right);
+        if ONLY_EVERYWHERE.contains(&right) {
+            return match has(&self.everywhere, &enough) {
+                true => Held::Yes,
+                false if self.complete => Held::No,
+                false => Held::NotKnown,
+            };
+        }
         let everywhere = has(&self.everywhere, &enough_everywhere(right)) && !has(&self.taken_back, &enough);
         if everywhere
             || self.named.as_deref().is_some_and(|rights| has(rights, &enough))
@@ -96,6 +107,9 @@ impl Grants {
         }
     }
 }
+
+/// What the server gives only for all databases at once. Every right on one database leaves it out.
+const ONLY_EVERYWHERE: &[&str] = &[SEE_SESSIONS];
 
 /// The rights of which each one shows all that `right` shows, in this database or on all of them.
 fn enough_for(right: &str) -> Vec<&str> {
@@ -231,5 +245,7 @@ fn matches(pattern: &str, name: &str) -> bool {
     fits[steps.len()]
 }
 
+#[cfg(any(test, feature = "native-test-support"))]
+pub mod test_support;
 #[cfg(test)]
 mod tests;

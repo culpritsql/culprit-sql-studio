@@ -2,7 +2,6 @@
 use super::{profile::CaptureHost, recipes::rights};
 use crate::{
     digest_history::DigestList,
-    grants::Grants,
     paged_capture::{MysqlPagedHeader, MysqlSettingsFrame, MysqlSnapshotKind, MysqlSnapshotRow},
     reads::{
         Flavor,
@@ -238,7 +237,7 @@ impl Recipe {
             || culprit_model::version_at_least(version, [8, 0, 0])
     }
 
-    fn scope(self, meta: &Metadata, grants: &Grants) -> SnapshotScope {
+    fn scope(self, meta: &Metadata) -> SnapshotScope {
         let source = self.source().into();
         if !self.exists_on(meta.connection.flavor, &meta.connection.version) {
             SnapshotScope::NotApplicable { source }
@@ -247,7 +246,7 @@ impl Recipe {
             SnapshotScope::Unavailable { source, failure: ErrorCode::Unsupported.into() }
         } else {
             let platforms = meta.connection.flavor.platforms();
-            let hidden = HiddenRows::of(self.rights(), platforms, |right| grants.held(right));
+            let hidden = HiddenRows::of(self.rights(), platforms, |right| meta.grants.held(right));
             SnapshotScope::complete(source).without_hidden(hidden)
         }
     }
@@ -267,7 +266,6 @@ pub struct PagedRead {
     declared: std::sync::Arc<[Recipe]>,
     metadata: Option<Metadata>,
     /// Only a read of the catalog asks for them.
-    grants: Grants,
     generation: Option<u64>,
     streams: Option<NativeStreams>,
     layout: Option<native::statements::Layout>,
@@ -279,7 +277,8 @@ pub struct PagedRead {
 
 /// The session's setup, and at both ends which server answers. A list that left too little for the last one would lose
 /// everything that it has read.
-const CONTEXT_QUERIES: u32 = SESSION_SETUP_QUERIES + 2 * native::metadata::IDENTITY_QUERIES;
+const CONTEXT_QUERIES: u32 =
+    SESSION_SETUP_QUERIES + native::metadata::MOST_IDENTITY_QUERIES + native::metadata::CLOSING_IDENTITY_QUERIES;
 
 /// The tables or the indexes of a schema, in parts if there are many. A database with more than this keeps the first ones
 /// by name, and the capture says how many there are.
@@ -317,7 +316,6 @@ impl PagedRead {
             kind,
             declared: kind.recipes(),
             metadata: None,
-            grants: Grants::default(),
             generation: None,
             streams: None,
             layout: None,
@@ -357,9 +355,6 @@ impl PagedRead {
             return Err(native::invalid());
         }
         let execution = self.bind_owner(&meta, profile, opening, reader.connection_generation())?;
-        if self.declared.iter().any(|recipe| matches!(recipe, Recipe::Catalog(_))) {
-            self.grants = Grants::read(reader, &meta.connection.database_name).await;
-        }
         if let Some(&recipe) = self.declared.iter().find(|recipe| recipe.reads_digests()) {
             meta.connection.require_performance_schema()?;
             let layout = self.read_layout(reader).await?;

@@ -90,7 +90,7 @@ async fn owned_settings_profile_seals_eighteen_actual_phases_with_current_member
     assert_eq!(provider.source_shutdown(), SourceShutdown::Quiescent);
     let manifest = &captured.manifest;
     assert_eq!(manifest.status, CollectionStatus::Complete);
-    assert_eq!(manifest.source_queries, 18);
+    assert_eq!(manifest.source_queries, 15);
     let source = manifest.description.as_ref().unwrap();
     let context = source.observation.snapshot_acquisition_context().unwrap();
     assert!(context.has_qualified_local_owner());
@@ -138,7 +138,7 @@ async fn owned_settings_profile_seals_eighteen_actual_phases_with_current_member
 async fn owned_settings_caller_seventeen_and_retired_profile_cannot_seal_or_replace_the_original_native_owner() {
     let directory = tempfile::tempdir().unwrap();
     let mut limited = request();
-    limited.budget.max_queries = 17;
+    limited.budget.max_queries = 14;
     let factory = Factory { provider: owned().await, admission: admission(&limited, Arc::new(AtomicBool::new(true))) };
     let output = directory.path().join("limited");
     let result =
@@ -150,7 +150,7 @@ async fn owned_settings_caller_seventeen_and_retired_profile_cannot_seal_or_repl
     let manifest: CollectionManifest =
         serde_json::from_slice(&std::fs::read(output.join("manifest.json")).unwrap()).unwrap();
     assert_eq!(manifest.status, CollectionStatus::Incomplete(CollectionStop::QueryLimit));
-    assert_eq!(manifest.source_queries, 17);
+    assert_eq!(manifest.source_queries, 14);
     assert!(manifest.description.as_ref().unwrap().observation.snapshot_acquisition_context().is_none());
     let request = request();
     let active = Arc::new(AtomicBool::new(true));

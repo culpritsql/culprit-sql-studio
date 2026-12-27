@@ -1,8 +1,11 @@
 use super::test_support::{consumers, in_transaction, metadata, row, row_with};
 use super::*;
 use crate::innodb_transactions::lists::InnodbLists;
-use crate::reads::{Flavor, testing::Read};
-use culprit_model::ErrorCode;
+use crate::{
+    grants::{Grants, test_support::login},
+    reads::{Flavor, testing::Read},
+};
+use culprit_model::Error;
 use culprit_protocol::ActivityBlockingStatus;
 
 /// A poll that knows nothing of the ones before it.
@@ -150,7 +153,7 @@ fn witness_and_native_visibility_restrictions_preserve_rows_without_complete_abs
         assert_eq!(frame.coverage.stopped, Some(CollectionStop::RowLimit));
         assert_eq!(reader.queries[1].2, 2);
         let mut meta = metadata();
-        meta.process_wide = false;
+        meta.grants = login("USAGE");
         let mut reader = Read::with(vec![Ok(consumers(true)), Ok(vec![row(1, "Query", true)])]);
         let frame = observe(&mut reader, &meta, &CollectionBudget::default()).await.unwrap();
         assert_eq!(frame.observations.len(), 1);
@@ -427,7 +430,7 @@ fn a_wait_or_a_transaction_of_unknown_age_is_still_there() {
 #[test]
 fn a_login_without_process_gets_its_poll_without_a_verdict_on_row_locks() {
     let mut meta = metadata();
-    meta.process_wide = false;
+    meta.grants = login("USAGE");
     let updating = row_with(1, "Query", true, &[("state", "updating".into())]);
     let (frame, sql) = poll(&meta, 500, vec![updating]);
     assert!(!sql.contains("INNODB_TRX"), "the server refuses the whole statement");
@@ -436,6 +439,32 @@ fn a_login_without_process_gets_its_poll_without_a_verdict_on_row_locks() {
     assert!(row.waiting_on_lock.is_none() && row.open_transactions.is_none());
     assert_eq!(frame.coverage.error_code, Some(ErrorCode::PermissionDenied));
     assert!(!frame.coverage.complete_scope);
+}
+
+/// If the server didn't say which rights the login has, its answer about the transactions does.
+#[test]
+fn a_poll_that_doesnt_know_its_rights_learns_from_the_server_whether_it_sees_every_session() {
+    let mut meta = metadata();
+    meta.grants = Grants::default();
+    let poll = |answers: Vec<Result<Vec<Rec>>>| {
+        let mut replies = vec![Ok(consumers(true))];
+        replies.extend(answers);
+        let mut reader = Read::with(replies);
+        let frame = crate::reads::testing::complete(observe(&mut reader, &meta, &CollectionBudget::default()));
+        (frame, reader.queries.len())
+    };
+    let (frame, asked) = poll(vec![Ok(vec![row(1, "Query", true)])]);
+    let coverage = frame.unwrap().coverage;
+    assert_eq!((coverage.complete_scope, coverage.error_code, asked), (true, None, 2));
+
+    let refused = || Err(Error::new(ErrorCode::PermissionDenied, "you need the PROCESS privilege"));
+    let (frame, asked) = poll(vec![refused(), Ok(vec![row(1, "Query", true)])]);
+    let coverage = frame.unwrap().coverage;
+    assert_eq!((coverage.complete_scope, coverage.error_code), (false, Some(ErrorCode::PermissionDenied)));
+    assert_eq!(asked, 3, "the sessions once more, without the list that the server refused");
+
+    let slow = || Err(Error::new(ErrorCode::Timeout, "too slow"));
+    assert_eq!(poll(vec![slow()]).0.err().unwrap().code, ErrorCode::Timeout, "that says nothing about a right");
 }
 
 #[test]
@@ -506,7 +535,7 @@ fn a_poll_with_every_session_counts_each_kind_itself_where_the_server_cant() {
 
     let unnamed = waiter(2).with_fields(&[("thread_id", Value::Null)]);
     assert_eq!(counted(&old, 4, vec![waiter(1), unnamed]), unknown, "one of them can't be shown");
-    old.process_wide = false;
+    old.grants = login("USAGE");
     assert_eq!(counted(&old, 4, vec![queued(1)]), unknown, "this login isn't told who waits for a row");
 }
 

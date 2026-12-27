@@ -136,10 +136,10 @@ pub async fn witnessed_show(
     let connector = Arc::new(Connector::new(specification)?);
     let mut reader = ReadSession::new(connector.clone(), budget.clone(), Scope::Server);
     let (rows, native) = if observe_raw {
-        let context = metadata::read(&mut reader, connector.target()).await;
+        let context = metadata::read(&mut reader, connector.target(), None).await;
         match context {
             Ok(context) => {
-                assert!(!context.process_wide, "minimal monitored scope");
+                assert!(context.hidden_sessions().is_some(), "minimal monitored scope");
                 let mut observed = ShowRows { reader: &mut reader, native: vec![] };
                 let rows =
                     replication::read(&mut observed, context.connection.flavor, &context.connection.version).await;

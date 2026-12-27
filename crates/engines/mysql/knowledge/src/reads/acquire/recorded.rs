@@ -35,7 +35,7 @@ pub async fn changes(
     let schema_since = || vec![Value::from(database), Value::from(since_utc.as_str())];
     let version = read_version(&query(conn, VERSION_SQL).await?)?;
     let flavor = Flavor::of_version(&version);
-    let grants = Grants::read(conn, database).await;
+    let grants = Grants::read(conn, database).await?;
     let hidden = |source: &Source| {
         let rows = HiddenRows::of(source.needs, flavor.platforms(), |right| grants.held(right));
         rows.map(|rows| rows.message(source))

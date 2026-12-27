@@ -8,16 +8,17 @@ use crate::{
     reads::{
         acquire::{deadlocks, native_plan},
         native::{self, metadata, metadata::Metadata},
-        session::QueryRead,
+        session::{QueryRead, SESSION_SETUP_QUERIES},
     },
 };
 use culprit_model::{Profile, Result, parse_utc_instant, plan::digest};
 use culprit_protocol::{CollectionBudget, CollectionStop, DeadlockEvent, EventHistoryDescription, history_bounds};
 
 const MAX_DEADLOCK_ROWS: u32 = 16;
-// Seven owned setup phases, five metadata phases at each bound (observe before/after + verify),
-// plus SHOW ENGINE INNODB STATUS and the conversion of its time.
-const MAX_DEADLOCK_QUERIES: u32 = 25;
+// The setup, which server it is before and after the read and once more at the end, SHOW ENGINE INNODB STATUS, and the
+// conversion of its time.
+const MAX_DEADLOCK_QUERIES: u32 =
+    SESSION_SETUP_QUERIES + metadata::IDENTITY_QUERIES + 2 * metadata::CLOSING_IDENTITY_QUERIES + 3;
 const MAX_PAGE_BYTES: u32 = 512 * 1024;
 const MAX_TOTAL_BYTES: u32 = 4 * 1024 * 1024;
 
@@ -102,7 +103,7 @@ impl DatabaseQuery for DeadlockHistory {
         _budget: &CollectionBudget,
     ) -> Result<(FrozenCapture, Self::Context)> {
         host.check_profile()?;
-        let meta = metadata::read(reader, host.target()).await?;
+        let meta = metadata::read(reader, host.target(), None).await?;
         if host.profile().is_some() {
             super::settings_profile::verify_metadata(&meta, approved(), host.profile())?;
         }
@@ -119,7 +120,7 @@ impl DatabaseQuery for DeadlockHistory {
         } else {
             vec![]
         };
-        let after = metadata::read(reader, host.target()).await?;
+        let after = metadata::read(reader, host.target(), Some(&meta)).await?;
         if !meta.same_source(&after) {
             return Err(CollectionStop::SourceChanged.error());
         }
@@ -144,7 +145,7 @@ impl DatabaseQuery for DeadlockHistory {
         before: &Self::Context,
     ) -> Result<bool> {
         host.check_profile()?;
-        let after = metadata::read(reader, host.target()).await?;
+        let after = metadata::read(reader, host.target(), Some(before)).await?;
         if host.profile().is_some() {
             super::settings_profile::verify_metadata(&after, approved(), host.profile())?;
         }

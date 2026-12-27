@@ -2,6 +2,7 @@
 use super::{instance, integer, invalid, metadata, one, text};
 use crate::reads::session::Value;
 use crate::{
+    grants::Grants,
     jobs::{
         self, MysqlEventCatalogLayout, MysqlEventSchedulerSetting, MysqlEventsMetadata,
         SOURCE as MYSQL_SCHEDULED_EVENTS_SOURCE,
@@ -14,7 +15,8 @@ use crate::{
     reads::{Flavor, session::Target},
 };
 use culprit_model::{
-    Error, ErrorCode, ObservationBounds, Result, SourceFailure, StateSourceCoverage, time::canonical_time,
+    Error, ErrorCode, ObservationBounds, Result, SourceFailure, StateSourceCoverage, coverage::HiddenRows,
+    time::canonical_time,
 };
 use culprit_protocol::{CollectionBudget, CollectionStop, NativeReadContext, SourcePartition};
 use std::collections::BTreeSet;
@@ -23,17 +25,18 @@ use std::collections::BTreeSet;
 struct Configuration {
     scheduler: Option<MysqlEventSchedulerSetting>,
     time_zone: Option<String>,
-    event_visibility: bool,
 }
 
 pub struct Context {
     connection: metadata::ConnectionContext,
     identity: instance::Identity,
     configuration: Configuration,
+    grants: Grants,
     observed_at: String,
 }
 impl Context {
-    pub async fn read<R: QueryRead>(reader: &mut R, target: Target<'_>) -> Result<Self> {
+    /// `before` is the first answer of the same read, see [`metadata::read`].
+    pub async fn read<R: QueryRead>(reader: &mut R, target: Target<'_>, before: Option<&Self>) -> Result<Self> {
         let connection = metadata::connection_context(reader, target).await?;
         if connection.connection_id == 0 {
             return Err(CollectionStop::SourceUnavailable.error());
@@ -41,25 +44,24 @@ impl Context {
         if !supported(connection.flavor, &connection.version) {
             return Err(unsupported());
         }
-        let grantee = metadata::grantee(&connection.login)?;
-        let query = jobs::configuration_query(connection.flavor);
-        let row = one(
-            reader,
-            &query,
-            vec![Value::from(grantee.clone()), Value::from(grantee), Value::from(connection.database_name.clone())],
-        )
-        .await?;
+        let row = one(reader, &jobs::configuration_query(connection.flavor), vec![]).await?;
         let configuration = Configuration {
             scheduler: scheduler(&row, "event_scheduler")?,
             time_zone: row.native_text("session_time_zone")?,
-            event_visibility: super::flag(&row, "event_visibility")?,
         };
         let identity = instance::Platform::from_connection(&connection).identify(reader, &row).await?;
         let observed_at = canonical_time(&text(&row, "observed_at")?)?;
         if ObservationBounds::new(&connection.at, &observed_at).is_none() {
             return Err(CollectionStop::SourceChanged.error());
         }
-        Ok(Self { connection, identity, configuration, observed_at })
+        let grants = match before.filter(|before| before.connection.connection_id == connection.connection_id) {
+            Some(before) => before.grants.clone(),
+            None => Grants::read(reader, &connection.database_name).await?,
+        };
+        Ok(Self { connection, identity, configuration, grants, observed_at })
+    }
+    fn hidden_events(&self) -> Option<HiddenRows> {
+        HiddenRows::of(EVENTS, self.connection.flavor.platforms(), |right| self.grants.held(right))
     }
     fn same_source(&self, after: &Self) -> bool {
         self.connection.same_source(&after.connection)
@@ -105,11 +107,12 @@ pub async fn capture<R: QueryRead>(reader: &mut R, target: Target<'_>, budget: &
     if limit == 0 {
         return Err(CollectionStop::RowLimit.error());
     }
-    let before = Context::read(reader, target).await?;
+    let before = Context::read(reader, target, None).await?;
+    let hidden = before.hidden_events();
     let mut metadata = MysqlEventsMetadata {
         scheduler_setting: before.configuration.scheduler,
         scheduler_observed_at: before.observed_at.clone(),
-        database_event_visibility: before.configuration.event_visibility,
+        database_event_visibility: hidden.is_none(),
         session_time_zone: before.configuration.time_zone.clone(),
         database_writable: !before.connection.read_only,
         layout: MysqlEventCatalogLayout::Available,
@@ -167,8 +170,9 @@ pub async fn capture<R: QueryRead>(reader: &mut R, target: Target<'_>, budget: &
                 let mut coverage = StateSourceCoverage::observed(
                     MYSQL_SCHEDULED_EVENTS_SOURCE.into(),
                     events.len().min(limit) as u32,
-                    !truncated && metadata.database_event_visibility && events.iter().all(|event| event.understood()),
-                );
+                    !truncated && events.iter().all(|event| event.understood()),
+                )
+                .without_hidden(hidden);
                 if truncated {
                     coverage.stopped = Some(CollectionStop::RowLimit)
                 }
@@ -189,7 +193,7 @@ pub async fn capture<R: QueryRead>(reader: &mut R, target: Target<'_>, budget: &
             unavailable(error)?
         }
     };
-    let after = Context::read(reader, target).await?;
+    let after = Context::read(reader, target, Some(&before)).await?;
     let context = before.completed(&after)?;
     let bounds = ObservationBounds::new(&context.observed_from, &context.observed_until).ok_or_else(invalid)?;
     if data_clocks.iter().any(|at| !bounds.contains(at))
