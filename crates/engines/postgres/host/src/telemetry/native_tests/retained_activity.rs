@@ -102,6 +102,13 @@ pub(super) async fn original(specification: &ConnectionSpec, pid: i32, cancellat
     };
     assert!(focus.matches_parent(source, row, &captured.reference(index)));
     assert!(matches!(focus.partition, SourcePartition::InstanceLocal { member: Some(_), epoch: Some(_) }));
-    assert_eq!(captured.manifest.source_queries, 6, "one setup plus original database/member bounds and Activity");
+    // The fixture holds its locks until the poll ends. A long wait can trigger one
+    // extra read for the blockers, even when both clients have the same login.
+    let named_blocker = captured.records.iter().any(|record| {
+        matches!(&record.record, TelemetryRecord::Activity(point)
+            if point.wait.as_ref().is_some_and(|wait| !wait.owners.is_empty()))
+    });
+    let poll_queries = 1 + 2 * 2 + 1; // setup, two checks each of database and member, and the activity frame
+    assert_eq!(captured.manifest.source_queries, poll_queries + u32::from(named_blocker));
     Original { focus, capture: captured }
 }
