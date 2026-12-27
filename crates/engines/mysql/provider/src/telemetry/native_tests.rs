@@ -260,7 +260,8 @@ async fn routine_namespaces_and_index_visibility_are_shared_with_scans() {
         _ => None,
     };
     if let Some(hidden) = hidden {
-        // A table of its own. Others read `smoke_rows` for seconds, and an index of it would have to wait for them.
+        // A table of its own. If a test before this one failed, its statement can still read `smoke_rows`, and an index of
+        // that table would have to wait for it.
         for sql in [
             "DROP TABLE IF EXISTS culprit_visibility_rows".to_owned(),
             "CREATE TABLE culprit_visibility_rows(value INT)".to_owned(),
