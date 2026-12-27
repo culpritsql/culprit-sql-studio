@@ -340,7 +340,10 @@ async fn a_stopped_read_costs_only_its_own_answer_and_is_never_repeated() {
                     assert!(!workload.counter_set.unwrap().complete, "{case}");
                     assert!(stopped(DocdbRead::CounterEpochs.source()), "{case}");
                     let why = culprit_model::message!("provider.yugabyte.coverage.epochs_incomplete");
-                    assert!(coverage.finish().2.iter().any(|note| note.message.source() == Some(&why)), "{case}");
+                    let changed = culprit_model::message!("provider.yugabyte.coverage.contributors_changed");
+                    let notes = coverage.finish().2;
+                    assert!(notes.iter().any(|note| note.message.source() == Some(&why)), "{case}");
+                    assert!(!notes.iter().any(|note| note.message.source() == Some(&changed)), "{case}");
                     assert!(reader.replies.is_empty(), "{case}");
                 } else {
                     assert!(result.is_none(), "{case}");

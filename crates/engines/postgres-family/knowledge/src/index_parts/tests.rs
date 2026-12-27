@@ -185,6 +185,7 @@ fn wait_for_a_leaf_build_but_attach_an_existing_partitioned_index() {
 #[test]
 fn a_constraint_an_unnoticed_attachment_and_a_foreign_table_need_different_advice() {
     let mut index = definition(vec![part("events_1", PartitionKind::Table, of_the_index())]);
+    assert!(words(&index).contains("Create the index there and attach it"));
     index.missing_parts.as_mut().unwrap().of_a_constraint = true;
     assert!(words(&index).contains("index of a constraint"));
     assert!(advice(&index).into_fix().sql.is_none());

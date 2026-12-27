@@ -27,7 +27,7 @@ use culprit_model::{
 use culprit_protocol::{
     CollectionBudget, CollectionStop, CollectionTarget, SnapshotScope, SourcePartition,
     query_definitions::seen::{SeenStatement, SeenStatements},
-    text_query::{ArrayParameter, Row},
+    text_query::{ArrayParameter, NoticeRead, Row},
 };
 use std::{
     cell::Cell,
@@ -440,6 +440,8 @@ async fn a_poll_that_was_cut_off_knows_how_many_run_something_unless_the_node_wa
         let polled = polled.frame.snapshot;
         assert_eq!((polled.cut_off(), polled.counted.running), (Some((1, 700)), running));
         assert_eq!(polled.can_show_absence(), running.is_some());
+        // A warning adds to the session total. A decrease also looks like a changed count to the poller.
+        assert_eq!(reader.notices(), u64::from(warns_with.is_some()));
     }
 }
 
