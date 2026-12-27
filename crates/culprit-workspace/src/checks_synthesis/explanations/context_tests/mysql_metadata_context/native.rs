@@ -115,9 +115,9 @@ async fn prove(fixture: &mut BlockingFixture) -> Result<()> {
     eprintln!("owned metadata context phase: source-free canonical reopening and builtin Gold");
     let input = reopen(&captures, [&basis, &selected, &ended], &cancellation).await?;
     let positive = Box::pin(gold(&input, &episode, &focus, &answer, 993001)).await?;
-    verify_gold(&positive, &selected, &answer, true)?;
+    verify_gold(fixture, &positive, &selected, &answer, true)?;
     let negative = Box::pin(gold(&input, &episode, &focus, &ended_answer, 993002)).await?;
-    verify_gold(&negative, &ended, &ended_answer, false)?;
+    verify_gold(fixture, &negative, &ended, &ended_answer, false)?;
     for original in [&basis, &selected, &ended] {
         Box::pin(captures.verify_retained(original)).await?;
     }
@@ -330,6 +330,7 @@ async fn gold(
     .analyze_originals(&originals, input.recorded_at(), input.display(), vec![])
 }
 fn verify_gold(
+    fixture: &BlockingFixture,
     output: &DerivedDiagnosis,
     selected: &Captured,
     answer: &MetadataLockContextAnswer,
@@ -339,7 +340,17 @@ fn verify_gold(
     let [incident] = output.incidents.as_slice() else { panic!("one incident: {:?}", output.incidents) };
     assert!(incident.blames_no_statement(), "{:?}", incident.taking_part());
     assert!(!incident.with(Role::Affected).is_empty(), "{:?}", incident.taking_part());
-    assert_eq!(incident.case.status, DerivedAttributionStatus::Unestablished);
+    // The poll already names who has the lock. That stays, also if the wait is over before anybody asks for more. The
+    // session does nothing any more, so nobody knows which of its statements took the lock.
+    assert_eq!(incident.case.status, DerivedAttributionStatus::ActorOnly, "{:?}", incident.taking_part());
+    let [victim, waiter, holder] = [fixture.metadata_victim_id(), fixture.waiter_id, fixture.holder_id]
+        .map(|session| incident.session(&session.to_string()));
+    assert!(victim.is(Role::Affected), "{victim:?}");
+    assert!(
+        waiter.is(Role::IntermediateBlocker) && !waiter.is(Role::HeadBlocker),
+        "it only stands in line: {waiter:?}"
+    );
+    assert!(holder.is(Role::HeadBlocker), "it has the lock: {holder:?}");
     assert_ne!(incident.entry.lifecycle, DiagnosticLifecycle::Resolved);
     if positive {
         assert!(incident.with(Role::Context).len() >= 2, "{:?}", incident.taking_part());
@@ -370,7 +381,12 @@ fn verify_gold(
             assert!(user.is_some() && is_selected(entry), "its login, from this read: {entry:?}");
         }
     } else {
-        assert!(incident.others().is_empty(), "nobody else is known: {:?}", incident.taking_part());
+        assert_eq!(incident.others().len(), 2, "nobody else is known: {:?}", incident.taking_part());
+        let rests_on_it = |entry: &DerivedParticipant| {
+            entry.receipts().any(|reference| reference.capture == selected.manifest.capture)
+        };
+        let named = &incident.taking_part().entries;
+        assert!(!named.iter().any(rests_on_it), "the read after the end saw nobody: {named:?}");
     }
     let why = culprit_model::t!("view.metadata_queue.issue.pending_native");
     let reasons = &incident.entry.reasons;
