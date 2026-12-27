@@ -62,6 +62,7 @@
   "collection.unread_query_memory": "The server didn't show in which queue each request had memory for its queries.",
   "collection.unread_texts": "Some statements are still without their SQL, because it wasn't read.",
   "collection.unread_transactions": "The server didn't show which transactions the sessions have open, since when, and how much log they have written.",
+  "collection.unread_use": "The server didn't show how often the indexes are used, so nobody knows which ones are unused.",
   "common.bytes.b": "{n} B",
   "common.bytes.gb": "{n} GB",
   "common.bytes.kb": "{n} KB",

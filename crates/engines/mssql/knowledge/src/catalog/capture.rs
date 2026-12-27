@@ -85,6 +85,11 @@ pub enum CatalogRow {
     Partition(Box<partitions::MssqlPartitionBoundary>),
 }
 impl CatalogRow {
+    /// An empty list has no counters to report. Only a retained index can carry this omission.
+    pub(crate) fn usage_withheld(&self) -> bool {
+        matches!(self, Self::Index(index) if index.usage == indexes::MssqlIndexUsage::NotCollected)
+    }
+
     pub fn complete_scope(&self) -> bool {
         match self {
             Self::Table(v) => {

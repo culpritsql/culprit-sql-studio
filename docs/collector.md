@@ -1405,6 +1405,9 @@ or connection-retirement work is reported separately from a successful source le
 work, not proof of zero impact or measured production CPU, I/O or memory cost.
 
 On SQL Server and Azure SQL Database, Standard enrolls the applicable guarded baselines by default.
+Before a scheduled index inventory, the collector asks once whether it can read usage for that database.
+A permission denial leaves index definitions and sizes available. Coverage names the missing right and
+the collector leaves usage unknown. A timeout or cancellation stops the read.
 Run `culprit collect service validate` with the intended configuration to inspect the effective jobs and gaps.
 Check live coverage after activation. For example, Azure SQL deadlock polling needs an administrator to
 provision the [database event session](providers/mssql.md#azure-sql-deadlock-events) before it can read graphs.

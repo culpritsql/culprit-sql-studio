@@ -38,9 +38,7 @@ pub(super) fn replies(read: CatalogRead, edition: i64, before: NativeRow, after:
         replies.push(Ok(vec![native::clock(FROM)]));
     }
     replies.push(Ok(vec![instance_pressure()]));
-    if read == CatalogRead::IndexOperations {
-        replies.push(Ok(vec![native::index_operation_layout()]));
-    }
+    replies.extend(native::catalog_layout(read).map(Ok));
     replies.extend((0..native::statements(read)).map(|_| Ok(vec![instance_pressure()])));
     replies.extend(native_owner(edition, after));
     if read != CatalogRead::IndexOperations {
@@ -92,7 +90,8 @@ async fn completes(read: CatalogRead, edition: i64, writable: bool) {
     ));
     let statements = native::statements(read);
     assert_eq!(trace.stream_count(), statements);
-    assert!(source.query_count() + SESSION_SETUP_QUERIES <= 11 + 2 * statements);
+    let index_access_probe = u32::from(read == CatalogRead::Indexes);
+    assert!(source.query_count() + SESSION_SETUP_QUERIES <= 11 + index_access_probe + 2 * statements);
     assert_eq!(source.close().await, SourceShutdown::Quiescent);
     assert_eq!(trace.close_count(), 1);
 }

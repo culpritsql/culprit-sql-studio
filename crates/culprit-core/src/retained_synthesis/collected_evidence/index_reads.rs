@@ -10,10 +10,10 @@ use crate::{
 use culprit_checks::ledger::{self, SavedIndex};
 use culprit_evidence::original_projection::catalog::provenance::CatalogProvenance;
 use culprit_model::{
-    Capability, MissingCapability, SourceId, SourceOutcome, SourceState,
+    Capability, MissingCapability, SourceId, SourceOutcome, SourceState, StateSourceCoverage,
     coverage::{OtherMember, OtherMembers},
     finding::CatalogObjectRef,
-    i18n::MessageValue,
+    i18n::{Message, MessageValue},
     ledger::{EarlierPages, HourPage},
     message,
 };
@@ -27,6 +27,11 @@ pub fn other_members(source: &CollectionDescription) -> Option<&OtherMembers> {
     source.observation.snapshot()?.sources.iter().find_map(|read| read.other_members.as_ref())
 }
 
+/// Why the server showed the indexes without how often they were used.
+fn unread_use(source: &CollectionDescription) -> Option<Message> {
+    source.observation.snapshot()?.sources.iter().find_map(StateSourceCoverage::unread_use_message)
+}
+
 /// `rows` says from which row of the capture each index came. Returns the page for the next capture.
 pub(super) fn count_unread(
     original: &NativeProjection<'_>,
@@ -34,6 +39,10 @@ pub(super) fn count_unread(
     earlier: Option<&EarlierPages>,
     snapshot: &mut Snapshot,
 ) -> Result<Option<HourPage>> {
+    if let Some(reason) = unread_use(original.source()) {
+        snapshot.server.lose(MissingCapability::new(Capability::IndexUsage, reason));
+        return Ok(None);
+    }
     // A login without the right to see the counters gets the indexes without them.
     let has_reads = snapshot.indexes.is_empty() || snapshot.indexes.iter().any(|index| index.reads.is_some());
     let Some(reads) = captures_of(&snapshot.server.engine).index_reads().filter(|_| has_reads) else {

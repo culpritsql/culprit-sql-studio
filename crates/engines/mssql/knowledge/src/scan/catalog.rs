@@ -1,6 +1,6 @@
 //! One bounded SQL Server catalog scan and the visibility that qualifies its evidence.
 use super::coverage::index_usage_unreadable;
-use crate::catalog::reads::indexes::IndexRead;
+use crate::catalog::reads::indexes::{IndexRead, IndexState};
 use crate::{
     catalog::{
         indexes::MssqlIndexedViewCatalog,
@@ -37,14 +37,15 @@ async fn collect_indexes(
     probe: &Probe,
     outcome: &mut Coverage,
 ) -> Option<IndexRead> {
-    let result = reads::indexes::application(client, probe.can_read_dmvs()).await;
+    let state = if probe.can_read_dmvs() { IndexState::Use } else { IndexState::CatalogSize };
+    let result = reads::indexes::application(client, state).await;
     let mut read = sources::read(outcome, &sources::INDEXES, result, || probe.grant_hint())?;
     outcome.completed(&sources::INDEXES, read.retained_index_rows);
     outcome.unread_counts(&sources::INDEXES, &read.unread_counts);
     if !read.parent_prefix_complete {
         outcome.partial(&sources::INDEXES, culprit_model::message!("provider.mssql.indexed_views.parent_prefix"));
     }
-    if read.with_usage {
+    if read.state == IndexState::Use {
         date_index_usage(&mut read, outcome);
         outcome.delivered(Capability::IndexUsage);
     } else {

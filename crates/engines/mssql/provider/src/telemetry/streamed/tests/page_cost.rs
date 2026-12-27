@@ -87,7 +87,10 @@ END;"#
         approval: None,
     };
     let tables = crate::tables::Layout::new(true);
-    let indexes = crate::indexes::Layout { with_dmvs: true, expression_limit: MAX_CATALOG_EXPRESSION_BYTES };
+    let indexes = crate::indexes::Layout {
+        state: crate::indexes::IndexState::Use,
+        expression_limit: MAX_CATALOG_EXPRESSION_BYTES,
+    };
     let indexes = (indexes, culprit_mssql_knowledge::test_support::engine());
     let about = |read, window| match read {
         CatalogRead::Tables => Tables.query(&tables, window),

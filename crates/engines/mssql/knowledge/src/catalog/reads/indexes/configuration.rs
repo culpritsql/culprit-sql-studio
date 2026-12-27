@@ -271,7 +271,7 @@ mod tests {
     #[test]
     fn every_configuration_field_is_checked_and_bound_in_the_catalog_statement() {
         let query = super::super::select_sql(&super::super::Layout {
-            with_dmvs: true,
+            state: crate::catalog::sql::IndexState::Use,
             expression_limit: culprit_model::catalog::MAX_CATALOG_EXPRESSION_BYTES,
         });
         for field in OPTIONS.into_iter().chain(COMPRESSION) {

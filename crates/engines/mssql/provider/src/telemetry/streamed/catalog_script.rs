@@ -29,8 +29,15 @@ pub fn row(read: CatalogRead) -> NativeRow {
 pub fn without_full_text(availability: i64) -> NativeRow {
     culprit_mssql_knowledge::catalog::reads::tables::fixture::without_full_text(availability)
 }
-pub fn index_operation_layout() -> NativeRow {
-    culprit_mssql_knowledge::catalog::reads::index_operations::fixture::layout_row(true, &[])
+/// The one extra statement before reading an index list or its operational counters.
+pub fn catalog_layout(read: CatalogRead) -> Option<Vec<NativeRow>> {
+    match read {
+        CatalogRead::Indexes => Some(Vec::new()),
+        CatalogRead::IndexOperations => {
+            Some(vec![culprit_mssql_knowledge::catalog::reads::index_operations::fixture::layout_row(true, &[])])
+        }
+        _ => None,
+    }
 }
 pub fn clock(at: &str) -> NativeRow {
     fixture_stream::clock(at)

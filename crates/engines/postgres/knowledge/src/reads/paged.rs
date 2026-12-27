@@ -472,6 +472,7 @@ impl PageObservation {
                                 unread_counts: Vec::new(),
                                 part: part.clone(),
                                 unread_texts: None,
+                                unread_use: None,
                                 other_members: None,
                                 unproven_right: None,
                             },
@@ -490,6 +491,7 @@ impl PageObservation {
                         unread_counts: Vec::new(),
                         part: part.clone(),
                         unread_texts: self.unread_texts.clone(),
+                        unread_use: None,
                         other_members: None,
                         unproven_right: None,
                     }

@@ -43,6 +43,8 @@ pub enum SnapshotScope {
         part: Option<SourcePart>,
         /// Set when nobody could say the SQL of its statements. The rows are complete without it.
         unread_texts: Option<UnreadAnswer>,
+        /// Set when the server doesn't show how often it used the indexes in the rows. They are complete without that.
+        unread_use: Option<UnreadAnswer>,
         /// Set when each member of the cluster keeps the counts of these rows for itself.
         other_members: Option<OtherMembers>,
         /// Set when the server may have left out rows, and nobody knows whether the login has the right to see them all.
@@ -65,6 +67,7 @@ impl SnapshotScope {
             unread_counts: Vec::new(),
             part: None,
             unread_texts: None,
+            unread_use: None,
             other_members: None,
             unproven_right: None,
         }

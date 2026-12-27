@@ -15,7 +15,7 @@ impl CatalogRecipe for Indexes {
     async fn layout<R: SqlServerSession>(&self, reader: &mut R, budget: &CollectionBudget) -> Result<Self::Layout> {
         Ok((
             indexes::Layout {
-                with_dmvs: true,
+                state: indexes::shown_state(reader).await?,
                 expression_limit: MAX_CATALOG_EXPRESSION_BYTES.min(budget.max_sql_bytes as usize),
             },
             reader.engine(),

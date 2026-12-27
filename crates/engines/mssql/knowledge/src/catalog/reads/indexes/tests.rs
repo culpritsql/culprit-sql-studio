@@ -8,8 +8,8 @@ use culprit_model::catalog::MAX_CATALOG_EXPRESSION_BYTES;
 use culprit_mssql_portable::reports::catalog::{MssqlIndexParentKind, MssqlIndexUsage};
 use culprit_protocol::CollectionStop;
 
-fn layout(with_dmvs: bool) -> Layout {
-    Layout { with_dmvs, expression_limit: MAX_CATALOG_EXPRESSION_BYTES }
+fn layout(state: IndexState) -> Layout {
+    Layout { state, expression_limit: MAX_CATALOG_EXPRESSION_BYTES }
 }
 fn cold() -> NativeRow {
     replace(
@@ -31,7 +31,7 @@ fn cold() -> NativeRow {
 }
 #[tokio::test]
 async fn shared_index_projection_keeps_column_names_order_exact_counts_and_redacted_filters() {
-    let raw = decode(&row(), &layout(true)).unwrap();
+    let raw = decode(&row(), &layout(IndexState::Use)).unwrap();
     let MssqlIndexUsage::Observed(usage) = &raw.snapshot.usage else { panic!("usage") };
     assert_eq!(usage.user_seeks, Some(Counter::new(9_007_199_254_740_993)));
     assert_eq!(usage.reset, culprit_model::ResetMarker::At("2026-11-10T05:00:10Z".into()));
@@ -43,26 +43,26 @@ async fn shared_index_projection_keeps_column_names_order_exact_counts_and_redac
     assert_eq!(app.filter.as_deref(), Some("([owner]=N'private-owner')"));
     assert_eq!(app.writes, Some(3.0));
     let mut reader = FakeRead::new(vec![Ok(vec![row()])]);
-    assert!(application(&mut reader, true).await.unwrap().with_usage);
+    assert_eq!(application(&mut reader, IndexState::Use).await.unwrap().state, IndexState::Use);
     assert!(reader.calls[0].sql.contains("FOR JSON PATH"));
 }
 #[test]
 fn absent_native_row_unsupported_usage_and_a_measured_zero_remain_distinct() {
-    let absent = decode(&cold(), &layout(true)).unwrap();
+    let absent = decode(&cold(), &layout(IndexState::Use)).unwrap();
     let MssqlIndexUsage::Observed(usage) = &absent.snapshot.usage else { panic!("observation") };
     assert!(!usage.row_present && usage.user_seeks.is_none());
     assert_eq!(usage.reset, culprit_model::ResetMarker::Unknown, "an index without a row dates nothing");
     assert_eq!(absent.project().unwrap().row.reads, Some(0.0));
-    let not_requested = decode(&cold(), &layout(false)).unwrap();
+    let not_requested = decode(&cold(), &layout(IndexState::CatalogSize)).unwrap();
     assert_eq!(not_requested.snapshot.usage, MssqlIndexUsage::NotCollected);
     assert!(not_requested.project().unwrap().row.reads.is_none());
     for change in [("type", Val::Int(4)), ("parent_memory_optimized", Val::Int(1))] {
-        let unsupported = decode(&replace(&cold(), &[change]), &layout(true)).unwrap();
+        let unsupported = decode(&replace(&cold(), &[change]), &layout(IndexState::Use)).unwrap();
         assert_eq!(unsupported.snapshot.usage, MssqlIndexUsage::NotApplicable);
         assert!(unsupported.project().unwrap().row.reads.is_none());
     }
     let measured = replace(&row(), &[("user_seeks", Val::Int(0))]);
-    let measured = decode(&measured, &layout(true)).unwrap();
+    let measured = decode(&measured, &layout(IndexState::Use)).unwrap();
     let MssqlIndexUsage::Observed(usage) = &measured.snapshot.usage else { panic!("observation") };
     assert!(usage.row_present);
     assert_eq!(usage.user_seeks, Some(Counter::new(0)));
@@ -76,19 +76,20 @@ fn malformed_flags_counters_columns_and_unreadable_filters_never_become_defaults
         ("index_columns", Val::Text("null".into())),
         ("last_user_seek", Val::Text("2026-11-10T07:00:00Z".into())),
     ] {
-        assert!(decode(&replace(&row(), &[change]), &layout(true)).is_err());
+        assert!(decode(&replace(&row(), &[change]), &layout(IndexState::Use)).is_err());
     }
-    let unknown = decode(&replace(&row(), &[("user_seeks", Val::Null)]), &layout(true)).unwrap();
+    let unknown = decode(&replace(&row(), &[("user_seeks", Val::Null)]), &layout(IndexState::Use)).unwrap();
     assert_eq!(unknown.project().unwrap().row.reads, None, "a missing count isn't 0 reads");
     let restricted =
-        decode(&replace(&row(), &[("filter_bytes", Val::Null), ("filter_value", Val::Null)]), &layout(true)).unwrap();
+        decode(&replace(&row(), &[("filter_bytes", Val::Null), ("filter_value", Val::Null)]), &layout(IndexState::Use))
+            .unwrap();
     assert_eq!(restricted.project().unwrap_err().code, culprit_model::ErrorCode::PermissionDenied);
 }
 #[tokio::test]
 async fn an_index_without_one_usage_counter_keeps_the_others_and_is_never_called_unused() {
     let index = |id, seeks| replace(&row(), &[("index_id", Val::Int(id)), ("user_seeks", Val::Int(seeks))]);
     let mut reader = FakeRead::new(vec![Ok(vec![index(2, 0), index(3, -1), index(4, 7)])]);
-    let read = application(&mut reader, true).await.unwrap();
+    let read = application(&mut reader, IndexState::Use).await.unwrap();
     let reads = read.table_indexes.iter().map(|index| index.row.reads.is_some()).collect::<Vec<_>>();
     assert_eq!(reads, [true, false, true], "an unknown count of seeks isn't 0 reads");
     assert!(read.table_indexes.iter().all(|index| index.row.writes == Some(3.0)));
@@ -96,17 +97,40 @@ async fn an_index_without_one_usage_counter_keeps_the_others_and_is_never_called
     assert_eq!((gap.column.as_str(), gap.rows, gap.rows_left_out), ("user_seeks", 1, false));
 }
 #[tokio::test]
-async fn only_a_completed_permission_refusal_allows_catalog_fallback() {
-    let denied = culprit_model::Error::new(culprit_model::ErrorCode::PermissionDenied, "fixture");
-    let mut reader = FakeRead::new(vec![Err(ReadError::Source(denied)), Ok(vec![cold()])]);
-    let read = application(&mut reader, true).await.unwrap();
-    assert!(!read.with_usage && read.table_indexes[0].row.reads.is_none());
-    assert_eq!(reader.calls.len(), 2);
+async fn an_index_keeps_everything_that_the_server_does_not_refuse() {
+    let denied = || Err(ReadError::Source(culprit_model::Error::new(ErrorCode::PermissionDenied, "fixture")));
+    let columnstore = |sql: &str| sql.contains("i.type NOT IN (5,6)");
+    let (usage, sizes) = ("sys.dm_db_index_usage_stats", "sys.dm_db_partition_stats");
+    // A login with rights on its database only: the server keeps to itself how often an index was used.
+    let mut reader = FakeRead::new(vec![denied(), Ok(vec![cold()])]);
+    let read = application(&mut reader, IndexState::Use).await.unwrap();
+    assert_eq!(read.state, IndexState::Size);
+    assert!(read.table_indexes[0].row.reads.is_none());
+    let [first, second] = &reader.calls[..] else { panic!("{}", reader.calls.len()) };
+    assert!(first.sql.contains(usage) && first.sql.contains(sizes));
+    assert!(!second.sql.contains(usage) && second.sql.contains(sizes) && !columnstore(&second.sql));
+    // One without any of them still sees the catalog.
+    let mut reader = FakeRead::new(vec![denied(), denied(), Ok(vec![cold()])]);
+    assert_eq!(application(&mut reader, IndexState::Use).await.unwrap().state, IndexState::CatalogSize);
+    let last = &reader.calls[2].sql;
+    assert!(!last.contains(usage) && !last.contains(sizes) && columnstore(last));
+    let mut reader = FakeRead::new(vec![denied()]);
+    let refused = application(&mut reader, IndexState::CatalogSize).await.err().unwrap();
+    assert_eq!((refused.code, reader.calls.len()), (ErrorCode::PermissionDenied, 1));
     for stop in [CollectionStop::TimedOut, CollectionStop::CancellationUnconfirmed, CollectionStop::RowLimit] {
         let mut reader = FakeRead::new(vec![Err(ReadError::Stopped(stop))]);
-        assert!(application(&mut reader, true).await.is_err());
+        assert!(application(&mut reader, IndexState::Use).await.is_err());
         assert_eq!(reader.calls.len(), 1);
     }
+}
+
+#[tokio::test]
+async fn a_capture_asks_what_the_server_shows_before_its_first_row() {
+    let denied = || ReadError::Source(culprit_model::Error::new(ErrorCode::PermissionDenied, "fixture"));
+    let shown = async |answer| shown_state(&mut FakeRead::new(vec![answer])).await;
+    assert_eq!(shown(Ok(vec![])).await.unwrap(), IndexState::Use, "the server just started and has counted nothing");
+    assert_eq!(shown(Err(denied())).await.unwrap(), IndexState::Size);
+    assert!(shown(Err(ReadError::Stopped(CollectionStop::TimedOut))).await.is_err(), "that says nothing about rights");
 }
 
 fn indexed_view_row() -> NativeRow {
@@ -126,7 +150,7 @@ fn indexed_view_row() -> NativeRow {
 #[tokio::test]
 async fn mixed_native_parent_rows_never_project_indexed_views_into_table_advice() {
     let mut reader = FakeRead::new(vec![Ok(vec![cold(), indexed_view_row()])]);
-    let read = application(&mut reader, true).await.unwrap();
+    let read = application(&mut reader, IndexState::Use).await.unwrap();
     assert_eq!(read.retained_index_rows, 2);
     assert!(read.parent_prefix_complete);
     assert_eq!(read.table_indexes.len(), 1);
@@ -135,7 +159,7 @@ async fn mixed_native_parent_rows_never_project_indexed_views_into_table_advice(
     assert_eq!(view.parent_kind, MssqlIndexParentKind::IndexedView);
     assert_eq!(view.parent_memory_optimized, None);
     assert_eq!(view.configuration.as_ref().unwrap().parent_kind, view.parent_kind);
-    assert!(decode(&indexed_view_row(), &layout(true)).unwrap().project().is_err());
+    assert!(decode(&indexed_view_row(), &layout(IndexState::Use)).unwrap().project().is_err());
     assert_eq!(reader.calls.len(), 1);
     let sql = &reader.calls[0].sql;
     assert!(sql.contains("JOIN sys.objects o ON o.object_id=i.object_id"));
@@ -153,9 +177,9 @@ fn native_parent_bit_kind_constraint_and_columnstore_mismatches_refuse_instead_o
         vec![("is_primary_key", Val::Int(1))],
         vec![("type", Val::Int(5))],
     ] {
-        assert!(decode(&replace(&indexed_view_row(), &changes), &layout(true)).is_err(), "{changes:?}");
+        assert!(decode(&replace(&indexed_view_row(), &changes), &layout(IndexState::Use)).is_err(), "{changes:?}");
     }
-    assert!(decode(&replace(&cold(), &[("parent_memory_optimized", Val::Null)]), &layout(true)).is_err());
+    assert!(decode(&replace(&cold(), &[("parent_memory_optimized", Val::Null)]), &layout(IndexState::Use)).is_err());
 }
 #[tokio::test]
 async fn a_combined_parent_limit_keeps_a_partial_prefix_but_checks_the_unretained_row() {
@@ -163,7 +187,7 @@ async fn a_combined_parent_limit_keeps_a_partial_prefix_but_checks_the_unretaine
         .map(|offset| replace(&cold(), &[("object_id", Val::Int(100 + offset as i64))]))
         .collect::<Vec<_>>();
     let mut reader = FakeRead::new(vec![Ok(rows.clone())]);
-    let read = application(&mut reader, false).await.unwrap();
+    let read = application(&mut reader, IndexState::CatalogSize).await.unwrap();
     assert_eq!(read.retained_index_rows, APPLICATION_INDEXES);
     assert_eq!(read.table_indexes.len(), APPLICATION_INDEXES);
     assert!(!read.parent_prefix_complete);
@@ -171,6 +195,6 @@ async fn a_combined_parent_limit_keeps_a_partial_prefix_but_checks_the_unretaine
     let mut invalid = rows;
     *invalid.last_mut().unwrap() = replace(&indexed_view_row(), &[("parent_native_type", Val::Null)]);
     let mut reader = FakeRead::new(vec![Ok(invalid)]);
-    assert!(application(&mut reader, false).await.is_err());
+    assert!(application(&mut reader, IndexState::CatalogSize).await.is_err());
     assert_eq!(reader.calls.len(), 1);
 }

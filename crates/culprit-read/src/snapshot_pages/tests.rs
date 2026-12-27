@@ -104,6 +104,7 @@ fn a_source_without_some_of_its_rows_is_partial_and_says_which_column_cost_them(
             unread_counts: vec![unread.clone()],
             part: None,
             unread_texts: None,
+            unread_use: None,
             other_members: None,
             unproven_right: None,
         };
@@ -127,6 +128,7 @@ fn a_source_whose_statements_have_no_sql_is_complete_and_says_why() {
         unread_counts: vec![],
         part: None,
         unread_texts: unread_texts.clone(),
+        unread_use: None,
         other_members: None,
         unproven_right: None,
     };
@@ -197,6 +199,7 @@ fn a_list_that_was_cut_doesnt_claim_to_be_whole_apart_from_its_gone_tables() {
             unread_counts: vec![],
             part: Some(SourcePart::Tables(ListedTables::Without { gone: vec!["orders".into()] })),
             unread_texts: None,
+            unread_use: None,
             other_members: None,
             unproven_right: None,
         };
@@ -301,6 +304,7 @@ fn of_the_sources_of_a_cut_statement_only_the_one_that_lost_a_row_surely_has_mor
         unread_counts: Vec::new(),
         part: Some(SourcePart::UnknownRest),
         unread_texts: None,
+        unread_use: None,
         other_members: None,
         unproven_right: None,
     });

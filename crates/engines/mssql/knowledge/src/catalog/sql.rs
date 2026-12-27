@@ -398,9 +398,34 @@ ORDER BY t.object_id OPTION(MAXDOP 1)
     )
 }
 
+/// What the server says about an index beside its definition.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum IndexState {
+    /// How often it was used since the server started, and its size.
+    Use,
+    /// Its size, for a login with rights on its database only. The use of an index wants a right on the whole server.
+    Size,
+    /// The size in the catalog, which a login without any of these rights sees too. A columnstore index has none there.
+    CatalogSize,
+}
+
+impl IndexState {
+    /// What to ask for after the server refused this.
+    pub(crate) fn after_a_refusal(self) -> Option<Self> {
+        match self {
+            Self::Use => Some(Self::Size),
+            Self::Size => Some(Self::CatalogSize),
+            Self::CatalogSize => None,
+        }
+    }
+}
+
+/// Whether the server shows this login how often an index was used. It refuses the whole statement otherwise.
+pub(crate) const INDEX_USE: &str = "SELECT TOP (1) /* culprit */ 1 AS is_shown FROM sys.dm_db_index_usage_stats WHERE database_id=DB_ID() OPTION(MAXDOP 1)";
+
 pub(crate) fn indexes(
     window: CatalogWindow,
-    with_dmvs: bool,
+    state: IndexState,
     expression_limit: usize,
     maximum_columns: usize,
     display_utc: impl Fn(&str) -> String,
@@ -410,15 +435,15 @@ pub(crate) fn indexes(
     // The server often takes a part for a few indexes, and then it would read all its tables again for each of them.
     let (parents, native_tables) =
         (window.objects("AND", "o.object_id"), window.objects("AND", "native_table.object_id"));
-    let relation = partition_storage(with_dmvs);
+    let relation = partition_storage(state != IndexState::CatalogSize);
     let page_bytes = PAGE_BYTES;
-    let measurable = if with_dmvs {
+    let measurable = if state != IndexState::CatalogSize {
         "(o.type='V' OR native_table.is_memory_optimized=0)"
     } else {
         "(o.type='V' OR native_table.is_memory_optimized=0) AND i.type NOT IN (5,6)"
     };
     let filter = expression_projection("i.filter_definition", "filter", expression_limit);
-    let usage_fields = if with_dmvs {
+    let usage_fields = if state == IndexState::Use {
         let display = display_utc(
             "(SELECT MAX(v) FROM (VALUES (us.last_user_seek),(us.last_user_scan),(us.last_user_lookup)) AS x(v))",
         );
@@ -433,7 +458,7 @@ pub(crate) fn indexes(
     } else {
         "CAST(NULL AS int) AS usage_row_present,CAST(NULL AS bigint) AS user_seeks,CAST(NULL AS bigint) AS user_scans,CAST(NULL AS bigint) AS user_lookups,CAST(NULL AS bigint) AS user_updates,CAST(NULL AS varchar(40)) AS last_user_seek,CAST(NULL AS varchar(40)) AS last_user_scan,CAST(NULL AS varchar(40)) AS last_user_lookup,CAST(NULL AS varchar(40)) AS last_user_update,CAST(NULL AS varchar(40)) AS display_last_read,CAST(NULL AS varchar(40)) AS counted_since".into()
     };
-    let usage_join = if with_dmvs {
+    let usage_join = if state == IndexState::Use {
         "LEFT MERGE JOIN sys.dm_db_index_usage_stats us ON us.database_id=DB_ID() AND us.object_id=i.object_id AND us.index_id=i.index_id".to_owned()
             + &window.objects("AND", "us.object_id")
     } else {

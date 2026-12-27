@@ -1,6 +1,6 @@
 //! What a catalog read says about itself when a page or the whole capture runs out of time.
 use super::*;
-use crate::telemetry::streamed::catalog_script::{index_operation_layout, row};
+use crate::telemetry::streamed::catalog_script::{catalog_layout, row};
 use culprit_model::{
     error::{ReadStep, StoppedRead, TimeLimit},
     plan::digest,
@@ -88,9 +88,7 @@ async fn stopped(
         Ok(vec![clock("2020-01-01T06:02:00Z")]),
         Ok(vec![pressure()]),
     ];
-    if read == CatalogRead::IndexOperations {
-        replies.push(Ok(vec![index_operation_layout()]));
-    }
+    replies.extend(catalog_layout(read).map(Ok));
     replies.extend(pages.iter().map(|_| Ok(vec![pressure()])));
     let (delays, rows): (VecDeque<_>, Vec<_>) = pages.into_iter().unzip();
     let page_sql = Arc::new(Mutex::new(Vec::new()));
@@ -145,8 +143,8 @@ async fn every_catalog_names_the_page_that_ran_out_of_time() {
         let statement = account.statement.as_ref().unwrap();
         assert_eq!(statement.template_id, digest(sent.last().unwrap().as_bytes()), "{read:?}");
         assert_eq!(statement.first_row_ms, None, "the server hadn't begun to answer");
-        // One more statement finds out which columns the counters have.
-        let described = if read == CatalogRead::IndexOperations { 500 } else { 400 };
+        // One statement chooses the columns or tests access to the usage counters.
+        let described = if catalog_layout(read).is_some() { 500 } else { 400 };
         assert_eq!(times(&account)[0], (ReadStep::Describe, described), "{read:?}");
         // The look at the load, the statement's second and the grace that a stop gets.
         let (step, took) = times(&account)[1];

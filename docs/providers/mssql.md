@@ -63,7 +63,7 @@ GRANT VIEW DEFINITION TO [culprit_reader];
 
 - **SQL Server 2017–2019**: Replace the `PERFORMANCE STATE` grants above with `GRANT VIEW SERVER STATE TO [culprit_reader];` in `master` and `GRANT VIEW DATABASE STATE TO [culprit_reader];` in the target database.
 - **Azure SQL Database**: Grant `VIEW DATABASE STATE` and `SHOWPLAN` inside the target user database. `VIEW DATABASE PERFORMANCE STATE` alone isn't enough for the collector's activity poll.
-- **Azure SQL elastic pools, Basic, S0 and S1**: These rights on the database are enough for the sessions, the requests, their locks, Query Store and the database's own counters. Workers, tasks, running plans and the plan cache belong to the whole server there, and Azure shows them only to the server role `##MS_ServerStateReader##`. Culprit works without that role: a read that needs it is refused, and the incident and the collector's log name the role.
+- **Azure SQL elastic pools, Basic, S0 and S1**: These rights on the database are enough for the sessions, the requests, their locks, Query Store and the database's own counters. The server role `##MS_ServerStateReader##` can also give the collector access to workers, tasks, running plans, the plan cache and [index usage](https://learn.microsoft.com/sql/relational-databases/system-dynamic-management-views/sys-dm-db-index-usage-stats-transact-sql). If Azure denies the usage read, Culprit keeps the index list and sizes, marks usage as unknown and names the missing role.
 - **Query Store (recommended)**: Enable Query Store with wait capture for time-windowed intervals, plan regression tracking and wait-category attribution:
 
 ```sql

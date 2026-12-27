@@ -112,10 +112,29 @@ fn a_part_limits_each_view_that_has_rows_about_all_tables() {
     ];
     for (read, views) in views {
         let statements = crate::safety::streams::catalog(read, &CollectionBudget::upper_limits());
-        let [_, between, these] = statements.as_slice() else { panic!("{read:?}: {}", statements.len()) };
-        for view in views {
-            assert!(between.contains(&format!(" {view} BETWEEN CONVERT(int,@P2)")), "{read:?}: {view}");
-            assert!(these.contains(&format!(" {view} IN(CONVERT(int,@P2)")), "{read:?}: {view}");
+        let assert_window = |between: &str, these: &str, fields: &[&str]| {
+            for field in fields {
+                assert!(between.contains(&format!(" {field} BETWEEN CONVERT(int,@P2)")), "{read:?}: {field}");
+                assert!(these.contains(&format!(" {field} IN(CONVERT(int,@P2)")), "{read:?}: {field}");
+            }
+        };
+        match (read, statements.as_slice()) {
+            (CatalogRead::Indexes, [_, between, use_denied, these, other_denied, probe]) => {
+                assert_window(between, these, views);
+                assert_window(
+                    use_denied,
+                    other_denied,
+                    &["object_id", "i.object_id", "o.object_id", "native_table.object_id"],
+                );
+                for limited in [use_denied, other_denied] {
+                    assert!(limited.contains("sys.dm_db_partition_stats"));
+                    assert!(!limited.contains("sys.dm_db_index_usage_stats"));
+                }
+                assert!(probe.contains("TOP (1)"));
+                assert!(probe.contains("WHERE database_id=DB_ID()"));
+            }
+            (_, [_, between, these]) => assert_window(between, these, views),
+            _ => panic!("{read:?}: {}", statements.len()),
         }
     }
 }

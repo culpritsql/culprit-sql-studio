@@ -2,7 +2,7 @@
 use crate::catalog::{
     capture::CatalogRead,
     reads::{capture::object_list::objects_sql, index_operations, indexes, partitions, statistics, tables, triggers},
-    sql::{self, CatalogWindow, ObjectSelection},
+    sql::{self, CatalogWindow, IndexState, ObjectSelection},
 };
 use crate::plan_cache::reads::{
     actual,
@@ -19,9 +19,9 @@ pub(crate) fn catalog(read: CatalogRead, budget: &CollectionBudget) -> Vec<Strin
     let limit = MAX_CATALOG_EXPRESSION_BYTES.min(budget.max_sql_bytes as usize);
     let about = |window| match read {
         CatalogRead::Tables => vec![tables::window_sql(&tables::Layout::new(true), window)],
-        CatalogRead::Indexes => {
-            vec![indexes::window_sql(&indexes::Layout { with_dmvs: true, expression_limit: limit }, window)]
-        }
+        CatalogRead::Indexes => [IndexState::Use, IndexState::Size]
+            .map(|state| indexes::window_sql(&indexes::Layout { state, expression_limit: limit }, window))
+            .to_vec(),
         CatalogRead::IndexOperations => {
             let mut statements = vec![index_operations::Layout::inventory_sql()];
             for layout in index_operations::Layout::declared_layouts() {
@@ -37,10 +37,14 @@ pub(crate) fn catalog(read: CatalogRead, budget: &CollectionBudget) -> Vec<Strin
         CatalogRead::Triggers => vec![triggers::select_sql(triggers::Selection::AllDml(window))],
         CatalogRead::Partitions => vec![partitions::select_sql(partitions::Selection::AllIndexes(window), limit)],
     };
-    match objects_sql(read) {
+    let mut statements: Vec<String> = match objects_sql(read) {
         Some(objects) => std::iter::once(objects).chain(CatalogWindow::PARTS.into_iter().flat_map(about)).collect(),
         None => about(CatalogWindow::All),
+    };
+    if read == CatalogRead::Indexes {
+        statements.push(sql::INDEX_USE.to_owned());
     }
+    statements
 }
 
 /// The load is checked again before the stream starts.

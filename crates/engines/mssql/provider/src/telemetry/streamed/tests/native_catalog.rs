@@ -1,7 +1,7 @@
 //! Pure driver tests for the catalog stream: SQL construction, physical decoding, database scope, errors, cancel and close.
 use super::*;
 use crate::resources::test_support::refusal;
-use crate::telemetry::streamed::catalog_script::statements;
+use crate::telemetry::streamed::catalog_script::{catalog_layout, statements};
 use culprit_model::{
     ErrorCode,
     coverage::{ListedTables, SourcePart},
@@ -56,10 +56,7 @@ fn local_replies<D: CatalogRecipe>(edition: i64) -> Vec<ReadResult<Vec<Rec>>> {
         replies.push(Ok(vec![clock(FROM)]));
     }
     replies.push(Ok(vec![culprit_mssql_knowledge::resources::reads::history::fixture::instance_pressure_row()]));
-    if D::READ == CatalogRead::IndexOperations {
-        replies
-            .push(Ok(vec![culprit_mssql_knowledge::catalog::reads::index_operations::fixture::layout_row(true, &[])]));
-    }
+    replies.extend(catalog_layout(D::READ).map(Ok));
     replies.extend(
         (0..statements(D::READ))
             .map(|_| Ok(vec![culprit_mssql_knowledge::resources::reads::history::fixture::instance_pressure_row()])),
@@ -78,10 +75,7 @@ fn azure_replies(read: CatalogRead) -> Vec<ReadResult<Vec<Rec>>> {
         Ok(vec![clock(FROM)]),
         Ok(vec![pressure()]),
     ];
-    if read == CatalogRead::IndexOperations {
-        replies
-            .push(Ok(vec![culprit_mssql_knowledge::catalog::reads::index_operations::fixture::layout_row(true, &[])]));
-    }
+    replies.extend(catalog_layout(read).map(Ok));
     replies.extend((0..statements(read)).map(|_| Ok(vec![pressure()])));
     replies.extend([Ok(vec![identity()]), Ok(vec![clock(UNTIL)])]);
     replies
@@ -310,6 +304,48 @@ async fn a_paged_table_list_keeps_its_tables_past_a_negative_row_count_and_count
     let [unread] = unread_counts.as_slice() else { panic!("one column") };
     assert_eq!((unread.column.as_str(), unread.rows, unread.rows_left_out), ("row_count", 2, false));
     assert_eq!(source.close().await, SourceShutdown::Quiescent);
+}
+
+/// A database in an elastic pool shows its load and its sizes to a login with rights on it, but not how often it used an
+/// index.
+#[tokio::test]
+async fn a_login_without_the_role_on_the_server_gets_every_index_with_its_size_and_the_name_of_the_role() {
+    use culprit_model::{
+        coverage::UnreadAnswer,
+        error::{DeclaredRight, SourceRefusal},
+    };
+    use culprit_mssql_knowledge::catalog::{indexes::MssqlIndexUsage, reads::capture::indexes::Indexes};
+    for refuses in [false, true] {
+        let mut replies = azure_replies(CatalogRead::Indexes);
+        if refuses {
+            replies[4] = Err(refusal(ErrorCode::PermissionDenied, 300));
+        }
+        let row = crate::telemetry::streamed::catalog_script::row(CatalogRead::Indexes);
+        let batches = listed(CatalogRead::Indexes, vec![batch(row, true)]);
+        let mut source = reader(Indexes, FakeRead::new(replies), batches, false, CollectionBudget::default());
+        source.describe().await.unwrap();
+        source.begin().await.unwrap();
+        let mut indexes = Vec::new();
+        loop {
+            let batch = source.next_batch().await.unwrap();
+            indexes.extend(batch.rows);
+            if batch.complete {
+                break;
+            }
+        }
+        let [CatalogRow::Index(index)] = &indexes[..] else { panic!("{}", indexes.len()) };
+        assert!(index.reserved_bytes.is_some());
+        assert_eq!(index.usage == MssqlIndexUsage::NotCollected, refuses);
+        let recheck = source.recheck().await.unwrap();
+        let [culprit_protocol::SnapshotScope::Available { complete: true, failure: None, unread_use, .. }] =
+            recheck.scopes.as_slice()
+        else {
+            panic!("no index is missing")
+        };
+        let role = SourceRefusal::missing_right(&[DeclaredRight::everywhere("##MS_ServerStateReader##")]);
+        assert_eq!(*unread_use, refuses.then(|| UnreadAnswer::Refused(Box::new(role))));
+        assert_eq!(source.close().await, SourceShutdown::Quiescent);
+    }
 }
 
 #[tokio::test]

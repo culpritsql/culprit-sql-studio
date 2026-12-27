@@ -66,16 +66,23 @@ pub(super) fn in_this_database(row: &Rec) -> Rec {
 pub(in crate::telemetry) async fn catalog(read: &CaptureRead, kind: CatalogRead) -> Vec<Captured> {
     use crate::telemetry::streamed::catalog_script as rows;
     let Admission::State(owners) = read.sql.admission else { panic!("a catalog read proves its owner by its state") };
-    let sequential_options: &[bool] = if kind == CatalogRead::IndexOperations { &[true, false] } else { &[true] };
+    // Whether the server has the option for sequential keys, and what it refuses.
+    let servers: &[(bool, Option<&'static str>)] = match kind {
+        CatalogRead::IndexOperations => &[(true, None), (false, None)],
+        // Without a right on the whole server, a login doesn't see how often an index was used.
+        CatalogRead::Indexes => &[(true, None), (true, Some("sys.dm_db_index_usage_stats"))],
+        _ => &[(true, None)],
+    };
     let mut captured = Vec::new();
     for owner in owners {
         let server = match owner {
             Owner::LocalDatabase => Server::Boxed(16),
             _ => Server::AzureDatabase(Availability::NotApplicable),
         };
-        for &sequential in sequential_options {
+        for &(sequential, refuses) in servers {
             let mut answers = admitted();
-            answers.extend::<[Answer; 5]>([
+            answers.extend::<[Answer; 6]>([
+                (&["AS is_shown"], vec![]),
                 (&["sys.dm_user_db_resource_governance"], vec![identity()]),
                 (
                     &["AS sequential_option"],
@@ -88,7 +95,7 @@ pub(in crate::telemetry) async fn catalog(read: &CaptureRead, kind: CatalogRead)
                 (&["AS int) AS edition"], vec![Rec::of(&[("edition", Val::Int(server.edition()))])]),
                 (&[], vec![in_this_database(&rows::row(kind))]),
             ]);
-            let session = ScriptedSession { objects: objects(kind), ..server.answering(answers) };
+            let session = ScriptedSession { objects: objects(kind), refuses, ..server.answering(answers) };
             captured.push(play(read, kind, session, kind.source()).await);
         }
     }

@@ -6,7 +6,13 @@ use culprit_core::{
     facts::{EngineFact, MssqlFact},
 };
 use culprit_model::{
-    ResetMarker, check_evidence::CheckStatus, ledger::EarlierPages, native_counters::CounterNature, t,
+    ResetMarker,
+    check_evidence::CheckStatus,
+    coverage::UnreadAnswer,
+    error::{DeclaredRight, SourceRefusal},
+    ledger::EarlierPages,
+    native_counters::CounterNature,
+    t,
 };
 use culprit_mssql_portable::reports::catalog::{MssqlIndexUsage, MssqlIndexUsageCounters};
 use culprit_protocol::AnalyzedHour;
@@ -109,6 +115,39 @@ async fn an_unread_index_of_a_server_that_restarts_is_reported_after_seven_count
 
     assert_eq!(unused(&until(9, 0).await), (vec![], Some(t!("evidence.index_usage_week"))));
     assert_eq!(unused(&until(10, 5).await), (vec![], None), "somebody reads it");
+}
+
+/// A database in an elastic pool shows its indexes to a login with rights on it, but not how often it used them.
+#[tokio::test]
+async fn an_index_without_its_use_is_never_called_unused_and_the_check_names_the_right() {
+    let query = query().await;
+    let anchor = query.verified_original().unwrap();
+    let role = SourceRefusal::missing_right(&[DeclaredRight::everywhere("##MS_ServerStateReader##")]);
+    let refused = UnreadAnswer::Refused(Box::new(role));
+    let day = judged(2..=10, async |day| {
+        let (now, sequence) = (at(day, "10:00:00"), u64::from(day) * 10);
+        let [_, table, columns, keys] = mssql_on(&anchor, day, 0).await;
+        let (mut header, mut rows) = index_rows(&anchor, &now, false, false);
+        let TelemetryRecord::Operational(Observation {
+            body: ObservationBody::Engine(EngineFact::Mssql(MssqlFact::MssqlIndex(index))),
+            ..
+        }) = &mut rows[0]
+        else {
+            panic!("an index")
+        };
+        (index.filter, index.usage) = (None, MssqlIndexUsage::NotCollected);
+        let SourceObservation::Snapshot { snapshot, .. } = &mut header.observation else { panic!("a list") };
+        for source in &mut snapshot.sources {
+            *source = source.clone().with_unread_use(Some(refused.clone()));
+        }
+        [capture(header, rows, sequence, &now, EvidenceFamily::OperationalSamples).await, table, columns, keys]
+    })
+    .await;
+    let (found, reason) = unused(&day);
+    let reason = reason.unwrap();
+    assert_eq!(found, [""; 0]);
+    assert!(reason.starts_with("The server didn't show how often the indexes are used"), "{reason}");
+    assert!(reason.contains("##MS_ServerStateReader##"), "{reason}");
 }
 
 /// Two indexes of a PostgreSQL table with counters that are months old, and the catalogs. The first index has this

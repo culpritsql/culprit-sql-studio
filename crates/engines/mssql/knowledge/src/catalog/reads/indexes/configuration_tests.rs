@@ -1,4 +1,5 @@
 use crate::catalog::indexes::{MAX_MSSQL_CONFIGURATION_PARTITIONS, MssqlIndexUsage};
+use crate::catalog::reads::indexes::IndexState;
 use crate::row::{NativeRow, Val, replace};
 use crate::session::scripted::FakeRead;
 use culprit_model::Result;
@@ -23,7 +24,10 @@ fn row() -> NativeRow {
 fn decoded(row: &NativeRow) -> Result<crate::catalog::reads::indexes::NativeIndex> {
     crate::catalog::reads::indexes::fixture::decode(
         row,
-        &crate::catalog::reads::indexes::Layout { with_dmvs: true, expression_limit: MAX_CATALOG_EXPRESSION_BYTES },
+        &crate::catalog::reads::indexes::Layout {
+            state: IndexState::Use,
+            expression_limit: MAX_CATALOG_EXPRESSION_BYTES,
+        },
     )
 }
 #[tokio::test]
@@ -37,7 +41,8 @@ async fn one_existing_index_query_retains_native_options_and_each_exact_partitio
     assert_eq!(configuration.partitions[1].data_compression, Some(2));
     assert_eq!(configuration.partitions[0].partition_id, "9007199254740994");
     let mut reader = FakeRead::new(vec![Ok(vec![row()])]);
-    let indexes = crate::catalog::reads::indexes::application(&mut reader, true).await.unwrap().table_indexes;
+    let indexes =
+        crate::catalog::reads::indexes::application(&mut reader, IndexState::Use).await.unwrap().table_indexes;
     assert_eq!(reader.calls.len(), 1);
     assert_eq!(indexes[0].native.as_ref().and_then(|m| m.configuration.as_ref()), Some(configuration));
     let query = &reader.calls[0].sql;
