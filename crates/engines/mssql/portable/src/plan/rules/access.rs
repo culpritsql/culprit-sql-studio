@@ -241,3 +241,6 @@ pub(super) fn differs_materially(left: f64, right: f64) -> bool {
     let larger = left.max(right);
     larger > 0.0 && (smaller == 0.0 || larger / smaller >= MISESTIMATE_FACTOR)
 }
+
+#[cfg(test)]
+mod tests;

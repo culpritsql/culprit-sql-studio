@@ -3,7 +3,7 @@
 use super::*;
 use culprit_model::{PortablePlanRule, plan::RelationalInputKind};
 
-fn plan(kind: PlanKind, root: PlanNode) -> PortablePlan {
+pub(super) fn plan(kind: PlanKind, root: PlanNode) -> PortablePlan {
     PortablePlan {
         engine: crate::ID,
         statement: None,
@@ -20,7 +20,7 @@ fn plan(kind: PlanKind, root: PlanNode) -> PortablePlan {
     }
 }
 
-fn step(id: u32, op: &str, kind: NodeKind, estimated: f64, actual: f64, runs: f64) -> PlanNode {
+pub(super) fn step(id: u32, op: &str, kind: NodeKind, estimated: f64, actual: f64, runs: f64) -> PlanNode {
     PlanNode {
         names: Default::default(),
         facts: Default::default(),
