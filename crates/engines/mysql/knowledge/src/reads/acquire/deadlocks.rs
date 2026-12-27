@@ -651,8 +651,10 @@ mod tests {
         use culprit_protocol::CollectionStop;
         let version = || Ok(vec![Rec::from_values(vec![("version", "8.4.6".into())])]);
         let late = || Err(CollectionStop::TimedOut.error());
+        // MySQL 8 is asked first how many wait. Here so few do that it lists every pair.
+        let few = || Ok(vec![]);
         let read = |rows, metadata| {
-            complete(lock_waits(&mut Read::with(vec![version(), rows, metadata, Ok(vec![])])))
+            complete(lock_waits(&mut Read::with(vec![version(), few(), rows, metadata, Ok(vec![])])))
                 .map(|locks| locks.len())
                 .map_err(|error| CollectionStop::from_error(&error))
         };
