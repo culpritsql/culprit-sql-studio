@@ -357,13 +357,13 @@ async fn mysql_native_live_plan_is_inside_the_same_event_bracket_and_has_twenty_
 async fn a_live_plan_that_the_server_refuses_costs_only_the_plan() {
     use culprit_model::error::{DatabaseCode, DatabaseFailure as Kind};
     let refused = |code, kind, number| Error::database(code, kind, Some(DatabaseCode::Number(number)));
-    let look = async |version: &str, member: &str, error: Error| {
+    let look = async |version: &str, member: &str, plan: Result<Vec<Rec>>| {
         let mut replies = bound(BEFORE, version, Some(member), false, 100, true);
         replies.extend([Ok(vec![statement(&[])]), Ok(vec![stage(&[])])]);
         if version.contains("MariaDB") {
             replies.push(Ok(vec![waits_for_a_row(Value::Null)]));
         }
-        replies.extend([Err(error), Ok(vec![statement(&[])])]);
+        replies.extend([plan, Ok(vec![statement(&[])])]);
         replies.extend(bound(AFTER, version, Some(member), false, 100, true));
         let mut io = Read::with(replies).with_native_phases().with_query_budget(MAX_LIVE_QUERIES, 7);
         query_progress_from(&mut io, &connector(), 7, &live_budget(&CollectionBudget::default()), true).await
@@ -377,13 +377,23 @@ async fn a_live_plan_that_the_server_refuses_costs_only_the_plan() {
         ("11.8.9-MariaDB", UID, ErrorCode::Timeout, Kind::Timeout, 1969, &no_answer),
         ("8.4.0", UUID, ErrorCode::PermissionDenied, Kind::Permission, 1045, &of_another),
     ] {
-        let live = look(version, member, refused(code, kind, number)).await.unwrap();
+        let live = look(version, member, Err(refused(code, kind, number))).await.unwrap();
         assert_eq!(live.running, Some(true), "{number}");
         assert!(live.plan.is_none() && live.phase.is_some() && live.elapsed_ms.is_some(), "{number}");
         assert!(live.note.as_deref().unwrap().ends_with(why), "{number}: {:?}", live.note);
     }
+    // MySQL 5.7 for a SELECT that waits for its table. Other plans have a message as well, and they are plans.
+    let says = |message: &str| {
+        let json = format!(r#"{{"query_block":{{"select_id":1,"message":"{message}"}}}}"#);
+        Ok(vec![Rec::from_values(vec![("EXPLAIN", json.into())])])
+    };
+    let live = look("5.7.44", UUID, says("Plan isn't ready yet")).await.unwrap();
+    assert!(live.plan.is_none() && live.elapsed_ms.is_some());
+    assert!(live.note.as_deref().unwrap().ends_with(&no_plan), "{:?}", live.note);
+    assert!(look("5.7.44", UUID, says("Impossible WHERE")).await.unwrap().plan.is_some());
+
     let lost = Error::database(ErrorCode::ConnectionFailed, Kind::Unavailable, None);
-    assert_eq!(look("8.4.0", UUID, lost).await.err().unwrap().code, ErrorCode::ConnectionFailed);
+    assert_eq!(look("8.4.0", UUID, Err(lost)).await.err().unwrap().code, ErrorCode::ConnectionFailed);
 }
 
 fn waits_for_a_row(waits: Value) -> Rec {

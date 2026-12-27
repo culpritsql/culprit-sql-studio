@@ -561,6 +561,16 @@ pub const ACCESS_DENIED: u32 = 1045;
 /// The statement has no plan: 3012 on MySQL, 1933 on MariaDB. A statement that waits for a table has none yet, and an
 /// `ALTER TABLE` never has one.
 pub const WITHOUT_A_PLAN: [u32; 2] = [3012, 1933];
+/// MySQL 5.7 has no error for a statement that still waits for its table. It answers with a plan, and this is all that it
+/// says: <https://github.com/mysql/mysql-server/blob/5.7/sql/opt_explain.cc>
+const NOT_READY: &str = "Plan isn't ready yet";
+
+/// Whether this answer to [`live_plan_sql`] only says that there's no plan yet.
+pub fn says_that_no_plan_is_ready(json: &str) -> bool {
+    let answer = serde_json::from_str::<serde_json::Value>(json);
+    let said = answer.as_ref().ok().and_then(|answer| answer.pointer("/query_block/message"));
+    said.and_then(serde_json::Value::as_str) == Some(NOT_READY)
+}
 
 pub fn live_plan_sql(flavor: crate::reads::Flavor, session: u64) -> String {
     match flavor {

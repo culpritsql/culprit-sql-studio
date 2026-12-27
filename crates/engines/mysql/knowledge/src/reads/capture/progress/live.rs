@@ -1,6 +1,6 @@
 //! Existing interactive display and optional native plan inspection; no application statement is executed.
 use super::*;
-use crate::activity::{ACCESS_DENIED, WITHOUT_A_PLAN};
+use crate::activity::{ACCESS_DENIED, WITHOUT_A_PLAN, says_that_no_plan_is_ready};
 use crate::innodb_transactions::{self, lists::InnodbLists};
 use crate::reads::{
     acquire::native_plan::MysqlPlan,
@@ -45,13 +45,17 @@ fn plan_refused(flavor: Flavor, error: Error) -> Result<PlanEvidence> {
         missing_reason(error)?;
     }
     let why = match (flavor, number) {
-        (_, Some(number)) if WITHOUT_A_PLAN.contains(&number) => message!("provider.mysql.progress.no_plan"),
+        (_, Some(number)) if WITHOUT_A_PLAN.contains(&number) => no_plan(),
         (Flavor::Mysql, Some(ACCESS_DENIED)) => message!("provider.mysql.progress.plan_of_another_login"),
         // Tried on 11.8: for a statement that waits for a row, the server is silent until the wait is over.
         (Flavor::Mariadb, _) if is_late => message!("provider.mysql.progress.no_answer"),
         _ => plan_unavailable(&said),
     };
     Ok(without_plan(flavor, why))
+}
+
+fn no_plan() -> Message {
+    message!("provider.mysql.progress.no_plan")
 }
 
 fn mariadb_no_analyze() -> Message {
@@ -123,6 +127,9 @@ pub(super) async fn plan<R: QueryRead>(
     };
     if json.len() > max_plan_bytes {
         return Err(CollectionStop::ByteLimit.error());
+    }
+    if flavor == Flavor::Mysql && says_that_no_plan_is_ready(&json) {
+        return Ok(without_plan(flavor, no_plan()));
     }
     let kind = if flavor == Flavor::Mariadb { PlanKind::Actual } else { PlanKind::Estimated };
     let mut plan = match crate::reads::acquire::native_plan::parse_in(
