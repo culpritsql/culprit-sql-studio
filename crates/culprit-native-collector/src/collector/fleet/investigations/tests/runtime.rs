@@ -701,7 +701,7 @@ async fn a_busy_server_ends_the_general_question_only_long_after_the_trouble() {
         let incident = runtime.only_incident().await;
         assert_eq!((incident.analysis, &incident.issue), (DiagnosticAnalysisStatus::Deferred, &put_off));
     }
-    runtime.complete_empty_baseline().await;
+    runtime.fifteen_quiet_minutes().await;
     let over = runtime.only_incident().await;
     assert_eq!((over.lifecycle, &over.issue), (DiagnosticLifecycle::Resolved, &put_off));
     assert!(over.has_owed_question());
