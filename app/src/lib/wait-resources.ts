@@ -1,8 +1,8 @@
 import type { ObservedWaitResource } from "../gen/ObservedWaitResource";
 import { t } from "./i18n";
 
-/** The hash of a locked row's key tells two rows of one table apart. Whoever may not see values doesn't get it. */
-const nameOf = ({ native: { id, qualifiers } }: ObservedWaitResource) => (qualifiers.value_hash ? `${id} (${qualifiers.value_hash})` : id);
+/** The server's whole name tells two locked rows of one table apart. Whoever may not see values gets `withheld-1` in its place. */
+const nameOf = ({ native: { id, original } }: ObservedWaitResource) => (original == null ? id : original.startsWith(id) ? original : `${id} (${original})`);
 
 /** The native identifier stays intact; the label describes a wait target, never its owner. */
 export function waitResourceLabel(resource: ObservedWaitResource): string {

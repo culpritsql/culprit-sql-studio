@@ -356,9 +356,9 @@ async fn only_the_store_has_the_hash_of_the_row_that_an_incident_waits_for() {
     assert!(json!(rows).to_string().contains(disclosure_probe::KEY_HASH));
 
     let report = scenario.fixture.service.incident(&scenario.request, &CancellationToken::new()).await.unwrap();
-    let read = json!(report).to_string();
+    let read = culprit_model::advice_sql::for_any_reader(|| json!(report).to_string());
     assert_eq!(disclosure_probe::violation(&read), None);
-    assert!(read.contains(disclosure_probe::LOCKED_ROW), "{read}");
+    assert!(read.contains(disclosure_probe::LOCKED_ROW) && read.contains("withheld-1"), "{read}");
 }
 /// How many rows the report calls damaged, and the one moment at which all of them were recorded.
 fn damaged_rows(gaps: &[IncidentReadGap]) -> Option<(u32, UtcInstant)> {

@@ -1850,7 +1850,7 @@ mod tests {
             )
             .reported_by(Some(client), original.clone())
         };
-        // The saved text still has its literal, so `/api/archive/incident` must actively run `redact_for_sharing`.
+        // The saved text still has its literal, so `/api/archive/incident` must actively run `redact_for_grammar`.
         let mut waited = participant("61", DerivedParticipantRole::Affected);
         waited.statements.push(DerivedParticipantStatement::Suffered {
             statement: DerivedStatement::new(DefinitionPayload::Available {

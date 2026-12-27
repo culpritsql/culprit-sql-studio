@@ -1,6 +1,6 @@
 //! The scope of a recipe's cost evidence is independent of its later execution result.
 use crate::{
-    CollectionSubject, CollectionTarget, SourcePartition, capture_digest,
+    CollectionSubject, CollectionTarget, SourcePartition, capture_id,
     diagnostic_scope::{DiagnosticScope, DiagnosticSource},
     invalid_page,
     source_observation::CollectionSource,
@@ -74,7 +74,7 @@ impl<Source: RecipeDiagnostic> RecipeCostScope<Source> {
         if !self.is_valid() {
             return Err(culprit_model::locate_error!(invalid_page()));
         }
-        capture_digest(&("recipe-cost-scope-v1", self))
+        capture_id(&("recipe-cost-scope-v1", self))
     }
 
     pub fn target(&self) -> CollectionTarget {

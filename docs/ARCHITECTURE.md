@@ -1520,11 +1520,13 @@ store that the original changed. The rows of a scan and of a live view still hav
 neither a digest of the row nor one of its capture.
 
 SQL Server names a locked row by a hash of its key, and the lock of an application by a hash of the name that the
-application chose. Neither hash has a secret, so somebody could try values until one fits. The hash has a place of its own in
-the name of a wait resource (`VALUE_HASH`). It stays where the operator keeps the evidence, on purpose: an incident is
-recognized by it from one poll to the next, and nothing else names the row. Shared reports, the archive, the command line and
-MCP show the kind of the lock, the numbers of its database and object and the table's name, but not the hash. That several
-sessions wait for the same row stays visible, because the case says who waits for whom.
+application chose. Neither hash has a secret, so somebody could try values until one fits. The name of
+such a lock withholds itself (`NativeIdentity::withheld`). It is whole where the operator keeps the evidence, on purpose: an
+incident is recognized by it from one poll to the next, and nothing else names the row. Shared reports, the archive, the
+command line and MCP show the kind of the lock, the numbers of its database and object and the table's name, and
+`withheld-1` in place of the hash. A second row in the same answer is `withheld-2`, so it stays visible which sessions wait
+for the same row. A key or an ID that somebody is shown covers what every reader sees, so two questions about two rows of one
+index can have one key. Their proofs differ. A qualifier of a native identity is plain text and never holds a hash of a value.
 
 The digest of a stored row covers every value in it, so it would confirm a guess of such a hash too. So would the digest
 of a capture, of a statement or a plan with its values, or of an index's own expression. The version of a definition

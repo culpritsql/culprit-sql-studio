@@ -1072,16 +1072,22 @@ fn passwords_in_client_names_are_hidden() {
     assert!(!serde_json::to_string(&case).unwrap().contains("hunter2"));
 }
 
+/// A row whose key the server names by a hash.
+fn locked_row(hash: &str) -> ObservedWaitResource {
+    const ROWS: &str = "KEY: 5:72057594043432960";
+    ObservedWaitResource {
+        kind: culprit_model::wait_resources::WaitResourceKind::DataLock,
+        native: NativeIdentity::withheld(ROWS, format!("{ROWS} ({hash})")),
+    }
+}
+
 /// The hash of a locked row's key has no secret, so whoever may not see values doesn't get it. The operator's own store
 /// does, because nothing else names the row.
 #[test]
 fn only_the_operators_store_has_the_hash_of_a_locked_row() {
-    use culprit_model::wait_resources::{VALUE_HASH, WaitResourceKind};
+    use culprit_model::advice_sql::for_any_reader;
 
-    let row_of = |hash: &str| ObservedWaitResource {
-        kind: WaitResourceKind::DataLock,
-        native: NativeIdentity::new("KEY: 5:72057594043432960").qualified(VALUE_HASH, hash),
-    };
+    let row_of = locked_row;
     let held = |hash: &str| vec![DerivedRelation::at(DerivedWhen::look(FIRST)).holding(row_of(hash))];
     let reason = |hash| DerivedReason { why: DerivedStatementSupport::WritesBlockedObject, relations: held(hash) };
     let text =
@@ -1125,36 +1131,32 @@ fn only_the_operators_store_has_the_hash_of_a_locked_row() {
         ..DerivedParticipants::default()
     };
     let places = ["in-sighting", "in-reason", "in-dispute", "in-proof", "in-narrowing", "in-edge", "in-shared-wait"];
-    let hashes_of = |case: &DerivedParticipants| {
-        let text = serde_json::to_string(case).unwrap();
-        assert_eq!(text.matches("KEY: 5:72057594043432960").count(), places.len());
-        places.into_iter().filter(|place| text.contains(place)).collect::<Vec<_>>()
-    };
-    assert_eq!(hashes_of(&saved), places);
-    let mut read = saved.clone();
-    read.hide_values_of_locks();
-    assert_eq!(hashes_of(&read), Vec::<&str>::new());
-    assert_eq!(read.edges[0].blocker, saved.edges[0].blocker);
+    let written = || serde_json::to_string(&saved).unwrap();
+    let hashes_in = |text: &str| places.into_iter().filter(|place| text.contains(place)).collect::<Vec<_>>();
+    assert_eq!(hashes_in(&written()), places);
+    let shown = for_any_reader(written);
+    assert_eq!(hashes_in(&shown), Vec::<&str>::new());
+    assert!(
+        (1..=places.len())
+            .all(|number| shown.contains(&format!("KEY: 5:72057594043432960\",\"original\":\"withheld-{number}\""))),
+        "{shown}"
+    );
 }
 
 /// The digest of a poll's row changes with the hash of the lock in it, so it would confirm a guess of the hash.
 #[test]
 fn two_polls_that_differ_only_in_a_hidden_hash_look_the_same_without_the_originals() {
-    use culprit_model::wait_resources::{VALUE_HASH, WaitResourceKind};
     use culprit_model::{AdviceDisclosure, Roster, advice_sql::with_roster_presentation};
 
     let read = |hash: &str| {
-        let resource = ObservedWaitResource {
-            kind: WaitResourceKind::DataLock,
-            native: NativeIdentity::new("KEY: 5:72057594043432960").qualified(VALUE_HASH, hash),
-        };
+        let resource = locked_row(hash);
         let row = digest(serde_json::to_string(&resource).unwrap().as_bytes());
         let of_the_poll = |name: &str| DiagnosticEvidenceRef {
             manifest_sha256: digest(row.as_bytes()).into(),
             payload_sha256: row.clone().into(),
             ..receipt(name)
         };
-        let mut case = DerivedParticipants {
+        DerivedParticipants {
             entries: vec![affected("73"), head("61")],
             edges: vec![DerivedWaitEdge {
                 resource: Some(DerivedWaitResource::Identified { resource }),
@@ -1162,9 +1164,7 @@ fn two_polls_that_differ_only_in_a_hidden_hash_look_the_same_without_the_origina
                 ..edge("73", "61", 900)
             }],
             ..DerivedParticipants::default()
-        };
-        case.hide_values_of_locks();
-        case
+        }
     };
     let shown = |disclosure, hash| {
         let roster = Roster::new([], &[]).unwrap();

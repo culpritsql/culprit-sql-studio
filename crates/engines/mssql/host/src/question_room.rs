@@ -10,7 +10,7 @@ use culprit_core::telemetry::{
     SourceReadFocus, SourceReadPrerequisite, SourceReadQuestion,
 };
 use culprit_model::{
-    CaptureIdentity, CaptureRevision, ClientName, Counter, Digest,
+    CaptureIdentity, CaptureRevision, ClientName, Counter, Digest, OriginalName,
     plan::{ActivityClient, DefinitionPayload, REDACTION_VERSION},
 };
 use culprit_mssql::{
@@ -107,6 +107,7 @@ async fn widest(mut focus: ActivityRequestFocus) -> ActivityRequestFocus {
     *client = Some(ActivityClient { application: name(), user: name(), host: name() });
     if let Some(resource) = wait.as_mut().and_then(|wait| wait.identified_resources.first_mut()) {
         resource.native.id = "r".repeat(256);
+        resource.native.original = Some(OriginalName::new("o".repeat(256)));
     }
     widen(session_context.insert(polled.session_context.expect("a poll asks about the session")));
     focus

@@ -1,6 +1,6 @@
 pub mod payloads;
 
-use super::{ActivityFrame, ActivityReader, ActivityRecord, RequestLocator, resources::server_name};
+use super::{ActivityFrame, ActivityReader, ActivityRecord, RequestLocator};
 use crate::request_work::original::REQUEST_PLAN;
 use crate::row::NativeRow;
 use crate::row::{invalid_data, optional_counter, optional_text, text};
@@ -57,7 +57,7 @@ impl Check {
             end: locator.map(|locator| locator.end),
             database: locator.map(|locator| locator.database),
             wait_type: wait.and_then(|wait| wait.native_type.clone()),
-            resource: wait.and_then(|wait| wait.identified_resources.first().map(server_name)),
+            resource: wait.and_then(|wait| wait.identified_resources.first()?.native.for_the_server()).map(Into::into),
             plan_handle: None,
             query_hash: record.facts.query_hash.clone(),
             plan_hash: None,

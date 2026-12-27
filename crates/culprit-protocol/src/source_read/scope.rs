@@ -2,7 +2,7 @@
 use super::ReadQuestion;
 use crate::{
     CollectionSubject, CollectionTarget, LocalResourceReadScope, NativeReadContext, SharedResourceReadScope,
-    SourcePartition, capture_digest, collector_fleet::DiagnosticAnalysisIssue, invalid_page,
+    SourcePartition, capture_id, collector_fleet::DiagnosticAnalysisIssue, invalid_page,
 };
 use culprit_model::{Result, SharedResourceKind};
 use serde::{Deserialize, Serialize};
@@ -130,7 +130,7 @@ impl SourceReadExecutionScope {
         if !self.is_valid() {
             return Err(culprit_model::locate_error!(invalid_page()));
         }
-        capture_digest(&("source-read-execution-scope-v1", self))
+        capture_id(&("source-read-execution-scope-v1", self))
     }
     pub fn matches_context(&self, context: &NativeReadContext) -> bool {
         match self {

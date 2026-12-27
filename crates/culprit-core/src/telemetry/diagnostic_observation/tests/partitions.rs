@@ -7,7 +7,10 @@ use super::{
 use crate::telemetry::{
     DiagnosticFocus, MssqlPrerequisite, SourceReadFocus, SourceReadPrerequisite, SourceReadQuestion,
 };
-use culprit_model::{SharedResourceIdentity, SharedResourceKind, UtcInstant};
+use culprit_model::{
+    SharedResourceIdentity, SharedResourceKind, UtcInstant,
+    wait_resources::{ObservedWaitResource, WaitResourceKind},
+};
 use culprit_mssql_portable::capture::MssqlQuestion;
 use culprit_protocol::{ActivityWaitOwner, activity::TransactionWaitOwner, collector_fleet::MissingIdentity};
 
@@ -152,6 +155,32 @@ fn saved_output_grant_stages_check_structure_before_reading_native_wait_policy()
     *unsupported.basis = receipt;
     assert!(unsupported.is_valid());
     assert_eq!(observe(|| unsupported.matches_original(&source, &original_with_other_wait)), (false, 0, 1, 0));
+}
+
+/// A server names a locked row by a hash of its key. With a key that covers it, everybody could test a guess of the row.
+#[test]
+fn a_questions_key_says_which_request_asked_and_nothing_about_the_row_that_it_waits_for() {
+    const ROWS: &str = "KEY: 5:72057594043432960";
+    let asked = |sequence, hash: &str| {
+        let (_, mut focus, ..) = output_stage(sequence);
+        let SourceReadPrerequisite::Mssql(MssqlPrerequisite::ObservedClientOutputWait { request }) =
+            &mut focus.prerequisite
+        else {
+            panic!("expected an output-wait prerequisite");
+        };
+        request.original.wait.as_mut().unwrap().identified_resources = vec![ObservedWaitResource {
+            kind: WaitResourceKind::DataLock,
+            native: NativeIdentity::withheld(ROWS, format!("{ROWS} ({hash})")),
+        }];
+        focus
+    };
+    let (one, other_row) = (asked(1, "8194443284a0"), asked(1, "61a06abd401c"));
+    assert_eq!(one.key().unwrap(), other_row.key().unwrap());
+    assert!(one != other_row, "whoever compares the questions themselves still tells them apart");
+    let proof = |focus: &SourceReadFocus| culprit_protocol::capture_digest(focus).unwrap();
+    assert_ne!(proof(&one), proof(&other_row));
+    let other_request = asked(2, "8194443284a0");
+    assert_ne!(one.key().unwrap(), other_request.key().unwrap(), "a poll shows a request once, with what it waits for");
 }
 
 #[test]

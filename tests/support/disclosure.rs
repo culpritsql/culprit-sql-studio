@@ -52,8 +52,8 @@ pub const SHOWN_CLIENT: &str = "Server=tcp:zz;App=QqAppl9sKw3t;Pwd=…";
 pub const LOCKED_ROW: &str = "KEY: 5:72057594043432960";
 #[allow(dead_code, reason = "Not every package that shares this file uses it")]
 pub fn locked_row() -> culprit_model::wait_resources::ObservedWaitResource {
-    use culprit_model::wait_resources::{ObservedWaitResource, VALUE_HASH, WaitResourceKind};
-    let native = culprit_model::NativeIdentity::new(LOCKED_ROW).qualified(VALUE_HASH, KEY_HASH);
+    use culprit_model::wait_resources::{ObservedWaitResource, WaitResourceKind};
+    let native = culprit_model::NativeIdentity::withheld(LOCKED_ROW, format!("{LOCKED_ROW} ({KEY_HASH})"));
     ObservedWaitResource { kind: WaitResourceKind::DataLock, native }
 }
 

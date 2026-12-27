@@ -224,18 +224,10 @@ impl DerivedCase {
         participants.hide_secrets();
     }
 
-    /// A case that leaves this computer, or that somebody sees who may not see values.
-    pub fn redact_for_sharing(&mut self, grammar: &GrammarProfile) {
-        self.redact_for_grammar(grammar);
-        self.participants.hide_values_of_locks();
-    }
-
-    /// A saved case in the reader's language, without the passwords that a client reported in its name and without the hash
-    /// of a locked row's key. Whoever may see that hash finds it in the store.
+    /// A saved case in the reader's language, without the passwords that a client reported in its name.
     pub fn refresh_for_reader(&mut self) {
         self.sentences_mut().for_each(LocalizedText::render);
         self.participants.hide_secrets();
-        self.participants.hide_values_of_locks();
     }
 }
 

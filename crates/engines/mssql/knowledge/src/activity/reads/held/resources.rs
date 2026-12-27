@@ -1,7 +1,7 @@
 //! Preserve the resource reported with the request; page/object lookup is a separate bounded operation.
 use crate::activity::waits::is_lock_wait_type;
 use culprit_model::NativeIdentity;
-use culprit_model::wait_resources::{ObservedWaitResource, VALUE_HASH, WaitResourceKind};
+use culprit_model::wait_resources::{ObservedWaitResource, WaitResourceKind};
 
 pub fn identify(wait_type: Option<&str>, resource: Option<&str>) -> Vec<ObservedWaitResource> {
     let kind = match wait_type {
@@ -19,20 +19,12 @@ pub fn identify(wait_type: Option<&str>, resource: Option<&str>) -> Vec<Observed
     }) else {
         return vec![];
     };
-    let mut native = NativeIdentity::new(name).qualified("source", "sys.dm_exec_requests.wait_resource");
-    if let Some(hash) = hash {
-        native = native.qualified(VALUE_HASH, hash);
-    }
-    vec![ObservedWaitResource { kind, native }]
-}
-
-/// The name as the server writes it, except that the lock of an application has only the hash.
-pub(super) fn server_name(resource: &ObservedWaitResource) -> String {
-    let name = &resource.native.id;
-    match resource.native.qualifiers.get(VALUE_HASH) {
-        Some(hash) => format!("{name} ({hash})"),
-        None => name.clone(),
-    }
+    // The name as the server writes it, except that the lock of an application has only the hash.
+    let native = match hash {
+        Some(hash) => NativeIdentity::withheld(name, format!("{name} ({hash})")),
+        None => NativeIdentity::new(name),
+    };
+    vec![ObservedWaitResource { kind, native: native.qualified("source", "sys.dm_exec_requests.wait_resource") }]
 }
 
 /// `KEY: 5:72057594043432960 (hash)`, or `APPLICATION: 5:0:[name]:(hash)`. The name of an application's lock is a value that
@@ -49,21 +41,20 @@ fn name_and_hash(resource: &str) -> Option<(&str, Option<&str>)> {
 
 #[cfg(test)]
 mod tests {
-    use super::{identify, server_name};
-    use culprit_model::wait_resources::{
-        VALUE_HASH,
-        WaitResourceKind::{self, DataLock, MemoryPage, PageIo},
+    use super::identify;
+    use culprit_model::{
+        OriginalName,
+        wait_resources::WaitResourceKind::{self, DataLock, MemoryPage, PageIo},
     };
 
-    /// Its kind, its name and the hash of a value, if the server says one.
+    /// Its kind, what everybody sees of its name, and the whole name if it has the hash of a value.
     fn one(wait: &str, resource: &str) -> Option<(WaitResourceKind, String, Option<String>)> {
         let mut found = identify(Some(wait), Some(resource));
         assert!(found.len() <= 1);
-        found.pop().map(|mut resource| {
+        found.pop().map(|resource| {
             assert!(resource.is_valid());
-            let hash = resource.native.qualifiers.get(VALUE_HASH).cloned();
-            resource.hide_value();
-            (resource.kind, server_name(&resource), hash)
+            let whole = resource.native.original.as_ref().and_then(OriginalName::for_the_server).map(Into::into);
+            (resource.kind, resource.native.id, whole)
         })
     }
 
@@ -83,11 +74,11 @@ mod tests {
     }
 
     #[test]
-    fn the_hash_of_a_locked_rows_key_has_a_place_of_its_own_and_the_server_still_gets_the_whole_name() {
+    fn a_locked_rows_name_withholds_the_hash_of_its_key_and_the_server_still_gets_the_whole_name() {
         for name in ["KEY: 5:72057594043432960", "XACT: 5:1251:0 KEY: 5:72057594043432960"] {
             let whole = format!("{name} (8194443284a0)");
-            assert_eq!(one("LCK_M_U", &whole), Some((DataLock, name.into(), Some("8194443284a0".into()))));
-            assert_eq!(server_name(&identify(Some("LCK_M_U"), Some(&whole))[0]), whole);
+            assert_eq!(one("LCK_M_U", &whole), Some((DataLock, name.into(), Some(whole.clone()))));
+            assert_eq!(identify(Some("LCK_M_U"), Some(&whole))[0].native.for_the_server(), Some(whole.as_str()));
         }
         assert_eq!(one("LCK_M_U", "KEY: 5:1 ()"), Some((DataLock, "KEY: 5:1 ()".into(), None)));
     }
@@ -104,7 +95,7 @@ mod tests {
     fn an_application_lock_keeps_its_hash_and_never_its_name() {
         for name in ["account 4711", "a]:(b", "two\nlines", ""] {
             let resource = format!("APPLICATION: 5:0:[{name}]:(8dc3a1f2)");
-            let hashed = Some((DataLock, "APPLICATION: 5:0".into(), Some("8dc3a1f2".into())));
+            let hashed = Some((DataLock, "APPLICATION: 5:0".into(), Some("APPLICATION: 5:0 (8dc3a1f2)".into())));
             assert_eq!(one("LCK_M_X", &resource), hashed, "{name}");
         }
         assert_eq!(one("LCK_M_X", "APPLICATION: 5:0:[a]:()"), Some((DataLock, "APPLICATION: 5:0".into(), None)));

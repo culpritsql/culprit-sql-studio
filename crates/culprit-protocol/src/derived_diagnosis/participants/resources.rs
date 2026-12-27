@@ -15,7 +15,8 @@ use ts_rs::TS;
 #[derive(culprit_model::EngineOwners)]
 #[engine_owners(api = culprit_model)]
 pub enum DerivedWaitResource {
-    /// A page, or a lock with its hash. The owner of the engine left out what an application chose when it read the row.
+    /// A page, or a lock whose name withholds its hash. The owner of the engine left out what an application chose when it
+    /// read the row.
     Identified { resource: ObservedWaitResource },
     /// Only the kind of the lock, in the server's own word such as `KEY`.
     Lock { lock: String },
@@ -29,13 +30,6 @@ impl DerivedWaitResource {
             Self::Identified { resource } => resource.is_valid(),
             Self::Lock { lock } => bounded(lock),
             Self::GraphLock { lock, place } => bounded(lock) && *place > 0,
-        }
-    }
-
-    pub(super) fn hide_value(&mut self) {
-        match self {
-            Self::Identified { resource } => resource.hide_value(),
-            Self::Lock { .. } | Self::GraphLock { .. } => {}
         }
     }
 

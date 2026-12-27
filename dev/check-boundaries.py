@@ -4132,8 +4132,15 @@ PLAIN_DIGESTS = {
         "StatementId.text_digest", "WarehouseArtifactQuery.expected_sql_sha256", "WarehouseArtifactText.sha256",
         "WarehouseArtifactTextCursor.payload_sha256",
     },
-    "a server makes it of a statement without its values": {
-        "DigestRow.digest", "DigestRow.digest_text", "HistogramRow.digest", "SummaryRow.digest",
+    "a server makes it of a statement or a plan without its values": {
+        "ActivityPoint.query_hash", "CachedStatementContext.query_hash", "CachedStatementRuntime.query_plan_hash",
+        "ChainAnswer.query_hash", "ChainMember.query_hash", "DerivedHistoryPlan.plan_hash", "DerivedStatement.query_hash",
+        "DigestRow.digest", "DigestRow.digest_text", "HistogramRow.digest", "HistoryPlan.plan_hash",
+        "MssqlCachedDefinition.query_plan_hash", "MssqlRequestExecution.plan_hash", "PlanFacts.query_hash",
+        "QueryStat.query_hash", "RunKey.hash", "SessionMemoryContext.query_hash", "StatementId.hash", "SummaryRow.digest",
+    },
+    "it goes with the text that it covers, to the person who approves that text": {
+        "ApprovalRequest.hash", "Decision.hash",
     },
     "it covers names, IDs or the shape of a plan": {
         "ClickHouseOperatorShape.fingerprint", "MssqlAgentCapability.columns_sha256",
@@ -4149,8 +4156,8 @@ PLAIN_DIGESTS = {
     "it is hashed again and never written": {"PayloadBinding.native_sha256", "Representation.sha256"},
 }
 WRITTEN_TYPE = re.compile(r"#\[derive\([^\]]*\bSerialize\b[^\]]*\)\][^{;]*?\b(?:struct|enum)\s+(\w+)[^{;]*\{")
-PLAIN_DIGEST = re.compile(r"\b(\w*(?:sha256|digest|md5|fingerprint|definition_version|record_id)\w*)\s*:\s*(?:Option\s*<\s*)?(?:&\s*(?:'\w+\s*)?)?"
-                          r"(?:culprit_model\s*::\s*)?(?:String|str|Digest|Value)\b")
+PLAIN_DIGEST = re.compile(r"\b(\w*(?:sha256|digest|md5|hash|fingerprint|definition_version|record_id)\w*)\s*:\s*"
+                          r"(?:Option\s*<\s*)?(?:&\s*(?:'\w+\s*)?)?(?:culprit_model\s*::\s*)?(?:String|str|Digest|Value)\b")
 
 
 # SQL Server's handles hold a hash of the text with its values, so a field that somebody could be shown has the type for them.
@@ -4187,6 +4194,37 @@ def verify_original_digests(root, rust):
     return unseen
 
 
+# Everybody reads a qualifier of a native identity. A server that names a row by a hash of its key, or a lock by a hash of what
+# an application chose, gives a name for `NativeIdentity::withheld`. These hashes are qualifiers on purpose, each with its
+# reason.
+QUALIFIED_HASHES = {
+    "columns": "it covers the names of a view's columns",
+    "query_plan_hash": "a server makes it of a plan without its values",
+    "name_sha256": "it covers the name of a memory clerk",
+}
+QUALIFIER = re.compile(r"\.\s*qualified\s*\(|\bqualifiers\s*\.\s*insert\s*\(|"
+                       r"\bqualifiers\s*[:=]\s*(?:\w+\s*::\s*)*BTreeMap\s*::\s*from\s*\(")
+HASH_WORD = re.compile(r"hash|digest|sha\d|md5|checksum|fingerprint", re.I)
+
+
+def verify_qualifiers(root, rust):
+    """A qualifier is plain text, so it never holds a hash of a value."""
+    unseen = set(QUALIFIED_HASHES)
+    for _, relative, module in modules_outside(root, rust):
+        for call in QUALIFIER.finditer(module.syntax):
+            end = after_balanced(module.syntax, call.end(), TOKEN_GROUP_END["("], "(")
+            code = rust.read(module.path).code[module.offset + call.end():module.offset + end]
+            names = re.findall(r'"([^"]*)"', code)
+            hashes = [name for name in names if HASH_WORD.search(name)]
+            if not hashes and HASH_WORD.search(module.syntax, call.end(), end):
+                hashes = names[:1] or ["a constant"]
+            unseen.difference_update(hashes)
+            refuse_found(not set(hashes) <= QUALIFIED_HASHES.keys() and call, relative, module, rust,
+                         f"{', '.join(hashes)}: everybody reads a qualifier; a name with the hash of a value goes into "
+                         "NativeIdentity::withheld, otherwise QUALIFIED_HASHES says why")
+    return unseen
+
+
 # A name covers what every reader sees of the references in it (`capture_id`, `Digest::id`). A digest there would cover the
 # hidden values too, and each guess of one would give another name. These functions make a name of references and show it.
 SHOWN_NAMES = {Path("crates") / path: names for path, names in {
@@ -4196,6 +4234,7 @@ SHOWN_NAMES = {Path("crates") / path: names for path, names in {
     "culprit-protocol/src/diagnostic_revision/history.rs": {"episode_id"},
     "culprit-protocol/src/diagnostic_revision/investigations.rs": {"key", "population_stage_key"},
     "culprit-protocol/src/activity/focus.rs": {"focus_key"}, "culprit-protocol/src/recipes/cost.rs": {"key"},
+    "culprit-protocol/src/recipes/scope.rs": {"key"}, "culprit-protocol/src/source_read/scope.rs": {"key"},
     "culprit-core/src/collector_diagnostics.rs": {"step_id"}, "culprit-core/src/telemetry/investigations.rs": {"id"},
     "culprit-core/src/telemetry/source_read.rs": {"key"}, "culprit-warehouse/src/replay/artifacts/text.rs": {"binding"},
     "engines/mssql/knowledge/src/request_work/page_waits.rs": {"task_population_focus_key"},
@@ -4724,6 +4763,8 @@ def verify_semantic_boundaries(root=ROOT, *, strict=None):
         raise RuntimeError(f"SHOWN_NAMES lists functions that are gone: {sorted(gone)}")
     if (gone := verify_original_digests(root, rust)) and rust.strict:
         raise RuntimeError(f"PLAIN_DIGESTS names fields that are gone: {', '.join(sorted(gone))}")
+    if (gone := verify_qualifiers(root, rust)) and rust.strict:
+        raise RuntimeError(f"QUALIFIED_HASHES names qualifiers that are gone: {', '.join(sorted(gone))}")
     native_selector = verify_native_spec_boundary(root, rust)
     if rust.strict or (root / ROSTER_PATH / "engines.toml").is_file():
         verify_portable_profile_boundary(root, rust)

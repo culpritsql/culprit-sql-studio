@@ -1861,7 +1861,7 @@ class OriginalDigestTests(unittest.TestCase):
 
     def test_a_written_digest_has_the_type_that_withholds_itself_or_a_reason(self):
         for field in ("pub row_sha256: String", "pub text_md5: Option<String>", "plan_fingerprint: culprit_model::Digest",
-                      "sha256: &'a str", "definition_version: String", "record_id: String"):
+                      "sha256: &'a str", "definition_version: String", "record_id: String", "value_hash: String"):
             for source in (f"#[derive(Clone, Serialize)]\npub struct Row<'a> {{ pub id: String, {field} }}",
                            f"#[derive(Serialize, TS)]\n#[serde(tag = \"kind\")]\nenum Row {{ Known {{ {field}, }}, Gone }}"):
                 with self.subTest(source=source), self.assertRaisesRegex(RuntimeError, "OriginalDigest"):
@@ -1874,6 +1874,29 @@ class OriginalDigestTests(unittest.TestCase):
         gone = self.verify("#[derive(Serialize)]\npub struct Sql { pub sha256: Digest }")
         self.assertNotIn("Sql.sha256", gone)
         self.assertIn("RowReceipt.payload_digest", gone)
+
+
+class QualifierTests(unittest.TestCase):
+    def verify(self, source):
+        with tempfile.TemporaryDirectory() as temp:
+            root = Path(temp)
+            (root / "crates/engines/mssql/knowledge/src").mkdir(parents=True)
+            (root / "crates/engines/mssql/knowledge/Cargo.toml").write_text('[package]\nname = "tested"\n')
+            (root / "crates/engines/mssql/knowledge/src/lib.rs").write_text(source)
+            return BOUNDARIES.verify_qualifiers(root, BOUNDARIES.RustSources(root))
+
+    def test_a_qualifier_never_holds_the_hash_of_a_value(self):
+        for made in ('name.qualified("value_hash", key)', "name.qualified(VALUE_HASH, key)",
+                     'name.qualified("row", sha256(key))', 'name\n.qualifiers.insert("row".into(), key_hash.into())',
+                     'NativeIdentity { id, original: None, qualifiers: BTreeMap::from([("key_md5".into(), key)]) }'):
+            with self.subTest(made=made), self.assertRaisesRegex(RuntimeError, "NativeIdentity::withheld"):
+                self.verify(f"fn name() {{ {made} }}")
+        self.verify('fn name() { NativeIdentity::withheld(kind, format!("{kind} ({hash})")).qualified("table", name) }')
+
+    def test_a_hash_that_covers_no_value_has_a_reason(self):
+        gone = self.verify('fn name() { name.qualified("query_plan_hash", plan) }')
+        self.assertNotIn("query_plan_hash", gone)
+        self.assertIn("name_sha256", gone)
 
 
 class HandleTests(unittest.TestCase):

@@ -429,9 +429,6 @@ impl<N: super::NativeSessionDetails, L> ActivityPoint<Option<Box<super::Activity
     /// Ordinary export retains native evidence. Only this explicit sharing boundary withdraws private context.
     pub fn hide_context_for_sharing(&mut self) {
         culprit_model::hide_secrets(&mut self.database);
-        if let Some(wait) = &mut self.wait {
-            wait.hide_values_of_locks();
-        }
         if let Some(session) = self.session_context.as_deref_mut() {
             if let Some(library) = &mut session.client_library {
                 library.hide_secrets();

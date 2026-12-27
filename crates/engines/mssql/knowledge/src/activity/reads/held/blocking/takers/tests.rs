@@ -139,8 +139,11 @@ async fn a_session_that_has_gone_on_proves_nothing() {
         assert_eq!(lock_of(&read.answers, "55"), Some(&taker));
         let held = held_by(&read.answers, "55").unwrap();
         assert_eq!((held.seen_at.as_str(), held.transaction.as_str()), ("2026-11-13T11:00:01.123456700Z", "123"));
-        let resource = super::server_name(&held.resource);
-        assert_eq!(resource, ROW, "the transaction still has the lock in both cases");
+        assert_eq!(
+            held.resource.native.for_the_server(),
+            Some(ROW),
+            "the transaction still has the lock in both cases"
+        );
     }
 }
 

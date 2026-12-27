@@ -1,7 +1,7 @@
 //! Whether the statement at the end of the chain took the lock that the others wait for.
 //!
 //! What the poll saw is asked about, so a session that has gone on since then proves nothing.
-use super::super::{ActivityReader, SqlServerSession, resources::server_name};
+use super::super::{ActivityReader, SqlServerSession};
 use crate::activity::locks::MssqlObjectLockMode;
 use crate::request_work::lock_proof::{self as proof, LockHead, NotTried, ShownBy, UnknownTaker, lock_takers};
 use crate::rights;
@@ -60,8 +60,7 @@ impl ChainEnd {
     fn new(end: &ChainMember, wait: &AskedWait) -> Self {
         let wait_type = wait.native_type.clone().unwrap_or_default();
         let observed = wait.resources.first();
-        let named = observed.map(server_name);
-        let resource = named.as_deref();
+        let resource = observed.and_then(|lock| lock.native.for_the_server());
         let head = match (end.transaction.as_deref(), resource) {
             (Some(transaction), Some(resource)) => match end.last_request() {
                 Some((began, _)) => LockHead::idle(&end.key, began, transaction, &wait_type, resource),

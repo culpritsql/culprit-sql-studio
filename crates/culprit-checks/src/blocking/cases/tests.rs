@@ -36,9 +36,8 @@ fn unnamed() -> Option<ActivityWaitOwner> {
 }
 
 /// It waits for this lock, and nobody knows who has it.
-fn for_lock(id: &str, lock: &str) -> Point {
+fn for_lock(id: &str, native: NativeIdentity) -> Point {
     let mut row = waiter(id, None, 1_000);
-    let native = NativeIdentity::new(lock);
     row.wait.as_mut().unwrap().identified_resources =
         vec![ObservedWaitResource { kind: WaitResourceKind::DataLock, native }];
     row
@@ -279,17 +278,22 @@ fn a_read_that_learns_nothing_about_a_known_queue_opens_no_case_for_those_who_ca
     assert_eq!(only(&other).id, 2);
 }
 
+/// A reader without the originals sees one name for two rows of an index. The cases tell them apart all the same.
 #[test]
 fn whoever_waits_for_the_same_lock_is_one_case_although_nobody_knows_who_has_it() {
-    let two_locks = |first: &str, second: &str| {
-        let of = |lock: &'static str, id: &str| (0..3).map(|n| for_lock(&format!("{id}{n}"), lock)).collect::<Vec<_>>();
-        [of("7:3:2", first), of("7:3:9", second)].concat()
-    };
-    let first = read(&two_locks("6", "7"), &[]);
-    assert_eq!(first.iter().map(|case| (case.id, case.head.is_none())).collect::<Vec<_>>(), [(1, true), (2, true)]);
-    // Nobody who waited then waits now.
-    let next = read(&two_locks("8", "9"), &first);
-    assert_eq!(next.iter().map(|case| (case.id, case.joined.len())).collect::<Vec<_>>(), [(1, 0), (2, 0)]);
+    let row = |hash: &str| NativeIdentity::withheld("KEY: 7:3", format!("KEY: 7:3 ({hash})"));
+    for locks in [["7:3:2", "7:3:9"].map(NativeIdentity::new), ["8194443284a0", "61a06abd401c"].map(row)] {
+        let poll = |ids: [&str; 2]| {
+            let of =
+                |(lock, id): (&NativeIdentity, &str)| [0, 1, 2].map(|n| for_lock(&format!("{id}{n}"), lock.clone()));
+            locks.iter().zip(ids).flat_map(of).collect::<Vec<_>>()
+        };
+        let first = read(&poll(["6", "7"]), &[]);
+        assert_eq!(first.iter().map(|case| (case.id, case.head.is_none())).collect::<Vec<_>>(), [(1, true), (2, true)]);
+        // Nobody who waited then waits now.
+        let next = read(&poll(["8", "9"]), &first);
+        assert_eq!(next.iter().map(|case| (case.id, case.joined.len())).collect::<Vec<_>>(), [(1, 0), (2, 0)]);
+    }
 }
 
 const TABLE: &str = "waits for a table";
@@ -320,14 +324,16 @@ fn whoever_waits_for_a_lock_of_a_kind_that_the_server_does_not_list_is_in_one_ca
 fn a_case_goes_on_when_the_server_begins_to_list_the_locks_and_opens_no_second_one() {
     let unlisted: Vec<_> = (100..140).map(|id| not_listed(&id.to_string(), TABLE)).collect();
     let first = read(&unlisted, &[]);
-    let listed = |from: u32| (from..from + 3).map(|id| in_state(for_lock(&id.to_string(), "shop.items"), TABLE));
+    let listed = |from: u32| {
+        (from..from + 3).map(|id| in_state(for_lock(&id.to_string(), NativeIdentity::new("shop.items")), TABLE))
+    };
     let both = read(&unlisted[10..].iter().cloned().chain(listed(200)).collect::<Vec<_>>(), &first);
     assert_eq!((only(&both).id, only(&both).queue.as_ref()), (1, first[0].queue.as_ref()), "most of them are unlisted");
 
     let only_listed = read(&listed(300).collect::<Vec<_>>(), &both);
     assert_eq!(only(&only_listed).id, 1);
     assert_ne!(only(&only_listed).queue, first[0].queue, "now it's known by its table");
-    let other = in_state(for_lock("400", "shop.orders"), TABLE);
+    let other = in_state(for_lock("400", NativeIdentity::new("shop.orders")), TABLE);
     assert_eq!(read(&listed(300).chain([other]).collect::<Vec<_>>(), &only_listed).len(), 2);
 
     let behind = (300..340).map(|id| in_state(behind(&id.to_string(), "51"), TABLE)).chain([idle("51", "9001")]);

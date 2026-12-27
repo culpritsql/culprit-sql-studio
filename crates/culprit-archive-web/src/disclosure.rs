@@ -125,7 +125,7 @@ pub(crate) fn incident_report(
             all
         };
         for owner in targets {
-            incident.redact_for_sharing(owner.grammar())?;
+            incident.redact_for_grammar(owner.grammar())?;
         }
     }
     Ok(())

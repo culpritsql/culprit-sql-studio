@@ -24,7 +24,7 @@ use culprit_model::{
     finding::{Actionability, Category, Confidence, Impact, Subject, SubjectKind, VerificationBasis},
     plan::{DefinitionPayload, digest},
     time::SourceContinuity,
-    wait_resources::{ObservedWaitResource, VALUE_HASH, WaitResourceKind},
+    wait_resources::{ObservedWaitResource, WaitResourceKind},
 };
 use culprit_protocol::{
     ActivityWaitOwner, CollectionTarget, DiagnosticAnalysisStatus, DiagnosticEvidenceRef, DiagnosticLifecycle,
@@ -368,7 +368,7 @@ fn from_history(
             resource: Some(DerivedWaitResource::Identified {
                 resource: ObservedWaitResource {
                     kind: WaitResourceKind::DataLock,
-                    native: NativeIdentity::new(LOCKED_ROW).qualified(VALUE_HASH, HASH_OF_THE_ROW),
+                    native: NativeIdentity::withheld(LOCKED_ROW, format!("{LOCKED_ROW} ({HASH_OF_THE_ROW})")),
                 },
             }),
             object: Some(LOCKED_TABLE.into()),

@@ -378,30 +378,36 @@ fn a_shared_session_names_its_database_and_its_client() {
     assert_eq!(shared, original);
 }
 
-/// Two rows of one table look the same to whoever may not see values, and a request still waits for something.
+/// Whoever may not see values still sees that a request waits for two rows of one table.
 #[test]
-fn a_shared_session_waits_for_a_row_whose_hash_nobody_sees() {
+fn a_shared_session_waits_for_two_rows_whose_hashes_nobody_sees() {
     use culprit_model::{
         NativeIdentity,
-        wait_resources::{ObservedWaitResource, VALUE_HASH, WaitResourceKind},
+        advice_sql::for_any_reader,
+        wait_resources::{ObservedWaitResource, WaitResourceKind},
     };
 
+    const ROWS: &str = "KEY: 5:72057594043432960";
     let row = |hash: &str| ObservedWaitResource {
         kind: WaitResourceKind::DataLock,
-        native: NativeIdentity::new("KEY: 5:72057594043432960").qualified(VALUE_HASH, hash),
+        native: NativeIdentity::withheld(ROWS, format!("{ROWS} ({hash})")),
     };
     let mut shared = crate::telemetry::activity_frame::tests::idle_connection();
+    let hashes = ["8194443284a0", "61a06abd401c"];
     shared.wait = Some(culprit_protocol::activity::ActivityWait {
         class: None,
-        identified_resources: vec![row("8194443284a0"), row("61a06abd401c")],
+        identified_resources: hashes.map(row).into(),
         native_type: Some("LCK_M_U".into()),
         elapsed_ms: None,
         owners: vec![],
         resources: None,
     });
     shared.hide_context_for_sharing();
-    let [resource] = shared.wait.unwrap().identified_resources.try_into().unwrap();
-    assert_eq!(resource.native, NativeIdentity::new("KEY: 5:72057594043432960"));
+    let copy = for_any_reader(|| serde_json::to_string(&shared).unwrap());
+    assert!(hashes.iter().all(|hash| !copy.contains(hash)), "{copy}");
+    let opened: crate::telemetry::ActivityObservation = serde_json::from_str(&copy).unwrap();
+    let [one, other] = &opened.wait.as_ref().unwrap().identified_resources[..] else { panic!("{copy}") };
+    assert!(one != other && [one, other].iter().all(|row| row.is_valid() && row.native.id == ROWS));
 }
 
 #[test]

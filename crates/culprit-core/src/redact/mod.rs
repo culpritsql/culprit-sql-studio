@@ -154,7 +154,7 @@ fn redact_finding_with_grammars(
     let FindingFacts { base, case } = &mut f.facts;
     public(base); // Checks decides below for each of these facts.
     if let Some(case) = case {
-        case.redact_for_sharing(profile.grammar());
+        case.redact_for_grammar(profile.grammar());
     }
     let known_error = |error: &str| public_error_label(profile, error);
     culprit_checks::finding_names::redact_finding_fields(
