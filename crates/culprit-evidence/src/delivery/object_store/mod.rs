@@ -222,6 +222,12 @@ impl<D: RangeDomain> RecoveryRead<D> for TypedRecoveryReader<D> {
         Ok(value.body)
     }
 }
+/// Transport cost of a native original, including every immutable part of a shared plan batch.
+/// The writer's mutable lookup directory is never used to recover an original.
+pub fn is_payload_key(key: &str) -> bool {
+    matches!(key.split_once('/'), Some(("payloads" | "plan-batches" | "plan-pages" | "plan-bodies", _)))
+}
+
 pub fn validate_payload(batch: &PayloadObject) -> Result<()> {
     if !valid_digest(&batch.sha256)
         || (batch.plan_scope().is_none() && batch.object != format!("payloads/{}.ndjson", batch.sha256))

@@ -140,7 +140,7 @@ async fn projection_only_details_keep_missing_large_sql_explicit_without_native_
     assert_eq!(report.archive_work.recovery_objects, 0);
     assert_eq!(report.archive_work.recovery_bytes, 0);
     assert!(!serde_json::to_string(&report).unwrap().contains(&expected));
-    assert!(fixture.objects.reads.lock().unwrap()[start..].iter().all(|key| !key.starts_with("payloads/")));
+    assert!(fixture.objects.reads.lock().unwrap()[start..].iter().all(|key| !is_payload_key(key)));
 }
 #[tokio::test]
 async fn source_generated_unicode_chunks_reassemble_exact_full_sha_and_never_become_complete_payloads_or_parsed_plans()
@@ -243,7 +243,7 @@ async fn artifact_whole_object_budget_and_cancellation_keep_the_same_existing_ow
         Some(ErrorDetail::Delivery(DeliveryProblem::Capacity))
     );
     assert!(
-        fixture.objects.reads.lock().unwrap()[start..].iter().all(|key| !key.starts_with("payloads/")),
+        fixture.objects.reads.lock().unwrap()[start..].iter().all(|key| !is_payload_key(key)),
         "whole object admission precedes payload I/O"
     );
     fixture.objects.stall.store(true, Ordering::SeqCst);
@@ -347,7 +347,7 @@ async fn a_missing_original_stays_partial_and_manifest_tampering_never_publishes
     assert!(report.archive_work.root.is_some(), "absence still authenticates the same current root");
     assert_eq!(fixture.store.requests.load(Ordering::SeqCst), queries, "no neighboring warehouse row is requested");
     assert!(
-        fixture.objects.reads.lock().unwrap()[read_start..].iter().all(|key| !key.starts_with("payloads/")),
+        fixture.objects.reads.lock().unwrap()[read_start..].iter().all(|key| !is_payload_key(key)),
         "absence cannot fall through to another native body"
     );
     let (fixture, query, _) = long_sql().await;

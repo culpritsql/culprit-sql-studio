@@ -149,7 +149,7 @@ impl culprit_evidence::delivery::object_store::transport::ObjectReadTransport fo
         self.reads.lock().unwrap().push(key.into());
         if self.readonly.load(Ordering::SeqCst) {
             assert!(
-                !key.starts_with("payloads/") || self.allow_payloads.load(Ordering::SeqCst),
+                !is_payload_key(key) || self.allow_payloads.load(Ordering::SeqCst),
                 "investigation must not reread raw native payloads without opt-in"
             );
         }
@@ -161,7 +161,7 @@ impl culprit_evidence::delivery::object_store::transport::ObjectReadTransport fo
         Ok(self.entries.lock().unwrap().get(key).map(|(bytes, etag)| ObjectRead {
             etag: etag.clone(),
             bytes: bytes.len() as u64,
-            body: if key.starts_with("payloads/") && self.stall_payload_body.load(Ordering::SeqCst) {
+            body: if is_payload_key(key) && self.stall_payload_body.load(Ordering::SeqCst) {
                 Box::pin(StalledPayload {
                     active: self.active.clone(),
                     started: self.payload_started.clone(),

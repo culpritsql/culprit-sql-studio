@@ -5,6 +5,7 @@ use culprit_clickhouse_knowledge::evidence::{ClickHouseObservation, ClickhouseFa
 use super::lifecycle::fixture::Fixture;
 use super::*;
 use culprit_core::{evidence::CommittedRange, telemetry::*, *};
+use culprit_evidence::delivery::object_store::is_payload_key;
 use culprit_model::plan::digest;
 use culprit_model::{
     ErrorCode, MeasurementScope, Roster, SourceFailure,
@@ -51,11 +52,7 @@ async fn late_native_intervals_are_merged_through_one_session_and_the_real_findi
     let appended = fixture.append_capture(source, rows, 100_001).await;
     let setup_reads = fixture.objects.reads.lock().unwrap().clone();
     assert!(
-        appended
-            .manifest()
-            .batches
-            .iter()
-            .any(|batch| setup_reads.contains(&format!("payloads/{}.ndjson", batch.sha256))),
+        appended.manifest().batches.iter().any(|batch| setup_reads.contains(&batch.object)),
         "the genuine archive encoder authenticates canonical originals before this read action starts"
     );
     let read_start = setup_reads.len();
@@ -79,7 +76,7 @@ async fn late_native_intervals_are_merged_through_one_session_and_the_real_findi
     let action_reads = &reads[read_start..];
     assert!(!action_reads.is_empty(), "the action must authenticate the original metadata/projection proofs");
     assert!(
-        action_reads.iter().all(|key| !key.starts_with("payloads/")),
+        action_reads.iter().all(|key| !is_payload_key(key)),
         "this read-only action cannot hydrate optional native payloads: {action_reads:?}"
     );
     assert_eq!(report.archive_work.recovery_objects, 0);

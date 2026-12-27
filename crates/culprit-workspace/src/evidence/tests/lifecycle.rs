@@ -3,6 +3,7 @@ use crate::capture_fixtures::own_reports;
 use culprit_core::{EngineReport, EngineReportKind, telemetry::*};
 use culprit_evidence::analytical::evidence::EvidenceGapReason;
 use culprit_evidence::analytical::evidence::RecoveryPayloadBudget;
+use culprit_evidence::delivery::object_store::is_payload_key;
 use culprit_model::error_detail::{CollectionStop, DeliveryProblem};
 use culprit_model::{coverage::SourceState, error::ErrorDetail};
 use culprit_mssql::own_reports::{MssqlReport, MssqlReportKind};
@@ -31,7 +32,7 @@ async fn committed_request_memory_investigation_keeps_participants_and_native_so
         assert_eq!(report.entries.len(), records.len());
         assert_eq!(report.source_state, Some(expected_state));
         assert_eq!(fixture.objects.snapshot(), before, "investigation does not acquire a writer or change history");
-        assert!(fixture.objects.reads.lock().unwrap().iter().all(|key| !key.starts_with("payloads/")));
+        assert!(fixture.objects.reads.lock().unwrap().iter().all(|key| !is_payload_key(key)));
     }
 }
 
@@ -53,7 +54,7 @@ async fn committed_session_memory_investigation_keeps_instance_scope_and_trackin
         assert_eq!(report.source_state, Some(expected_state));
         assert_eq!(report.entries.len(), records.len());
         assert_eq!(before, fixture.objects.snapshot());
-        assert!(fixture.objects.reads.lock().unwrap().iter().all(|key| !key.starts_with("payloads/")));
+        assert!(fixture.objects.reads.lock().unwrap().iter().all(|key| !is_payload_key(key)));
     }
 }
 
@@ -71,7 +72,7 @@ async fn committed_page_wait_investigation_reads_only_authenticated_original_wai
         assert_eq!(analysis.report.source_state, Some(expected_state));
         assert_eq!(analysis.report.entries.len(), records.len());
         assert_eq!(before, fixture.objects.snapshot());
-        assert!(fixture.objects.reads.lock().unwrap().iter().all(|key| !key.starts_with("payloads/")));
+        assert!(fixture.objects.reads.lock().unwrap().iter().all(|key| !is_payload_key(key)));
     }
 }
 
@@ -132,7 +133,7 @@ async fn archive_read_uses_committed_proofs_and_existing_analysis_without_source
         "read must not initialize history, acquire an epoch or write proofs"
     );
     assert_eq!(*fixture.profiles.0.lock().unwrap(), ["bearer:archive-reader", "bearer:warehouse-reader"]);
-    assert!(fixture.objects.reads.lock().unwrap().iter().all(|key| !key.starts_with("payloads/")));
+    assert!(fixture.objects.reads.lock().unwrap().iter().all(|key| !is_payload_key(key)));
 }
 
 #[tokio::test]
@@ -147,12 +148,12 @@ async fn explicit_recovery_payload_reads_restore_exact_native_details_and_report
     assert_eq!(capture.gaps()[0].reason, EvidenceGapReason::DetailInRecovery);
     assert_eq!(capture.metrics().recovery_objects, 0);
     assert_eq!(capture.metrics().recovery_bytes, 0);
-    assert!(fixture.objects.reads.lock().unwrap().iter().all(|key| !key.starts_with("payloads/")));
+    assert!(fixture.objects.reads.lock().unwrap().iter().all(|key| !is_payload_key(key)));
 
     fixture.request.budget.recovery_payloads = Some(RecoveryPayloadBudget { max_objects: 1, max_bytes: 1 });
     let error = fixture.service.read(&fixture.request, &CancellationToken::new()).await.unwrap_err();
     assert_eq!(error.detail, Some(ErrorDetail::Delivery(DeliveryProblem::Capacity)));
-    assert!(fixture.objects.reads.lock().unwrap().iter().all(|key| !key.starts_with("payloads/")));
+    assert!(fixture.objects.reads.lock().unwrap().iter().all(|key| !is_payload_key(key)));
 
     fixture.objects.allow_payloads.store(true, Ordering::SeqCst);
     fixture.request.budget.recovery_payloads = Some(RecoveryPayloadBudget::default());
@@ -161,11 +162,8 @@ async fn explicit_recovery_payload_reads_restore_exact_native_details_and_report
     assert_eq!(capture.records().len(), 1);
     assert_eq!(capture.records()[0].row(), &ExportedRecord::new(&source, capture.capture(), original).unwrap());
     assert_eq!(capture.metrics().recovery_objects, 1);
-    let expected_bytes = before
-        .iter()
-        .filter(|(key, _)| key.starts_with("payloads/"))
-        .map(|(_, (bytes, _))| bytes.len() as u64)
-        .sum::<u64>();
+    let expected_bytes =
+        before.iter().filter(|(key, _)| is_payload_key(key)).map(|(_, (bytes, _))| bytes.len() as u64).sum::<u64>();
     assert_eq!(capture.metrics().recovery_bytes, expected_bytes);
     assert!(expected_bytes > 1024);
     let analysis =
@@ -194,7 +192,7 @@ async fn recovery_opt_in_does_not_replace_missing_rows_or_publication_with_raw_h
     assert!(capture.records().is_empty());
     assert_eq!(capture.gaps()[0].reason, EvidenceGapReason::NotPublished);
     assert_eq!(capture.metrics().recovery_objects, 0);
-    assert!(fixture.objects.reads.lock().unwrap().iter().all(|key| !key.starts_with("payloads/")));
+    assert!(fixture.objects.reads.lock().unwrap().iter().all(|key| !is_payload_key(key)));
     assert_eq!(fixture.objects.snapshot(), before);
 }
 
@@ -326,7 +324,7 @@ async fn cancellation_and_deadline_drop_the_raw_payload_body_without_changing_hi
     assert_eq!(error.detail, Some(ErrorDetail::CollectionStopped(CollectionStop::TimedOut)));
     assert!(fixture.store.requests.load(Ordering::SeqCst) > 0);
     assert_eq!(fixture.objects.active.load(Ordering::SeqCst), 0);
-    assert_eq!(fixture.objects.reads.lock().unwrap().iter().filter(|key| key.starts_with("payloads/")).count(), 1);
+    assert_eq!(fixture.objects.reads.lock().unwrap().iter().filter(|key| is_payload_key(key)).count(), 1);
     fixture.objects.payload_started.notified().await;
 
     fixture.request.budget.timeout_ms = 1000;

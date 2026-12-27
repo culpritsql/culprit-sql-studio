@@ -3,6 +3,7 @@ use culprit_evidence::analytical::evidence::EvidenceFamily;
 use culprit_evidence::analytical::evidence::EvidenceGapReason;
 use culprit_evidence::analytical::evidence::EvidenceReadBudget;
 use culprit_evidence::analytical::evidence::RecoveryPayloadBudget;
+use culprit_evidence::delivery::object_store::is_payload_key;
 use culprit_model::{
     error::ErrorDetail,
     error_detail::{CollectionStop, DeliveryProblem},
@@ -16,7 +17,7 @@ fn io_counts(fixture: &Fixture) -> (usize, usize) {
 }
 
 fn payload_reads(fixture: &Fixture) -> usize {
-    fixture.objects.reads.lock().unwrap().iter().filter(|key| key.starts_with("payloads/")).count()
+    fixture.objects.reads.lock().unwrap().iter().filter(|key| is_payload_key(key)).count()
 }
 
 async fn assert_poisoned(session: &mut EvidenceSession<'_>, fixture: &Fixture) {
@@ -142,6 +143,45 @@ async fn warehouse_queries_complete_responses_and_projection_proofs_share_one_ac
         assert_poisoned(&mut session, &fixture).await;
     }
     assert_eq!(fixture.objects.snapshot(), original_history);
+}
+
+#[tokio::test]
+async fn recovering_a_shared_plan_spends_one_original_and_no_more_proof_bytes_than_its_projection() {
+    use crate::capture_fixtures::queries::{query_evidence, query_store_evidence};
+    for (source, rows) in [query_evidence(), query_store_evidence("42")] {
+        let fixture = Fixture::new().await;
+        let range = fixture.append_capture(source, rows, 100_001).await;
+        let plans = EvidenceFamily::PlanDefinitions;
+        let batch = range.manifest().batches.iter().find(|batch| batch.stream == plans.stream()).unwrap();
+        fixture.corrupt_row(&range, plans.stream(), 0, "DefinitionId");
+        fixture.objects.reads.lock().unwrap().clear();
+
+        let token = CancellationToken::new();
+        let id = &range.manifest().range_id;
+        let mut projection = fixture.service.session(fixture.request.budget, &token).unwrap();
+        let damaged = projection.read(id, &[plans]).await.unwrap();
+        assert_eq!(damaged.gaps()[0].reason, EvidenceGapReason::Damaged);
+        assert_eq!(payload_reads(&fixture), 0);
+
+        let proof_bytes = projection.completed_metrics().proof_bytes;
+        let budget = EvidenceReadBudget {
+            max_proof_bytes: proof_bytes,
+            recovery_payloads: Some(RecoveryPayloadBudget { max_objects: 1, ..Default::default() }),
+            ..fixture.request.budget
+        };
+        fixture.objects.allow_payloads.store(true, Ordering::SeqCst);
+        let mut session = fixture.service.session(budget, &token).unwrap();
+        let restored = session.read(id, &[plans]).await.unwrap();
+        assert!(restored.is_read_complete(), "{:?}", restored.gaps());
+        assert_eq!(restored.records().len(), batch.rows.len());
+        let work = session.completed_metrics();
+        assert_eq!((work.recovery_objects, work.recovery_bytes), (1, batch.bytes));
+        assert_eq!(work.proof_bytes, proof_bytes);
+        let reads = fixture.objects.reads.lock().unwrap();
+        for part in ["plan-batches/", "plan-pages/", "plan-bodies/"] {
+            assert!(reads.iter().any(|key| key.starts_with(part)), "missing {part}");
+        }
+    }
 }
 
 #[tokio::test]
