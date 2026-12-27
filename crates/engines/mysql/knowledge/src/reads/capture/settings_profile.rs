@@ -7,7 +7,7 @@ const MAX_TOTAL_BYTES: u32 = 256 * 1024;
 const MAX_STATEMENT_MS: u32 = 1000;
 const MAX_SOURCE_MS: u32 = 5000;
 pub fn bounded_budget(requested: &CollectionBudget) -> CollectionBudget {
-    let mut budget = requested.clone();
+    let mut budget = requested.intersection(&CollectionBudget::ordinary_read());
     budget.max_snapshot_rows = budget.max_snapshot_rows.min(MAX_SETTINGS_ROWS);
     budget.page_rows = budget.page_rows.min(MAX_SETTINGS_ROWS).min(budget.max_snapshot_rows);
     budget.page_bytes = budget.page_bytes.min(MAX_PAGE_BYTES);

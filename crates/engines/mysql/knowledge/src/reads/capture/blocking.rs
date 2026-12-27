@@ -32,7 +32,7 @@ pub fn metadata_budget(requested: &CollectionBudget) -> CollectionBudget {
     bounded(requested, METADATA_MAX_QUERIES)
 }
 fn bounded(requested: &CollectionBudget, queries: u32) -> CollectionBudget {
-    let mut budget = requested.clone();
+    let mut budget = requested.intersection(&CollectionBudget::ordinary_read());
     budget.max_queries = budget.max_queries.min(queries);
     budget.max_snapshot_rows = budget.max_snapshot_rows.min(MAX_BLOCKING_PARTICIPANTS);
     budget.page_rows = budget.page_rows.min(MAX_BLOCKING_PARTICIPANTS);

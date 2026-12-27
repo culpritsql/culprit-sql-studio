@@ -39,7 +39,7 @@ impl DatabaseQuery for MemberLog {
             total_bytes: 256 * 1024,
             statement_timeout_ms: 1_000,
             total_timeout_ms: 5_000,
-            ..CollectionBudget::upper_limits()
+            ..CollectionBudget::ordinary_read()
         })
     }
 
