@@ -21,13 +21,11 @@ use culprit_protocol::{
 };
 use std::sync::Mutex;
 
-const MAX_EXPECTED_OUTPUTS: usize = 16;
 struct ExpectedOutput {
     primary: DiagnosticCaptureRef,
     description: DerivedDiagnosisDescription,
     digests: DerivedDigests,
 }
-#[derive(Clone)]
 struct DerivedDigests {
     incidents: Vec<String>,
     findings: Vec<String>,
@@ -35,7 +33,7 @@ struct DerivedDigests {
 }
 struct ObservingSynthesizer {
     real: Arc<dyn Synthesizer>,
-    expected: Arc<Mutex<Vec<ExpectedOutput>>>,
+    expected: Arc<Mutex<Option<ExpectedOutput>>>,
 }
 impl Synthesizer for ObservingSynthesizer {
     fn analyzer(&self) -> ComponentVersion {
@@ -88,10 +86,11 @@ impl Synthesizer for ObservingSynthesizer {
             })
             .collect::<Result<Vec<_>>>()?;
         let mut expected = self.expected.lock().map_err(|_| DeliveryProblem::Storage.error())?;
-        if expected.len() >= MAX_EXPECTED_OUTPUTS {
-            return Err(DeliveryProblem::Capacity.error());
+        // A single turn can commit one diagnosis. Keep its proof until that turn returns.
+        if expected.is_some() {
+            return Err(DeliveryProblem::Integrity.error());
         }
-        expected.push(ExpectedOutput {
+        *expected = Some(ExpectedOutput {
             primary: input.primary().original().clone(),
             description: output.description.clone(),
             digests: DerivedDigests { incidents: incident_digests, findings: finding_digests, changes: change_digests },
@@ -101,7 +100,7 @@ impl Synthesizer for ObservingSynthesizer {
 }
 pub(in crate::source_host::tests::monitoring) struct NativeSynthesis {
     automatic: AutomaticSynthesis,
-    expected: Arc<Mutex<Vec<ExpectedOutput>>>,
+    expected: Arc<Mutex<Option<ExpectedOutput>>>,
 }
 struct NativeDerivedOutput {
     incidents: Vec<DerivedIncident>,
@@ -112,7 +111,7 @@ impl NativeSynthesis {
         case::require_active(cancellation)?;
         let runtime = crate::CollectorRuntime::new(std::sync::Arc::new(culprit_portable_roster::builtin_roster()));
         let real = workspace.synthesizer()?;
-        let expected = Arc::new(Mutex::new(vec![]));
+        let expected = Arc::new(Mutex::new(None));
         let runtime =
             runtime.with_synthesizer(Arc::new(ObservingSynthesizer { real, expected: expected.clone() })).unwrap();
         let automatic = culprit_native_collector::collector_service::test_support::configured(&runtime, workspace)?;
@@ -143,17 +142,23 @@ impl NativeSynthesis {
         cancellation: &CancellationToken,
     ) -> Result<NativeDerivedOutput> {
         let mut output_rows = NativeDerivedOutput { incidents: vec![], findings: vec![] };
-        for _ in 0..=MAX_EXPECTED_OUTPUTS {
+        // The source is stopped. Allow one turn per queued job and one final check for idle.
+        let initial =
+            case::admitted(cancellation, outbox.delivery().synthesis_backlog(archive.operation(), ())).await?;
+        for _ in 0..=initial.pending {
             case::require_active(cancellation)?;
             let turn = case::admitted(
                 cancellation,
                 outbox.delivery().synthesize_pending(&self.automatic, archive.operation(), ()),
             )
             .await?;
-            let (primary, output) = match turn {
-                SynthesisTurn::Committed { primary, output, queue_retired: true, .. } => (primary, output),
-                SynthesisTurn::NothingNew { .. } => continue,
-                SynthesisTurn::Idle => {
+            let expected = self.expected.lock().map_err(|_| DeliveryProblem::Storage.error())?.take();
+            let (primary, output, expected) = match (turn, expected) {
+                (SynthesisTurn::Committed { primary, output, queue_retired: true, .. }, Some(expected)) => {
+                    (primary, output, expected)
+                }
+                (SynthesisTurn::NothingNew { .. }, None) => continue,
+                (SynthesisTurn::Idle, None) => {
                     let backlog =
                         case::admitted(cancellation, outbox.delivery().synthesis_backlog(archive.operation(), ()))
                             .await?;
@@ -176,20 +181,9 @@ impl NativeSynthesis {
             else {
                 return Err(DeliveryProblem::Integrity.error());
             };
-            let expected_digests = {
-                let expected = self.expected.lock().map_err(|_| DeliveryProblem::Storage.error())?;
-                let matching = expected
-                    .iter()
-                    .filter(|expected| {
-                        expected.primary == primary && expected.description.analysis_id == header.analysis_id
-                    })
-                    .collect::<Vec<_>>();
-                let [expected] = matching.as_slice() else { return Err(DeliveryProblem::Integrity.error()) };
-                if expected.description != **header {
-                    return Err(DeliveryProblem::Integrity.error());
-                }
-                expected.digests.clone()
-            };
+            if expected.primary != primary || expected.description != **header {
+                return Err(DeliveryProblem::Integrity.error());
+            }
             let entry = archive
                 .ready(outbox, cancellation)
                 .await?
@@ -200,7 +194,7 @@ impl NativeSynthesis {
             if stored.original != output || !stored.revisions.is_empty() {
                 return Err(DeliveryProblem::Integrity.error());
             }
-            verify_stored(&stored, &expected_digests)?;
+            verify_stored(&stored, &expected.digests)?;
             output_rows.incidents.extend(stored.incidents);
             output_rows.findings.extend(stored.findings);
         }
