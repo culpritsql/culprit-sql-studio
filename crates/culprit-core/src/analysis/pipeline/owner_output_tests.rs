@@ -208,7 +208,12 @@ fn admitted_replay_of_retained_input_matches_saved_serialization_with_all_engine
     let roster = culprit_portable_roster::builtin_roster();
     let owner = roster.require(&input.server.engine).unwrap();
     let pipeline = Pipeline::builtin();
-    let admitted = pipeline.run_admitted(input.clone(), &roster, owner).unwrap();
+    let mut admitted = pipeline.run_admitted(input.clone(), &roster, owner).unwrap();
+    // A new report keeps its input, so that it can be judged again. The demo is saved without this second copy.
+    let evidence = admitted.evidence.take().expect("the input of the replay");
+    assert!(evidence.collected.is_none() && evidence.recorded_changes.is_empty());
+    let [kept, given] = [&*evidence.input, input].map(|snapshot| serde_json::to_value(snapshot).unwrap());
+    assert!(kept == given, "{}", json_changes("input", &given, &kept).join("\n"));
     let revision = option_env!("CULPRIT_BUILD_REVISION").or(option_env!("GITHUB_SHA"));
     let analyzer = &admitted.provenance.analyzer;
     assert_eq!(analyzer.component, "culprit-checks");
