@@ -21,11 +21,11 @@ fn list(minute: u32, others: &[&str]) -> Frame {
 }
 
 /// Two lists in a row lack the member `c`, which the list before them had. The runtime reads the last one.
-pub(in crate::collector::fleet::investigations::tests) async fn missing_member() -> Harness {
+pub(in crate::collector::fleet::investigations::tests) async fn fixture() -> Harness {
     let mut fixture = Harness::with_shared_original(list(0, &["b", "c"])).await;
     fixture.read_before(list(5, &["b"])).await;
     fixture.backend.shared = Some(list(10, &["b"]));
-    fixture
+    that_answers(fixture, QUESTION, "fixture.group-member-log")
 }
 
 /// The server logged that it couldn't reach the member, and that the group took it out.
@@ -79,8 +79,7 @@ pub(in crate::collector::fleet::investigations) fn frame(
 
 #[tokio::test]
 async fn the_incident_about_a_missing_member_says_what_the_server_logged() {
-    let fixture = that_answers(missing_member().await, QUESTION, "fixture.group-member-log");
-    let mut runtime = Runtime::from_fixture(fixture).await;
+    let mut runtime = Runtime::from_fixture(fixture().await).await;
     assert!(runtime.enroll().await, "the incident has everything that the question needs");
     let job = runtime.take_focus().await;
     let result = runtime.execute(&job).await;
@@ -100,4 +99,19 @@ async fn the_incident_about_a_missing_member_says_what_the_server_logged() {
     assert!(said.starts_with("c.example:3306 became unreachable first, at"), "{said}");
     runtime.reconcile().await;
     assert!(!runtime.enroll().await, "it's asked once");
+}
+
+/// The operational read of a server also finds the way for the incidents of its databases, and the list of its group
+/// doesn't. So the list leaves the way to that read wherever somebody plans it.
+#[tokio::test]
+async fn the_list_of_a_group_finds_the_way_only_where_nobody_plans_the_operational_read() {
+    let mut runtime = Runtime::from_fixture(fixture().await).await;
+    assert!(runtime.investigations.bindings.get("target").is_some());
+    let planned = &mut runtime.investigations.targets[0].schedules;
+    let collection = ScheduledCollection::Snapshot { dataset: SnapshotDataset::Operational };
+    planned.push(FleetSchedule { id: "operational".into(), collection, ..planned[0].clone() });
+    runtime.investigations.bindings.invalidate("target");
+    runtime.fixture.backend.shared = Some(list(15, &["b"]));
+    runtime.baseline_again().await;
+    assert!(runtime.investigations.bindings.get("target").is_none());
 }

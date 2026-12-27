@@ -89,7 +89,8 @@ impl RouteBinding {
     pub fn matches_episode(&self, episode: &DiagnosticEpisode) -> bool {
         let scope = &episode.scope;
         if let CollectionTarget::Shared(resource) = &self.source.target {
-            return self.shared_owner.is_some()
+            // Only the operational read of a server knows its databases. Another one finds the way for the server's own.
+            return (self.shared_owner.is_some() || scope.target == self.source.target)
                 && self.source.is_partition_qualified()
                 && self.source.observation.snapshot().is_some()
                 && matches!(&scope.partition, SourcePartition::InstanceLocal { member: Some(member), .. }
@@ -213,8 +214,9 @@ impl RouteBindings {
                     && history.query_id_owner(&context.target).is_some()
             })
         });
+        // A database is a primary or a replica, and a read has to say which. A whole server has no such role.
         let native_authority = source.observation.activity().is_some()
-            || context.is_ok_and(|context| context.has_qualified_local_owner() && context.database_writable.is_some());
+            || context.is_ok_and(|context| context.has_qualified_local_owner() && context.missing_part().is_none());
         native_authority && (local_scope || acquired_history)
     }
 

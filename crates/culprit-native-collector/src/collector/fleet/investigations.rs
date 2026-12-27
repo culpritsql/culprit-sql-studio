@@ -109,6 +109,7 @@ impl Investigations {
             self.bindings.observe_shared(&job.target, source, owner, revision)?;
         } else if (matches!(job.schedule.collection, ScheduledCollection::Activity { .. })
             || DiagnosticSourceKind::supports_collection(job.schedule.collection.collection()))
+            && !self.has_operational_read(&job.target)
             && result.event.status == CollectionStatus::Complete
             && let (Some(source), Some(revision)) = (&result.source, route)
             && RouteBindings::accepts_source(source)
@@ -116,6 +117,15 @@ impl Investigations {
             self.bindings.observe(&job.target, source, revision)?;
         }
         Ok(())
+    }
+
+    /// The operational read of a whole server finds the way for the incidents of all its databases, so no other read of
+    /// that server takes its place, not even before the first one. Where nobody plans it, as for a MySQL group, the other
+    /// reads find the way for the incidents of the server itself.
+    fn has_operational_read(&self, target: &str) -> bool {
+        self.targets.iter().filter(|planned| planned.id == target).any(|planned| {
+            planned.schedules.iter().any(|schedule| shared_owner_baseline(&planned.subject, &schedule.collection))
+        })
     }
 }
 

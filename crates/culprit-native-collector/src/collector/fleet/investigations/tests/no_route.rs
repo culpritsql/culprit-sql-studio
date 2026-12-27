@@ -4,7 +4,7 @@ use super::super::Investigations;
 use super::{
     recorded::original_incident,
     runtime::Runtime,
-    source_reads::{query_history, temporary, workers},
+    source_reads::{group_members, query_history, temporary, workers},
     support::{Harness, WITHOUT_RECIPES, assert_no_lost_change, boxed},
 };
 use crate::collector::outbox::pass;
@@ -12,6 +12,7 @@ use culprit_clickhouse_knowledge::own_conditions::ClickhouseConditionFamily;
 use culprit_core::telemetry::*;
 use culprit_model::SharedResourceKind;
 use culprit_mssql::dataset::IncidentFamily;
+use culprit_mysql_knowledge::incidents::MysqlIncidentFamily;
 use culprit_protocol::{CollectionTarget, collector_fleet::DiagnosticAnalysisIssue};
 use std::time::Duration;
 
@@ -31,6 +32,8 @@ enum Place {
     Server,
     Node,
     Pool,
+    /// The members of a group, as one server lists them. Nobody plans the operational read of such a server.
+    Group,
 }
 
 impl Place {
@@ -42,7 +45,8 @@ impl Place {
             Self::EndedQueries => Self::Server,
             Self::Server => Self::Node,
             Self::Node => Self::Pool,
-            Self::Pool => return None,
+            Self::Pool => Self::Group,
+            Self::Group => return None,
         })
     }
 
@@ -63,7 +67,20 @@ impl Place {
                 DiagnosticSourceKind::Engine(EngineConditionSource::Clickhouse(family)) => match family {
                     ClickhouseConditionFamily::Operational => Self::EndedQueries,
                 },
-                DiagnosticSourceKind::Provider(_)
+                DiagnosticSourceKind::Provider(ProviderIncidentSource::Mysql(family)) => match family {
+                    MysqlIncidentFamily::Group => return Some(Self::Group),
+                    MysqlIncidentFamily::Allocators
+                    | MysqlIncidentFamily::Channels
+                    | MysqlIncidentFamily::Digests
+                    | MysqlIncidentFamily::GlobalStatus
+                    | MysqlIncidentFamily::ThreadPool
+                    | MysqlIncidentFamily::Galera => return None,
+                },
+                DiagnosticSourceKind::Provider(
+                    ProviderIncidentSource::Mssql(_)
+                    | ProviderIncidentSource::Postgres(_)
+                    | ProviderIncidentSource::Yugabyte(_),
+                )
                 | DiagnosticSourceKind::NativeFailures
                 | DiagnosticSourceKind::QueryHistory
                 | DiagnosticSourceKind::Deadlocks
@@ -97,6 +114,7 @@ impl Place {
             Self::Server => shared(SharedResourceKind::Instance).await,
             Self::Node => shared(SharedResourceKind::Node).await,
             Self::Pool => shared(SharedResourceKind::Pool).await,
+            Self::Group => boxed(|| async { Runtime::from_fixture(group_members::fixture().await).await }).await,
         }
     }
 }

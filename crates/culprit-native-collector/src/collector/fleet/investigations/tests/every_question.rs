@@ -27,13 +27,7 @@ pub(super) async fn incidents_that_ask(question: SourceReadQuestion) -> Vec<Runt
         Mysql(MysqlQuestion::MetadataLockContext) => {
             boxed(move || async move { from(metadata_lock(question).await).await }).await
         }
-        Mysql(MysqlQuestion::GroupMemberLog) => {
-            boxed(move || async move {
-                let fixture = group_members::missing_member().await;
-                from(that_answers(fixture, question, "fixture.group-member-log")).await
-            })
-            .await
-        }
+        Mysql(MysqlQuestion::GroupMemberLog) => boxed(|| async { from(group_members::fixture().await).await }).await,
         Mssql(question) => match question {
             MssqlQuestion::CompilationHistory => {
                 let failing_hour =
