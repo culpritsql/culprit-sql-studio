@@ -266,3 +266,6 @@ fn words(xid: &XidAge<'_>) -> Words {
     });
     words
 }
+
+#[cfg(test)]
+mod tests;
