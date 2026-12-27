@@ -4246,7 +4246,7 @@
     "analyzer": {
       "component": "culprit-checks",
       "revision": null,
-      "version": "0.7.3"
+      "version": "0.7.4"
     },
     "baselines": [],
     "collection": null,
@@ -4382,7 +4382,7 @@
     "previous_analyzer": {
       "component": "culprit-checks",
       "revision": null,
-      "version": "0.7.1"
+      "version": "0.7.3"
     }
   },
   "refinement": [
@@ -5078,7 +5078,7 @@
         "table": "order_items"
       }
     ],
-    "format": 74,
+    "format": 75,
     "histograms": null,
     "id": "20261011T160540.394Z",
     "identity": {

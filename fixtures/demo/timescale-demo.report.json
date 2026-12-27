@@ -1339,7 +1339,7 @@
     "analyzer": {
       "component": "culprit-checks",
       "revision": null,
-      "version": "0.7.3"
+      "version": "0.7.4"
     },
     "baselines": [],
     "collection": null,
@@ -1475,7 +1475,7 @@
     "previous_analyzer": {
       "component": "culprit-checks",
       "revision": null,
-      "version": "0.7.1"
+      "version": "0.7.3"
     }
   },
   "refinement": [
@@ -1615,7 +1615,7 @@
     "environment": "local",
     "evictions_before": null,
     "foreign_keys": [],
-    "format": 74,
+    "format": 75,
     "histograms": null,
     "id": "20261023T213241Z",
     "identity": {
