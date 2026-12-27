@@ -192,7 +192,8 @@ mod fixtures {
         assert_eq!(actual, ValueAdmissionError::Refused(expected.clone()));
         let existing =
             culprit_model::error::Error::invalid(culprit_model::message!("engine.connection.unknown_engine"))
-                .with_hint("mssql");
+                .with_hint("mssql")
+                .with_detail(culprit_model::ErrorDetail::EngineMissing);
         let rendered = |error| serde_json::to_value(error).unwrap();
         assert_eq!(rendered(culprit_model::error::Error::from(expected)), rendered(existing.clone()));
         assert_eq!(rendered(culprit_model::error::Error::from(actual)), rendered(existing));
