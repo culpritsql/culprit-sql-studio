@@ -687,6 +687,35 @@ WHERE q.query_hash IN (SELECT s.query_hash FROM sys.dm_exec_query_stats s CROSS 
     return int(most) if most.isdigit() else None
 
 
+def kept_of_each(server):
+    """What the server keeps of each statement, by the name that Culprit gives its text."""
+    return {row[0]: [float(number) for number in row[1:]] for row in map(str.split, server.value(KEPT, database="measured").splitlines())}
+
+
+def nobody_costs_nothing(server):
+    """Ask about a statement that nobody ever sent, in each way that the script asks about Culprit's. Whatever that one has is the script's
+    own work, and then no number of this run can be trusted."""
+    nobody, file = secrets.token_hex(32), f"measured_nobody_{secrets.token_hex(3)}"
+    mark = lambda edge: server.sql(f"SELECT /* culprit cost {edge} nobody 0 */ 1", database="measured", host="again")
+    server.record(file, True)
+    mark("start")
+    # Whoever asks about a name writes it into a text of its own. So the second time finds the first one.
+    tempdb = [tempdb_kb(server, [nobody]) for _ in range(2)]
+    kept = kept_of_each(server).get(nobody)
+    mark("end")
+    server.sql("ALTER EVENT SESSION measured ON SERVER STATE = STOP;")
+    events = server.recorded(file).get(("nobody", 0))
+    if events is None:
+        raise RuntimeError("the server didn't write down the marks of the made-up statement, so nothing says whom the numbers belong to")
+    used = used_by(events)
+    found = {field: used[field] for field in ("cpu_time", "logical_reads", "physical_reads", "writes", "log_bytes", "tempdb_log_bytes") if used[field]}
+    # A row of the server with nothing but zeros is already one too many.
+    found |= {what: said for what, said in (("tempdb", max((most for most in tempdb if most is not None), default=None)), ("kept", kept)) if said is not None}
+    if found:
+        raise RuntimeError(f"a statement that nobody ever sent has a cost, so the script counts its own work as Culprit's: {found}")
+    print("a made-up statement costs nothing", flush=True)
+
+
 class Stages:
     """Sends the reads in one stage after the other. `found` has what each of them cost there, and `keep` gets it after each stage, for a
     run that is stopped."""
@@ -705,7 +734,7 @@ class Stages:
         with server.processors(busy := {}):
             answers = again(server, {read: self.sent[read] for read in chosen}, rounds) or [] if past_the_check else send(server, self.harness, chosen, rounds, login)
         server.sql("ALTER EVENT SESSION measured ON SERVER STATE = STOP;")
-        kept = {row[0]: [float(number) for number in row[1:]] for row in map(str.split, server.value(KEPT).splitlines())}
+        kept = kept_of_each(server)
         of = {read: [row["answer"] for row in answers if row["read"] == read] for read, wanted in chosen.items() if wanted}
         for read, own in of.items():
             self.found.setdefault(read, {})[name] = {"answers": own}
@@ -853,6 +882,7 @@ def main():
             print(f"{name}: growing", flush=True)
             server.grow(SIZES[name])
             print(f"{name}: grown in {time.monotonic() - started:.0f} s", flush=True)
+            nobody_costs_nothing(server)
             if chosen.states:
                 # What a read sends is learned on the calm server, and nothing empties a full log.
                 states = [state for state in STATES if state == "calm" or state in chosen.states]
