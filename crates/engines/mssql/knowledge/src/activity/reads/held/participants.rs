@@ -1,6 +1,7 @@
 pub mod payloads;
 
 use super::{ActivityFrame, ActivityReader, ActivityRecord, RequestLocator};
+use crate::activity::FRAME_CLOCK_AGAIN;
 use crate::request_work::original::REQUEST_PLAN;
 use crate::row::NativeRow;
 use crate::row::{invalid_data, optional_counter, optional_text, text};
@@ -65,8 +66,12 @@ impl Check {
     }
 
     pub fn decode(row: &NativeRow) -> Result<Self> {
+        Self::at(crate::row::code::<usize>(row, "ordinal")?, row)
+    }
+
+    fn at(ordinal: usize, row: &NativeRow) -> Result<Self> {
         Ok(Self {
-            ordinal: crate::row::code::<usize>(row, "ordinal")?,
+            ordinal,
             at: canonical_time(&text(row, "observed_at")?)?,
             session: optional_counter(row, "checked_session_id")?,
             login: native_time(row, "checked_session_generation")?,
@@ -243,13 +248,57 @@ fn signed_integer(row: &NativeRow, name: &str) -> Result<Option<i32>> {
     Ok(crate::row::optional_code::<i32>(row, name)?)
 }
 
-pub const CHECK_COLUMNS: &str = r#"a.ordinal,CONVERT(varchar(40),@at,126)+'Z' AS observed_at,
+macro_rules! checked_columns {
+    () => {
+        r#"CONVERT(varchar(40),@at,126)+'Z' AS observed_at,
  r.session_id AS checked_session_id,CONVERT(varchar(40),CAST(s.login_time AS datetime2),126) AS checked_session_generation,
  r.request_id AS checked_request_id,CONVERT(varchar(40),CAST(r.start_time AS datetime2),126) AS checked_request_generation,
  CONVERT(varchar(128),r.sql_handle,2) AS checked_sql_handle,r.statement_start_offset AS checked_begin,r.statement_end_offset AS checked_end,
  r.database_id AS checked_database_id,r.wait_type AS checked_wait_type,r.wait_resource AS checked_wait_resource,
  CONVERT(varchar(128),r.plan_handle,2) AS checked_plan_handle,CONVERT(varchar(16),r.query_hash,2) AS checked_query_hash,
- CONVERT(varchar(16),r.query_plan_hash,2) AS checked_plan_hash"#;
+ CONVERT(varchar(16),r.query_plan_hash,2) AS checked_plan_hash"#
+    };
+}
+pub const CHECK_COLUMNS: &str = concat!("a.ordinal,", checked_columns!());
+
+/// Finds the session and the request that `a` names, if they are still there.
+const CHECKED: &str = "LEFT JOIN sys.dm_exec_sessions s ON s.session_id=a.session_id
+LEFT JOIN sys.dm_exec_requests r ON r.session_id=a.session_id AND r.request_id=a.request_id";
+
+/// The same check as a part of a batch that began with the clock of a frame. `requests` is a query for the `session_id` and the
+/// `request_id` of those that the batch has chosen itself. [`checks_in_a_batch`] reads the answer.
+pub fn check_in_a_batch(requests: &str) -> String {
+    format!(
+        "{FRAME_CLOCK_AGAIN}SELECT /* culprit */ a.session_id AS asked_session_id,a.request_id AS asked_request_id,{columns}
+FROM({requests}) a
+{CHECKED}
+OPTION(MAXDOP 1,LOOP JOIN);
+",
+        columns = checked_columns!(),
+    )
+}
+
+/// One check for each request of the frame, by its place there. The batch can have checked more than that.
+pub fn checks_in_a_batch(frame: &ActivityFrame, rows: &[NativeRow]) -> Result<BTreeMap<usize, Check>> {
+    let mut answered = BTreeMap::new();
+    for row in rows {
+        let request = (text_id(row, "asked_session_id")?, text_id(row, "asked_request_id")?);
+        if answered.insert(request, row).is_some() {
+            return Err(invalid_data());
+        }
+    }
+    let check = |(index, record): (usize, &ActivityRecord)| {
+        let ActivityKey { session, request, .. } = &record.facts.key;
+        let request = request.as_ref().ok_or_else(invalid_data)?;
+        let row = answered.get(&(session.id.clone(), request.id.clone())).ok_or_else(invalid_data)?;
+        Ok((index, Check::at(index, row)?))
+    };
+    frame.records.iter().enumerate().map(check).collect()
+}
+
+fn text_id(row: &NativeRow, name: &str) -> Result<String> {
+    optional_counter(row, name)?.ok_or_else(invalid_data)
+}
 
 pub(crate) fn participants_sql() -> String {
     participant_query("", "")
@@ -266,8 +315,7 @@ SELECT /* culprit */ {CHECK_COLUMNS}{extra_columns}
 FROM @targets.nodes('/activity/row') t(n)
 CROSS APPLY(SELECT t.n.value('@ordinal[1]','int') AS ordinal,t.n.value('@session[1]','int') AS session_id,
  t.n.value('@request[1]','int') AS request_id) a
-LEFT JOIN sys.dm_exec_sessions s ON s.session_id=a.session_id
-LEFT JOIN sys.dm_exec_requests r ON r.session_id=a.session_id AND r.request_id=a.request_id
+{CHECKED}
 {extra_joins}
 OPTION(MAXDOP 1,LOOP JOIN)"#
     )

@@ -123,6 +123,7 @@ impl Server {
         ScriptedSession {
             server: self,
             answers,
+            batches: vec![],
             refuses: None,
             hides_transactions: false,
             query_limit: u32::MAX,
@@ -142,6 +143,8 @@ pub(in crate::telemetry) type Answer = (&'static [&'static str], Vec<Rec>);
 pub(in crate::telemetry) struct ScriptedSession {
     pub(in crate::telemetry) server: Server,
     pub(in crate::telemetry) answers: Vec<Answer>,
+    /// The results of each batch with this part.
+    pub(in crate::telemetry) batches: Vec<(&'static str, Vec<Vec<Rec>>)>,
     /// The login lacks the right for every statement with this part.
     pub(in crate::telemetry) refuses: Option<&'static str>,
     /// The login may not read the views about transactions.
@@ -153,6 +156,13 @@ pub(in crate::telemetry) struct ScriptedSession {
     pub(in crate::telemetry) stream: Vec<Rec>,
     /// Some reads look at the load of the server only when they are approved.
     pub(in crate::telemetry) approval: Option<culprit_read::NativeProfileGuard>,
+}
+
+impl ScriptedSession {
+    pub(in crate::telemetry) fn with_batch(mut self, part: &'static str, results: Vec<Vec<Rec>>) -> Self {
+        self.batches.push((part, results));
+        self
+    }
 }
 
 impl NativeRead for ScriptedSession {}
@@ -213,6 +223,22 @@ impl SqlServerSession for ScriptedSession {
             rows.retain(|row| listed(crate::read::integer(row, "id").unwrap()));
         }
         Ok(rows)
+    }
+
+    async fn query_results(
+        &mut self,
+        sql: &str,
+        _: Vec<SqlParameter>,
+        row_limits: &[usize],
+    ) -> ReadResult<Vec<Vec<Rec>>> {
+        if self.queries() == self.query_limit {
+            return Err(ReadError::Stopped(CollectionStop::QueryLimit));
+        }
+        self.sent.push(sql.to_owned());
+        let batch = self.batches.iter().find(|(part, _)| sql.contains(part));
+        let results = batch.unwrap_or_else(|| panic!("the script has no batch for:\n{sql}")).1.clone();
+        assert_eq!(results.len(), row_limits.len());
+        Ok(results)
     }
 
     fn queries(&self) -> u32 {

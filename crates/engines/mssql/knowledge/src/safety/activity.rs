@@ -69,8 +69,7 @@ pub(crate) fn current_work() -> Vec<String> {
 }
 
 pub(crate) fn execution_profile(budget: &CollectionBudget) -> Vec<String> {
-    let mut statements =
-        projections(|identity, fields| workers::observation_for(identity, fields, workers::WorkerSelection::Request));
+    let mut statements = projections(workers::of_request);
     let limit = held::current_execution_profile::profile_limit(budget);
     statements.extend([
         held::current_request_work::point_sql(),
@@ -144,9 +143,8 @@ pub(crate) fn task_space() -> Vec<String> {
 }
 
 pub(crate) fn worker_starvation() -> Vec<String> {
-    let mut statements = projections(workers::observation);
+    let mut statements = projections(workers::answer);
     statements.push(statement_texts::query());
-    statements.push(participants::participants_sql());
     statements
 }
 

@@ -1,7 +1,7 @@
 //! Composed SQL Server worker-starvation source-question tests driven through the installed SQL Server binding.
 
 use culprit_core::telemetry::NativeDataset;
-use culprit_mssql::activity::reads::held::fixture::details;
+use culprit_mssql::activity::reads::held::worker_starvation::fixture as native;
 use culprit_mssql_portable::capture::{MssqlDataset, MssqlQuestion};
 
 use super::*;
@@ -32,87 +32,9 @@ fn instance_resource() -> SharedResourceIdentity {
     }
 }
 
-fn authority(edition: i64) -> Replies {
-    if edition == 5 {
-        vec![Ok(vec![database_context(5)])]
-    } else {
-        vec![Ok(vec![instance_metadata()]), Ok(vec![instance_epoch(100)]), Ok(vec![database_context(3)])]
-    }
-}
-
-fn worker_row(edition: i64) -> NativeRow {
-    let major = Val::Int(if edition == 5 { 12 } else { 16 });
-    let server = [("edition", Val::Int(edition)), ("major", major), ("blocking_session_id", Val::Int(0))];
-    let raw = replace(&activity_metadata_row(42), &server);
-    let mut fields: Vec<(String, Val)> = raw.columns().map(|(key, value)| (key.to_owned(), value.clone())).collect();
-    fields.extend([
-        ("worker_visibility".into(), Val::Int(1)),
-        ("worker_row_kind".into(), Val::Int(1)),
-        ("worker_task_address".into(), Val::Text("0000000000000001".into())),
-        ("worker_task_state".into(), Val::Text("RUNNING".into())),
-        ("worker_scheduler_id".into(), Val::Int(0)),
-        ("worker_node_id".into(), Val::Int(0)),
-        ("worker_scheduler_queue_count".into(), Val::Int(1)),
-        ("worker_session_id".into(), Val::Int(42)),
-        ("worker_request_id".into(), Val::Int(0)),
-        ("worker_execution_context_id".into(), Val::Int(1)),
-        ("assigned_worker_address".into(), Val::Text("0000000000000002".into())),
-        ("worker_current_task_address".into(), Val::Text("0000000000000001".into())),
-        ("worker_created_ms_ticks".into(), Val::Int(10)),
-        ("task_bound_ms_ticks".into(), Val::Int(11)),
-        ("worker_state".into(), Val::Text("RUNNING".into())),
-        ("is_preemptive".into(), Val::Int(0)),
-        ("worker_waiting_task_address".into(), Val::Null),
-        ("worker_wait_session_id".into(), Val::Null),
-        ("worker_wait_execution_context_id".into(), Val::Null),
-        ("worker_wait_request_id".into(), Val::Null),
-        ("worker_wait_scheduler_id".into(), Val::Null),
-        ("worker_wait_node_id".into(), Val::Null),
-        ("worker_wait_type".into(), Val::Null),
-        ("worker_wait_ms".into(), Val::Null),
-        ("worker_blocking_task_address".into(), Val::Null),
-        ("worker_blocking_session_id".into(), Val::Null),
-        ("worker_blocking_execution_context_id".into(), Val::Null),
-    ]);
-    let refs: Vec<(&str, Val)> = fields.iter().map(|(key, value)| (key.as_str(), value.clone())).collect();
-    NativeRow::of(&refs)
-}
-
-fn participant(ordinal: usize, row: &NativeRow) -> NativeRow {
-    let get = |name: &str| row.columns().find(|(k, _)| *k == name).map(|(_, v)| v.clone()).unwrap();
-    NativeRow::of(&[
-        ("ordinal", Val::Int(ordinal as i64)),
-        ("observed_at", Val::Text("2020-01-01T06:00:00Z".into())),
-        ("checked_plan_handle", Val::Text("CD".repeat(64))),
-        ("checked_plan_hash", Val::Text("FEDCBA9876543210".into())),
-        ("checked_session_id", get("session_id")),
-        ("checked_session_generation", get("session_generation")),
-        ("checked_request_id", get("request_id")),
-        ("checked_request_generation", get("request_generation")),
-        ("checked_sql_handle", get("sql_handle")),
-        ("checked_begin", get("statement_start")),
-        ("checked_end", get("statement_end")),
-        ("checked_database_id", get("request_database_id")),
-        ("checked_wait_type", get("wait_type")),
-        ("checked_wait_resource", get("wait_resource")),
-        ("checked_query_hash", get("query_hash")),
-    ])
-}
-
+/// The script of the question's own tests, for an adapter that knows only its own kind of error.
 fn replies(edition: i64) -> Replies {
-    let mut rows = if edition == 5 { vec![Ok(vec![azure_platform()])] } else { vec![] };
-    rows.extend(authority(edition));
-    let native = worker_row(edition);
-    let check = participant(0, &native);
-    rows.extend([
-        Ok(vec![native]),
-        Ok(vec![check.clone()]),
-        Ok(vec![details(0, "SELECT value FROM dbo.orders WHERE id=42")]),
-        Ok(vec![check]),
-    ]);
-    rows.extend(authority(edition));
-    rows.extend(authority(edition));
-    rows
+    native::replies(edition).into_iter().map(|reply| Ok(reply.unwrap())).collect()
 }
 
 fn build_question_request(description: CollectionDescription, record: TelemetryRecord) -> CollectionRequest {
@@ -297,7 +219,7 @@ pub(super) async fn question() -> (&'static str, CollectionRequest, Replies) {
 }
 
 #[tokio::test]
-async fn one_setup_is_inside_the_total_and_a_tighter_caller_cannot_spend_it_on_final_verification() {
+async fn one_setup_is_inside_the_total_and_the_answer_needs_no_final_verification() {
     let base = database_worker_request(3, true).await;
     assert!(SourceReadQuestion::Mssql(MssqlQuestion::WorkerStarvation).selector().matches(&base));
     assert!(
@@ -306,25 +228,26 @@ async fn one_setup_is_inside_the_total_and_a_tighter_caller_cannot_spend_it_on_f
         ))))
         .matches(&base)
     );
-    for (total, verified) in [(14, true), (13, false)] {
+    // Both source proofs fit in eight including setup. One more dispatch also gets the SQL.
+    for (total, answered) in [(9, true), (8, true), (7, false)] {
         let mut req = base.clone();
         req.budget.max_queries = total;
         let (mut source, _) = source(replies(3), &req, Some(1));
-        let description = source.describe().await.unwrap();
+        let described = source.describe().await;
+        if !answered {
+            assert_eq!(CollectionStop::from_error(&described.err().unwrap()), CollectionStop::QueryLimit);
+            assert_eq!(source.close().await, SourceShutdown::Quiescent);
+            continue;
+        }
+        let description = described.unwrap();
         assert!(description.partition_is_consistent());
-        assert_eq!(source.query_count(), 10);
+        assert_eq!(source.query_count(), total - 1);
         let rows = drain_stream(source.as_mut(), TelemetryStream::OperationalSamples).await;
         assert_eq!(rows.len(), 1);
         assert!(rows[0].is_valid());
         let _ = export_roundtrip(&description, &format!("worker-{total}"), rows[0].clone());
-        let finish = source.finish().await;
-        if verified {
-            assert_eq!(finish.unwrap(), SourceCompletion::Verified);
-            assert_eq!(source.query_count(), 13);
-        } else {
-            assert_eq!(CollectionStop::from_error(&finish.unwrap_err()), CollectionStop::QueryLimit);
-            assert_eq!(source.query_count(), 12);
-        }
+        assert_eq!(source.finish().await.unwrap(), SourceCompletion::Verified);
+        assert_eq!(source.query_count(), total - 1);
         assert_eq!(source.close().await, SourceShutdown::Quiescent);
     }
 }
@@ -333,15 +256,15 @@ async fn one_setup_is_inside_the_total_and_a_tighter_caller_cannot_spend_it_on_f
 async fn shared_question_retains_the_native_member_and_readonly_database_execution_remains_distinct() {
     for shared in [false, true] {
         let req = if shared { shared_instance_worker_request().await } else { database_worker_request(3, false).await };
-        let mut native = replies(3);
+        let mut answers = replies(3);
         if !shared {
-            for index in [2, 3, 9, 12] {
-                for row in native[index].as_mut().unwrap() {
+            for index in [2, native::TASKS, native::SERVER] {
+                for row in answers[index].as_mut().unwrap() {
                     *row = replace(row, &[("updateability", Val::Text("READ_ONLY".into()))]);
                 }
             }
         }
-        let (mut source, _) = source(native, &req, Some(1));
+        let (mut source, _) = source(answers, &req, Some(1));
         let description = source.describe().await.unwrap();
         let rows = drain_stream(source.as_mut(), TelemetryStream::OperationalSamples).await;
         let TelemetryRecord::Operational(Observation {
@@ -382,12 +305,12 @@ async fn construction_with_setup_only_refuses_without_native_open_and_broad_snap
 }
 
 #[tokio::test]
-async fn capped_native_rosters_stay_partial_and_azure_counts_include_the_same_final_owner_check() {
+async fn capped_native_rosters_stay_partial_and_azure_asks_once_more_which_server_it_is() {
     let mut req = database_worker_request(3, true).await;
     req.budget.max_snapshot_rows = 2;
-    let mut native = replies(3);
-    native[3] = Ok(vec![worker_row(3); 2]);
-    let (mut source, _) = source(native, &req, Some(1));
+    let mut answers = replies(3);
+    answers[native::TASKS] = Ok(vec![native::row(3); 2]);
+    let (mut source, _) = source(answers, &req, Some(1));
     let description = source.describe().await.unwrap();
     assert_eq!(description.observation.snapshot().unwrap().coverage_state().unwrap(), SourceState::Partial);
     let records = drain_stream(source.as_mut(), TelemetryStream::OperationalSamples).await;
@@ -408,10 +331,10 @@ async fn capped_native_rosters_stay_partial_and_azure_counts_include_the_same_fi
             if shared { shared_azure_node_worker_request().await } else { database_worker_request(5, true).await };
         let (mut source, _) = self::source(replies(5), &req, Some(1));
         source.describe().await.unwrap();
-        assert_eq!(source.query_count(), 7);
+        assert_eq!(source.query_count(), 5);
         drain_stream(source.as_mut(), TelemetryStream::OperationalSamples).await;
         assert_eq!(source.finish().await.unwrap(), SourceCompletion::Verified);
-        assert_eq!(source.query_count(), 8);
+        assert_eq!(source.query_count(), 5);
         assert_eq!(source.close().await, SourceShutdown::Quiescent);
     }
 }

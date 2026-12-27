@@ -55,21 +55,36 @@ pub fn row(edition: i64) -> NativeRow {
     NativeRow::of(&fields.iter().map(|(key, value)| (key.as_str(), value.clone())).collect::<Vec<_>>())
 }
 
+/// Where the replies of an instance are. Azure SQL Database skips the initial epoch and the final instance metadata and epoch.
+pub const CHECKED_BEFORE: usize = 3;
+pub const TASKS: usize = 4;
+pub const CHECKED_AFTER: usize = 5;
+pub const EPOCH: usize = 7;
+pub const SERVER: usize = 8;
+pub const TEXTS: usize = 9;
+
 pub fn replies(edition: i64) -> Vec<ReadResult<Vec<NativeRow>>> {
     let mut replies =
         if edition == 5 { vec![Ok(vec![crate::plan_cache::reads::grants::fixture::platform()])] } else { vec![] };
     replies.extend(authority(edition));
-    let native = row(edition);
-    let check = participant(0, &native);
-    replies.extend([
-        Ok(vec![native]),
-        Ok(vec![check.clone()]),
-        Ok(vec![details(0, "SELECT value FROM dbo.orders WHERE id=42")]),
-        Ok(vec![check]),
-    ]);
+    replies.extend(batch(&row(edition)).map(Ok));
     replies.extend(authority(edition));
-    replies.extend(authority(edition));
+    replies.push(Ok(vec![details(0, "SELECT value FROM dbo.orders WHERE id=42")]));
     replies
+}
+
+/// The three results of the batch, with one task.
+pub fn batch(task: &NativeRow) -> [Vec<NativeRow>; 3] {
+    [vec![checked(task)], vec![task.clone()], vec![checked(task)]]
+}
+
+/// What the request of this task still runs.
+pub fn checked(task: &NativeRow) -> NativeRow {
+    let asked = [("asked_session_id", "session_id"), ("asked_request_id", "request_id")];
+    let check = participant(0, task);
+    let mut columns = check.columns().map(|(name, value)| (name, value.clone())).collect::<Vec<_>>();
+    columns.extend(asked.map(|(name, of)| (name, task.get(of).unwrap().clone())));
+    NativeRow::of(&columns)
 }
 
 pub async fn context_from_owner(edition: i64, shared: bool) -> NativeReadContext {

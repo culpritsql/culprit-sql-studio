@@ -1,5 +1,5 @@
 //! Compiler, memory, task and worker observations retain the evidence needed by their own final check.
-use super::{ActivityReader, HeldProof, HeldRequest, SqlServerSession, participants::AFTER_A_STOP_QUERIES};
+use super::{ActivityReader, HeldProof, HeldRequest, SqlServerSession};
 use crate::request_work::{
     compiler::{CompilerLookup, CompilerRead, MAX_FOCUSED_COMPILER_GATEWAYS},
     memory::capture::{GrantLookup, GrantRead},
@@ -44,10 +44,11 @@ impl HeldProof for CompilerProof {
         reader.verify_compiler_admission(&proof.0).await
     }
 }
-/// Which server it is, asked three times with three queries each, who has its workers, and twice whether they still do.
-const WORKER_QUERIES: u32 = 12;
-/// What a question about the workers sends at most: 15.
-pub const MAX_WORKER_QUERIES: u32 = WORKER_QUERIES + statement_texts::MOST_QUERIES + AFTER_A_STOP_QUERIES;
+/// Three statements establish the instance and database on each side of the worker batch.
+/// The batch brackets its inventory with participant checks while holding the same worker.
+const WORKER_QUERIES: u32 = 3 + 1 + 3;
+/// Text is optional and last. Nothing follows it if the deadline expires.
+pub const MAX_WORKER_QUERIES: u32 = WORKER_QUERIES + statement_texts::MOST_QUERIES;
 
 pub fn worker_budget(caller: &CollectionBudget) -> CollectionBudget {
     caller.intersection(&CollectionBudget {
@@ -64,27 +65,13 @@ pub fn worker_budget(caller: &CollectionBudget) -> CollectionBudget {
     })
 }
 
-pub struct WorkerProof {
-    owner: Context,
-    until: String,
-}
-
 #[async_trait::async_trait]
 impl HeldRequest for WorkerReadScope {
     type Frame = WorkerStarvationRead;
-    type Proof = WorkerProof;
+    type Proof = ();
     async fn observe<S: SqlServerSession>(&self, reader: &mut ActivityReader<S>) -> Result<(Self::Frame, Self::Proof)> {
-        let captured = reader.capture_worker_starvation(self).await?;
-        let proof = WorkerProof { owner: captured.owner, until: captured.point.context.observed_until.clone() };
-        Ok((WorkerStarvationRead { point: captured.point, unread_counts: reader.unread_of_record() }, proof))
-    }
-}
-
-#[async_trait::async_trait]
-impl HeldProof for WorkerProof {
-    async fn verify<S: SqlServerSession>(proof: Option<&Self>, reader: &mut ActivityReader<S>) -> Result<bool> {
-        let proof = proof.ok_or_else(invalid_data)?;
-        reader.verify_worker_starvation(&proof.owner, &proof.until).await
+        let point = reader.capture_worker_starvation(self).await?;
+        Ok((WorkerStarvationRead { point, unread_counts: reader.unread_of_record() }, ()))
     }
 }
 pub struct TaskSpaceRequest(pub Option<LocalResourceReadScope>);

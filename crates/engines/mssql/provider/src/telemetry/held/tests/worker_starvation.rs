@@ -2,8 +2,9 @@ use super::*;
 use crate::resources::test_support::{FakeRead, replace};
 use crate::value::Val;
 use culprit_mssql_knowledge::activity::reads::held::fixture::details;
-use culprit_mssql_knowledge::activity::reads::held::page_targets::fixture::participant;
-use culprit_mssql_knowledge::activity::reads::held::worker_starvation::fixture::{context_from_owner, replies, row};
+use culprit_mssql_knowledge::activity::reads::held::worker_starvation::fixture::{
+    CHECKED_BEFORE, SERVER, TASKS, TEXTS, batch, context_from_owner, replies, row,
+};
 use culprit_mssql_knowledge::{
     activity::reads::page_server_reads::Availability,
     request_work::workers::{WorkerReadScope, WorkerStarvationRead},
@@ -17,12 +18,9 @@ fn bounded_budget(requested: &CollectionBudget) -> CollectionBudget {
 }
 
 fn answering(server: Server) -> ScriptedSession {
-    let native = row(server.edition());
-    server.answering(vec![
-        (&["@targets.nodes("], vec![participant(0, &native)]),
-        (&["sys.dm_exec_sql_text("], vec![details(0, "SELECT value FROM dbo.orders WHERE id=42")]),
-        (&["sys.dm_os_workers"], vec![server.reports(&native)]),
-    ])
+    let results = batch(&server.reports(&row(server.edition()))).to_vec();
+    let texts = vec![details(0, "SELECT value FROM dbo.orders WHERE id=42")];
+    server.answering(vec![(&["sys.dm_exec_sql_text("], texts)]).with_batch("sys.dm_os_workers", results)
 }
 
 pub(super) async fn script(read: &CaptureRead, server: Server) -> Vec<Captured> {
@@ -86,45 +84,54 @@ async fn azure_answers_with_version_12_and_an_installed_server_needs_13() {
     }
 }
 
+/// Without a free worker, the time of the read can be over before each of its questions. Nobody gets an answer before the
+/// batch is there, and after it only the texts can be missing.
 #[tokio::test]
-async fn an_activity_read_that_stops_says_whether_it_had_its_rows() {
+async fn a_read_whose_time_is_over_keeps_what_the_batch_said() {
     let budget = bounded_budget(&CollectionBudget::upper_limits());
-    for (failing, step, page) in [(0, ReadStep::Page, Some(1)), (10, ReadStep::Recheck, None)] {
+    for (failing, answered) in [(0, false), (CHECKED_BEFORE, false), (TEXTS, true)] {
         let mut native = replies(3);
         native[failing] = Err(crate::read::ReadError::Stopped(CollectionStop::TimedOut));
         let io = FakeRead::new(native).with_generation(1);
         let mut source = with_io(io, scope(3, false, true).await, &budget, "fixture.invalid".into(), 1433);
-        assert_eq!(source.observe().await.is_ok(), failing > 0);
-        assert!(failing == 0 || source.verify().await.is_err());
+        let read = source.observe().await;
+        assert_eq!(read.is_ok(), answered, "{failing}");
+        if let Ok(read) = read {
+            assert_eq!((read.point.tasks.len(), read.point.requests.len()), (1, 1));
+            assert!(!read.point.requests[0].observation.statement.is_available());
+            assert!(source.verify().await.unwrap(), "that asks for nothing more");
+        }
         let _ = source.close().await;
-        let read = source.stopped_read().unwrap();
-        assert_eq!((read.step, read.page), (Some(step), page), "{failing}");
+        let stopped = source.stopped_read().unwrap();
+        assert!(answered || (stopped.step, stopped.page) == (Some(ReadStep::Page), Some(1)), "{failing}");
     }
 }
 
 #[tokio::test]
-async fn one_setup_is_inside_the_total_and_a_tighter_caller_cannot_spend_it_on_final_verification() {
+async fn one_setup_is_inside_the_total_and_the_answer_needs_no_final_verification() {
     let budget = bounded_budget(&CollectionBudget::upper_limits());
-    assert_eq!(budget.max_queries, 16);
-    assert_eq!(ReadSession::budget_after_setup(budget.clone()).unwrap().max_queries, 15);
-    for (total, verified) in [(14, true), (13, false)] {
+    assert_eq!(budget.max_queries, 10);
+    assert_eq!(ReadSession::budget_after_setup(budget.clone()).unwrap().max_queries, 9);
+    // Both source proofs fit in eight including setup. One more dispatch also gets the SQL.
+    for (total, answered) in [(9, true), (8, true), (7, false)] {
         let mut budget = budget.clone();
         budget.max_queries = total;
         let reader = ReadSession::budget_after_setup(budget.clone()).unwrap().max_queries;
         let io = FakeRead::new(replies(3)).with_generation(1).with_query_limit(reader);
         let expected = scope(3, false, true).await;
         let mut source = with_io(io, expected, &budget, "fixture.invalid".into(), 1433);
-        let point = source.observe().await.unwrap().point;
-        assert_eq!(source.query_count(), 10);
-        assert_eq!(point.tasks.len(), 1);
-        assert_eq!(point.requests.len(), 1);
-        let verify = source.verify().await;
-        if verified {
-            assert!(verify.unwrap());
-            assert_eq!(source.query_count(), 13);
-        } else {
-            assert_eq!(CollectionStop::from_error(&verify.unwrap_err()), CollectionStop::QueryLimit);
-            assert_eq!(source.query_count(), 12);
+        match source.observe().await {
+            Ok(read) => {
+                assert!(answered && source.verify().await.unwrap());
+                assert_eq!(source.query_count(), total - 1);
+                assert_eq!((read.point.tasks.len(), read.point.requests.len()), (1, 1));
+                assert_eq!(read.point.requests[0].observation.statement.is_available(), total == 9);
+            }
+            Err(error) => {
+                assert!(!answered);
+                assert_eq!(CollectionStop::from_error(&error), CollectionStop::QueryLimit);
+                assert_eq!(source.query_count(), total - 1);
+            }
         }
         assert_eq!(source.close().await, SourceShutdown::Quiescent);
     }
@@ -137,7 +144,7 @@ async fn shared_question_retains_the_native_member_and_readonly_database_executi
         let expected = scope(3, shared, false).await;
         let mut native = replies(3);
         if !shared {
-            for index in [2, 3, 9, 12] {
+            for index in [2, TASKS, SERVER] {
                 for row in native[index].as_mut().unwrap() {
                     *row = replace(row, &[("updateability", Val::Text("READ_ONLY".into()))]);
                 }
@@ -166,7 +173,7 @@ async fn construction_with_setup_only_refuses_without_native_open_and_bounded_bu
     assert_eq!(CollectionStop::from_error(&error), CollectionStop::QueryLimit);
     assert_eq!(pool.source_shutdown(), SourceShutdown::Quiescent);
     let caller = CollectionBudget {
-        max_queries: 12,
+        max_queries: 5,
         total_timeout_ms: 2000,
         statement_timeout_ms: 300,
         total_bytes: 65536,
@@ -174,7 +181,7 @@ async fn construction_with_setup_only_refuses_without_native_open_and_bounded_bu
         ..Default::default()
     };
     let bounded = bounded_budget(&caller);
-    assert_eq!(bounded.max_queries, 12);
+    assert_eq!(bounded.max_queries, 5);
     assert_eq!(bounded.total_timeout_ms, 2000);
     assert_eq!(bounded.statement_timeout_ms, 300);
     assert_eq!(bounded.total_bytes, 65536);
@@ -185,19 +192,19 @@ async fn construction_with_setup_only_refuses_without_native_open_and_bounded_bu
 async fn cancelled_native_read_remains_owned_until_close_and_cannot_finish_a_public_answer() {
     let budget = bounded_budget(&CollectionBudget::upper_limits());
     let expected = scope(3, false, true).await;
-    let io = FakeRead::new(replies(3)).with_generation(1).pause_on_query(4);
+    let io = FakeRead::new(replies(3)).with_generation(1).pause_on_query(2);
     let mut source = with_io(io, expected, &budget, "fixture.invalid".into(), 1433);
     assert!(tokio::time::timeout(std::time::Duration::from_millis(10), source.observe()).await.is_err());
-    assert!(source.verify().await.is_err());
+    assert!(!source.verify().await.unwrap(), "cancellation cannot leave a publishable proof");
     assert_eq!(source.close().await, SourceShutdown::Quiescent);
 }
 
 #[tokio::test]
-async fn capped_native_rosters_stay_partial_and_azure_counts_include_the_same_final_owner_check() {
+async fn capped_native_rosters_stay_partial_and_azure_asks_once_more_which_server_it_is() {
     let mut budget = bounded_budget(&CollectionBudget::upper_limits());
     budget.max_snapshot_rows = 2;
     let mut native = replies(3);
-    native[3] = Ok(vec![row(3); 2]);
+    native[TASKS] = Ok(vec![row(3); 2]);
     let expected = scope(3, false, true).await;
     let mut source =
         with_io(FakeRead::new(native).with_generation(1), expected, &budget, "fixture.invalid".into(), 1433);
@@ -217,9 +224,9 @@ async fn capped_native_rosters_stay_partial_and_azure_counts_include_the_same_fi
             1433,
         );
         source.observe().await.unwrap();
-        assert_eq!(source.query_count(), 7);
+        assert_eq!(source.query_count(), 5);
         assert!(source.verify().await.unwrap());
-        assert_eq!(source.query_count(), 8);
+        assert_eq!(source.query_count(), 5);
         assert_eq!(source.close().await, SourceShutdown::Quiescent);
     }
 }

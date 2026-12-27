@@ -11,6 +11,9 @@ pub const FRAME_CLOCK: &str = concat!(
     "\nDECLARE /* culprit */ @at datetime2=SYSUTCDATETIME(), @native_now datetime2=SYSDATETIME();\n"
 );
 
+/// Reset the native and UTC clocks between observations in one batch.
+pub const FRAME_CLOCK_AGAIN: &str = "SET @at=SYSUTCDATETIME();\nSET @native_now=SYSDATETIME();\n";
+
 pub mod blocking;
 pub mod live;
 pub mod locks;
