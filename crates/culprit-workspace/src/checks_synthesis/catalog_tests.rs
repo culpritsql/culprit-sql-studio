@@ -1424,7 +1424,9 @@ async fn yugabyte_archive_projects_docdb_tables_indexes_and_deduplicates_unvalid
     assert!(!retained.report.snapshot.constraints[0].inheritance_child);
     let says = |found: &[culprit_core::Finding], check: &str| found.iter().any(|f| f.check == check);
     assert!(says(&retained.report.findings, "duplicate-index"), "both hash the same column");
-    assert!(!says(&retained.report.findings, "unindexed-fk"), "an index begins with the key");
+    let of_keys = retained.report.findings.iter().filter(|f| f.check == "unindexed-fk").map(|f| f.id.as_str());
+    let types_differ = "unindexed-fk:type-mismatch:public.orders(account_id)";
+    assert_eq!(of_keys.collect::<Vec<_>>(), [types_differ], "an index begins with the key, but its type is smaller");
     let sorted = indexes("0").await;
     let other = judged(&sorted.verified_original().unwrap()).report;
     assert!(!says(&other.findings, "duplicate-index"), "one can answer for a range, the other one can't");
@@ -1726,6 +1728,7 @@ async fn a_catalog_that_nobody_can_interpret_costs_only_itself() {
         ReadOnlyFixture,
         galera::{GaleraCase, galera_evidence},
     };
+    use culprit_evidence::analytical::test_support::retained::OriginalRefusal::ForeignUnscopedSample;
     let query = query().await;
     let anchor = query.verified_original().unwrap();
     let whole = columns(&anchor, "2020-01-01T10:01:00Z", 241).await;
@@ -1738,7 +1741,9 @@ async fn a_catalog_that_nobody_can_interpret_costs_only_itself() {
     };
     let [TelemetryRecord::Operational(foreign)] = foreign.as_slice() else { panic!("one reading of the cluster") };
     (row.key, row.body) = (foreign.key.clone(), foreign.body.clone());
-    let broken = ReadOnlyFixture::capture_selected_for_foreign_owner_refusal(source, rows, 240, at, &[family]).await;
+    // The list of tables stands in a dataset that every engine has. So its own engine refuses the row, too.
+    let broken =
+        ReadOnlyFixture::capture_selected_for_refusal(source, rows, 240, at, &[family], ForeignUnscopedSample).await;
     let beside = |context: &[&EvidenceCapture]| {
         policy().synthesize_captures(&query, context, "2020-01-01T12:02:00Z", &display()).unwrap()
     };
