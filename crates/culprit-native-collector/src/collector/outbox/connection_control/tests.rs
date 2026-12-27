@@ -6,7 +6,9 @@ use culprit_model::{
     error_detail::{CollectionStop, DeliveryProblem, OutboxProblem},
     plan::digest,
 };
-use culprit_mssql::resources::session_read::{NativeReadSettlement, NativeReadWorkIssue};
+use culprit_mssql::resources::session_read::{
+    NativeReadSettlement, NativeReadWorkIssue, qualification::accounting::RecordedSessionWork,
+};
 use culprit_portable_roster::engine_ids;
 use culprit_protocol::connection_control::{
     CollectorCaptureOutcome, CollectorConnectionObservation, CollectorConnectionOriginalEvidence,
@@ -171,7 +173,7 @@ impl CaptureSource<BuiltinCaptureFiles> for AttemptSource {
             || matches!(&self.case, Case::Probe { statements, .. } if statements.iter().any(|sql| sql == culprit_mssql::instance::AUTHORITY_CHECKS[0]))
         {
             metrics.native_session_work =
-                Some(Box::new(culprit_core::telemetry::NativeSessionReadWork::from(MssqlSessionReadWork {
+                Some(Box::new(culprit_core::telemetry::NativeSessionReadWork::from(RecordedSessionWork {
                     qualification_work: None,
                     settlement: NativeReadSettlement::Quiescent,
                     issue: Some(NativeReadWorkIssue::NativeScopeUnqualified),
@@ -795,7 +797,7 @@ async fn check_probe_receipt(statements: &[&str], code: culprit_model::ErrorCode
     }
     reject("unexpected native session", |manifest| {
         metrics(manifest).native_session_work =
-            Some(Box::new(culprit_core::telemetry::NativeSessionReadWork::from(MssqlSessionReadWork {
+            Some(Box::new(culprit_core::telemetry::NativeSessionReadWork::from(RecordedSessionWork {
                 qualification_work: None,
                 settlement: NativeReadSettlement::Quiescent,
                 issue: Some(if manifest.source_queries == 1 {

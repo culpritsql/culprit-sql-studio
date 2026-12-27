@@ -94,6 +94,8 @@ class Knowledge:
     cached_statement: str | None
     # The type that knows what a statement read from the machines that keep its data.
     remote_reads: str | None
+    # The type of what its server counted for the session of a read.
+    session_work: str | None
     kept: dict[str, str]
 
 
@@ -175,7 +177,7 @@ TYPE_PATH = re.compile(r"(?:[a-z][a-z0-9_]*::)*[A-Z][A-Za-z0-9]*")
 
 def parse_knowledge(tag: str, row: object) -> Knowledge:
     fields = {"package", "fact", "over", "answers"}
-    if not isinstance(row, dict) or not fields <= row.keys() <= fields | {"reports", "prepared", "datasets", "histories", "signal", "gauge", "interval", "recipe", "focus", "diagnosis", "incidents", "kept", "conditions", "runs", "counted", "session", "session_of", "settings", "lock", "cached_statement", "remote_reads"}:
+    if not isinstance(row, dict) or not fields <= row.keys() <= fields | {"reports", "prepared", "datasets", "histories", "signal", "gauge", "interval", "recipe", "focus", "diagnosis", "incidents", "kept", "conditions", "runs", "counted", "session", "session_of", "settings", "lock", "cached_statement", "remote_reads", "session_work"}:
         raise ValueError(f"{tag}: knowledge must declare {', '.join(sorted(fields))}")
     package, fact, reports = row["package"], row["fact"], row.get("reports")
     prepared, signal, gauge, recipe = row.get("prepared"), row.get("signal"), row.get("gauge"), row.get("recipe")
@@ -183,6 +185,7 @@ def parse_knowledge(tag: str, row: object) -> Knowledge:
     focus, diagnosis, counted = row.get("focus"), row.get("diagnosis"), row.get("counted")
     session, session_of, settings = row.get("session"), row.get("session_of"), row.get("settings")
     lock, cached_statement, remote_reads = row.get("lock"), row.get("cached_statement"), row.get("remote_reads")
+    session_work = row.get("session_work")
     kept = row.get("kept", {})
     if not isinstance(kept, dict) or not kept.keys() <= set(KEPT):
         raise ValueError(f"{tag}: kept must name types for {', '.join(KEPT)}")
@@ -190,7 +193,7 @@ def parse_knowledge(tag: str, row: object) -> Knowledge:
         raise ValueError(f"{tag}: knowledge must name the engine's own package")
     for field, path in (("fact", fact), ("reports", reports), ("prepared", prepared), ("signal", signal), ("gauge", gauge), ("interval", interval), ("recipe", recipe), ("focus", focus),
                         ("diagnosis", diagnosis), ("counted", counted), ("session", session), ("settings", settings), ("lock", lock),
-                        ("cached_statement", cached_statement), ("remote_reads", remote_reads),
+                        ("cached_statement", cached_statement), ("remote_reads", remote_reads), ("session_work", session_work),
                         *kept.items()):
         if field in {*row, *kept} and (not isinstance(path, str) or not TYPE_PATH.fullmatch(path)):
             raise ValueError(f"{tag}: {field} must be the path of a Rust type")
@@ -228,7 +231,7 @@ def parse_knowledge(tag: str, row: object) -> Knowledge:
     return Knowledge(package, fact, tuple(row["over"]), tuple(row["answers"]), reports, prepared,
                      Datasets(**datasets) if datasets else None, row.get("histories", False), signal, gauge, interval, recipe, focus, diagnosis,
                      Incidents(**incidents) if incidents else None, Conditions(**conditions) if conditions else None,
-                     Runs(**runs) if runs else None, counted, session, session_of, settings, lock, cached_statement, remote_reads, kept)
+                     Runs(**runs) if runs else None, counted, session, session_of, settings, lock, cached_statement, remote_reads, session_work, kept)
 
 
 def parse_owner(row: object) -> Owner:
@@ -339,6 +342,9 @@ def parse_manifest(data: dict) -> Manifest:
         raise ValueError("the built-in registration table requires one event batch owner")
     if sum(owner.knowledge.remote_reads is not None for owner in owners) != 1:
         raise ValueError("a saved row has room for the remote reads of one engine")
+    counting = [owner.tag for owner in owners if owner.knowledge.session_work is not None]
+    if len(counting) != 1 or counting != [owner.tag for owner in owners if "session_work" in owner.knowledge.answers]:
+        raise ValueError("a saved capture has room for the session work of one engine, whose facts have to answer for it")
     return Manifest(owners, docs.copy(), rules, groups.copy())
 
 
@@ -606,7 +612,7 @@ def render_knowledge_cargo(manifest: Manifest) -> str:
 
 # The groups whose engines the host lists, instead of only asking a fact that it already has.
 LISTED = ("request_work", "failures", "questions", "cleanup", "failure_files", "gaps", "settings_reads", "retries", "waits",
-          "machines", "maintenance", "request_signals", "wait_counters", "investigations")
+          "machines", "maintenance", "request_signals", "wait_counters", "investigations", "session_work")
 
 
 def variant_of(union: str, variant: str, borrowed: str = "&") -> str:
@@ -649,6 +655,9 @@ def render_knowledge_union(manifest: Manifest) -> str:
         "",
         "/// The one engine whose server counts what a statement read from the machines that keep its data.",
         *(f"pub type RemoteReads = {owner.tag.replace('-', '_')}::{owner.knowledge.remote_reads};" for owner in owners if owner.knowledge.remote_reads),
+        "",
+        "/// What the one engine records whose server counts what the session of a read did.",
+        *(f"pub type SessionWork = {owner.tag.replace('-', '_')}::{owner.knowledge.session_work};" for owner in owners if owner.knowledge.session_work),
         "",
         "/// Declare the closed union of what the engines recorded, one variant for each of them.",
         "#[macro_export]",

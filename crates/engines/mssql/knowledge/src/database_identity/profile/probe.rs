@@ -6,12 +6,15 @@ use crate::activity::reads::IdentityDetail;
 use crate::database_identity::azure_query_detail;
 use crate::local_source::Detail;
 use crate::query_store::reads::catalog_sql;
-use crate::resources::session_read::qualification::accounting::SessionBinding;
+use crate::resources::session_read::qualification::accounting::RecordedSessionWork;
 use crate::{instance, local_source};
 use culprit_model::{ErrorCode, plan::digest};
-use culprit_protocol::{ReadConnectionOutcome, ReadConnectionPhase, ReadQueryMetrics, read_metrics::ReadWorkMetrics};
+use culprit_protocol::{
+    ReadConnectionOutcome, ReadConnectionPhase, ReadQueryMetrics,
+    read_metrics::{ReadWorkMetrics, session_work::HoldsSessionWork},
+};
 
-pub fn is_empty_profile_probe<Native: SessionBinding>(
+pub fn is_empty_profile_probe<Native: HoldsSessionWork<RecordedSessionWork>>(
     metrics: &ReadWorkMetrics<Native>,
     first: &ReadConnectionPhase,
     code: ErrorCode,
@@ -35,7 +38,7 @@ pub fn is_empty_profile_probe<Native: SessionBinding>(
     let Some(native) = metrics.native_session_work.as_deref() else {
         return queries.len() == 2 && governance_after_edition(start, &check.template_id);
     };
-    if !native.as_mssql().is_some_and(|session| session.has_no_observation()) {
+    if !native.session_work().is_some_and(|session| session.has_no_observation()) {
         return false;
     }
     let identity = digest(instance::IDENTITY.as_bytes());

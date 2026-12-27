@@ -3,9 +3,8 @@
 use culprit_core::telemetry::NativeDataset;
 use culprit_core::{RecipeQualificationAssessment, telemetry::*};
 use culprit_model::error::Result;
-use culprit_mssql::resources::session_read::qualification::{
-    accounting::SessionBinding, assess_captured_qualification,
-};
+use culprit_mssql::resources::session_read::qualification::assess_captured_qualification;
+use culprit_protocol::read_metrics::session_work::HoldsSessionWork;
 
 pub(crate) fn assess_recipe_qualification(
     manifest: &CollectionManifest,
@@ -16,7 +15,7 @@ pub(crate) fn assess_recipe_qualification(
         _ => None,
     });
     let metrics = manifest.read_metrics.as_ref();
-    let work = metrics.and_then(|m| m.native_session_work.as_deref()).and_then(NativeSessionReadWork::as_mssql);
+    let work = metrics.and_then(|m| m.native_session_work.as_deref()).and_then(HoldsSessionWork::session_work);
     let summary_work = metrics.and_then(|m| m.summary(Some(source)).ok()?.native_session_work).map(|b| *b);
     let bounds = source.observation.snapshot().map(|s| (s.observed_from.as_str(), s.observed_until.as_str()));
     let gaps = assess_captured_qualification(

@@ -59,6 +59,7 @@ fn native_evidence() -> SourceOverheadEvidence {
     };
     use culprit_mssql::resources::session_read::{
         MssqlSessionReadInterval, MssqlSessionReadPoint, NativeReadSettlement,
+        qualification::accounting::RecordedSessionWork,
     };
     use culprit_protocol::{NativeReadContext, SourcePartition};
     let mut input = evidence();
@@ -86,7 +87,7 @@ fn native_evidence() -> SourceOverheadEvidence {
         database_writable: Some(true),
     };
     input.read_metrics.as_mut().unwrap().native_session_work =
-        Some(Box::new(crate::telemetry::NativeSessionReadWork::from(MssqlSessionReadWork {
+        Some(Box::new(crate::telemetry::NativeSessionReadWork::from(RecordedSessionWork {
             qualification_work: None,
             settlement: NativeReadSettlement::Quiescent,
             issue: None,

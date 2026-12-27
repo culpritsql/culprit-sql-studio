@@ -5,20 +5,22 @@ use super::{
     AccountingView, Phase, PhaseView, Qualification, SourceReadMetrics, covers_source_window, valid_phase_accounting,
     valid_qualification_accounting,
 };
-use crate::resources::session_read::{MssqlSessionReadWork, NativeReadSettlement};
+use crate::facts::MssqlFact;
+use crate::resources::session_read::{
+    MAX_NATIVE_SESSION_WORK_BYTES, MssqlSessionReadWork, NativeReadOwnerBinding, NativeReadSettlement,
+    NativeSessionReadSummary, SessionReadSource,
+};
 use culprit_protocol::{
-    CollectionBudget,
-    read_metrics::{NativeWork, ReadWorkMetrics},
+    CollectionBudget, NativeReadContext,
+    read_metrics::{
+        NativeWork, ReadCost, ReadWorkMetrics,
+        session_work::{HoldsSessionWork, OwnSessionWork, ReadOfSession, SessionWork},
+    },
 };
 use serde::{Deserialize, Serialize};
 use ts_rs::TS;
 
 pub type RecordedSessionWork = MssqlSessionReadWork<MssqlQualificationReadWork>;
-
-/// The host's work union selects the SQL Server session proof it carries.
-pub trait SessionBinding: NativeWork + Sized + From<RecordedSessionWork> {
-    fn as_mssql(&self) -> Option<&RecordedSessionWork>;
-}
 
 /// A qualification phase can only hold SQL Server's own session work.
 #[derive(Serialize, Deserialize, TS, Clone, Debug, PartialEq, culprit_model::EngineOwners)]
@@ -33,23 +35,22 @@ impl From<RecordedSessionWork> for PhaseSessionWork {
     }
 }
 
-impl SessionBinding for PhaseSessionWork {
-    fn as_mssql(&self) -> Option<&RecordedSessionWork> {
+impl HoldsSessionWork<RecordedSessionWork> for PhaseSessionWork {
+    fn session_work(&self) -> Option<&RecordedSessionWork> {
         Some(&self.session)
     }
 }
 
 impl NativeWork for PhaseSessionWork {
     type Source = ();
-    type Summary = crate::resources::session_read::NativeSessionReadSummary;
+    type Summary = NativeSessionReadSummary;
 
     fn is_unobserved_after_failed_acquisition(&self) -> bool {
         self.is_valid() && self.session.has_no_observation()
     }
     fn is_valid(&self) -> bool {
-        self.session.is_valid(MssqlQualificationReadWork::is_valid)
-            && serde_json::to_vec(self)
-                .is_ok_and(|bytes| bytes.len() <= crate::resources::session_read::MAX_NATIVE_SESSION_WORK_BYTES)
+        self.session.is_sound()
+            && serde_json::to_vec(self).is_ok_and(|bytes| bytes.len() <= MAX_NATIVE_SESSION_WORK_BYTES)
     }
     fn is_settled(&self) -> bool {
         self.is_valid() && self.session.settlement == NativeReadSettlement::Quiescent
@@ -81,7 +82,7 @@ pub struct MssqlQualificationReadWork {
     pub observer: ReadPhaseAccounting,
 }
 
-impl<Native: SessionBinding> From<SourceReadMetrics> for ReadWorkMetrics<Native> {
+impl<Native: HoldsSessionWork<RecordedSessionWork>> From<SourceReadMetrics> for ReadWorkMetrics<Native> {
     fn from(metrics: SourceReadMetrics) -> Self {
         Self {
             native_session_work: metrics
@@ -125,7 +126,7 @@ impl ReadPhaseAccounting {
                 .metrics
                 .native_session_work
                 .as_deref()
-                .is_some_and(|session| session.as_mssql().is_none_or(|work| work.qualification_work.is_some()))
+                .is_some_and(|session| session.session_work().is_none_or(|work| work.qualification_work.is_some()))
         {
             return false;
         }
@@ -157,7 +158,10 @@ impl MssqlQualificationReadWork {
     }
 
     /// Numerical-window admission only. This supplies neither grant nor active-cancellation certification.
-    pub fn covers_source<Native: SessionBinding>(&self, source: &ReadWorkMetrics<Native>, queries: u32) -> bool {
+    pub fn covers_source<Native>(&self, source: &ReadWorkMetrics<Native>, queries: u32) -> bool
+    where
+        Native: HoldsSessionWork<RecordedSessionWork>,
+    {
         if !self.is_valid() {
             return false;
         }
@@ -180,45 +184,84 @@ impl MssqlQualificationReadWork {
                 .metrics
                 .native_session_work
                 .as_deref()
-                .and_then(SessionBinding::as_mssql)
+                .and_then(HoldsSessionWork::session_work)
                 .is_some_and(|work| work.settlement == NativeReadSettlement::Quiescent)
     }
 }
 
 impl<'a> AccountingView<'a> {
-    fn recorded<Native: SessionBinding>(metrics: &'a ReadWorkMetrics<Native>) -> Self {
+    fn recorded<Native: HoldsSessionWork<RecordedSessionWork>>(metrics: &'a ReadWorkMetrics<Native>) -> Self {
         Self::new(
             metrics.is_valid(),
             metrics.client_is_settled(),
             metrics.task_count(),
             metrics.charged_bytes(),
-            metrics.native_session_work.as_deref().and_then(Native::as_mssql),
+            metrics.native_session_work.as_deref().and_then(Native::session_work),
         )
     }
 }
 
-impl RecordedSessionWork {
+impl SessionWork for RecordedSessionWork {
+    type Summary = NativeSessionReadSummary;
+    const MAX_BYTES: usize = MAX_NATIVE_SESSION_WORK_BYTES;
+
+    fn is_sound(&self) -> bool {
+        self.is_valid(MssqlQualificationReadWork::is_valid)
+    }
+
+    fn settlement(&self) -> NativeReadSettlement {
+        self.settlement
+    }
+
+    fn counted_nothing(&self) -> bool {
+        self.has_no_observation()
+    }
+
     /// A valid source-bound measurement needs a final native sample. A change of member, role or
     /// clock cannot be repaired by the independent observer.
-    pub fn measures_source(
-        &self,
-        source: crate::resources::session_read::SessionReadSource<'_>,
-        source_window: Option<(&str, &str)>,
-        database_writable: impl FnOnce() -> Option<bool>,
-    ) -> bool {
+    fn measures(&self, read: &ReadOfSession<'_>) -> bool {
         let Some(interval) = self.interval.as_deref() else { return false };
-        if &interval.context.target != source.target || interval.latest.is_none() || !interval.has_comparable_counters()
-        {
+        if &interval.context.target != read.target || interval.latest.is_none() || !interval.has_comparable_counters() {
             return false;
         }
-        let binding = self.owner_binding(Some(source), database_writable);
-        self.state(binding) == crate::resources::session_read::NativeReadWorkState::Settled
+        self.state(self.binding_to(Some(read))) == crate::resources::session_read::NativeReadWorkState::Settled
             && self.qualification_work.as_deref().is_none_or(MssqlQualificationReadWork::phases_settled)
             && interval_overlaps_source_window(
                 &interval.context.observed_from,
                 &interval.context.observed_until,
-                source_window,
+                read.window,
             )
+    }
+
+    fn charge_to(&self, owner: &NativeReadContext, cost: &mut ReadCost) {
+        self.charge(owner, cost);
+    }
+
+    fn summary_for(&self, reference: String, read: Option<&ReadOfSession<'_>>) -> NativeSessionReadSummary {
+        self.summary(reference, self.binding_to(read))
+    }
+}
+
+impl RecordedSessionWork {
+    fn binding_to(&self, read: Option<&ReadOfSession<'_>>) -> NativeReadOwnerBinding {
+        let source = read.map(|read| SessionReadSource { target: read.target, partition: read.partition });
+        self.owner_binding(source, || read?.database_writable)
+    }
+}
+
+impl<Request, Source, Row> OwnSessionWork for MssqlFact<Request, Source, Row> {
+    type Work = RecordedSessionWork;
+
+    fn of_session_work(work: RecordedSessionWork) -> Self {
+        Self::MssqlSessionReadWork(Box::new(work))
+    }
+
+    fn session_work(&self) -> Option<&RecordedSessionWork> {
+        if let Self::MssqlSessionReadWork(work) = self { Some(work) } else { None }
+    }
+
+    fn session_work_mut(&mut self) -> Option<&mut RecordedSessionWork> {
+        if let Self::MssqlSessionReadWork(work) = self { Some(work) } else { None }
     }
 }
 
@@ -238,3 +281,6 @@ fn interval_overlaps_source_window(
         _ => false,
     }
 }
+
+#[cfg(test)]
+mod tests;

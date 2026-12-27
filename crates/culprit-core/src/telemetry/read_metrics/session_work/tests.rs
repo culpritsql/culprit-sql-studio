@@ -1,25 +1,25 @@
-use super::{MssqlSessionReadWork, NativeSessionReadWork, SessionReadSource};
+use super::NativeSessionReadWork;
 use crate::telemetry::NativeDataset;
 use crate::telemetry::{
     CollectionDescription, ReadWorkMetrics, SnapshotDataset, SourceObservation, StateSnapshotDescription,
 };
 use culprit_model::plan::{DefinitionPayload, REDACTION_VERSION, digest};
 use culprit_model::{NativeActivityIdentity, SourceContinuity, StateSourceCoverage};
-use culprit_mssql::resources::session_read::qualification::accounting::SessionBinding;
+use culprit_mssql::resources::session_read::qualification::accounting::RecordedSessionWork;
 use culprit_mssql::resources::session_read::{
     MssqlSessionReadInterval, MssqlSessionReadPoint, NativeReadOwnerBinding, NativeReadSettlement, NativeReadWorkIssue,
-    NativeReadWorkState, NativeSessionIntervalSummary, NativeSessionReadSummary,
+    NativeReadWorkState, NativeSessionIntervalSummary, NativeSessionReadSummary, SessionReadSource,
 };
 use culprit_mssql_portable::capture::MssqlDataset;
 use culprit_protocol::ReadQueryMetrics;
-use culprit_protocol::read_metrics::{NativeSummary, NativeWork};
+use culprit_protocol::read_metrics::{NativeSummary, NativeWork, session_work::HoldsSessionWork};
 use culprit_protocol::{CollectionTarget, SourcePartition};
 
 pub(super) fn work() -> NativeSessionReadWork {
     let mut context = crate::telemetry::native_read_context::tests::read_context();
     let CollectionTarget::Database(database) = &mut context.target else { panic!() };
     database.database = "private-native-cost-db-canary".into();
-    crate::telemetry::NativeSessionReadWork::from(MssqlSessionReadWork {
+    crate::telemetry::NativeSessionReadWork::from(RecordedSessionWork {
         qualification_work: None,
         settlement: NativeReadSettlement::Quiescent,
         issue: None,
@@ -397,7 +397,7 @@ fn curated_native_summary_replays_only_its_closed_numeric_shape_and_cannot_resto
 #[test]
 fn session_role_is_checked_only_after_the_original_member_and_partition_match() {
     let recording = work();
-    let interval = recording.as_mssql().unwrap().interval.as_deref().unwrap();
+    let interval = recording.session_work().unwrap().interval.as_deref().unwrap();
     let source = source(&recording);
     let read = SessionReadSource { target: &source.target, partition: &source.partition };
     assert_eq!(interval.binding(Some(read), || interval.context.database_writable), NativeReadOwnerBinding::Matched,);
@@ -419,10 +419,10 @@ fn scheduler_only_charges_deltas_from_a_quiescent_matching_native_owner() {
     use culprit_protocol::read_metrics::ReadCost;
 
     let mut native = work();
-    let owner = native.as_mssql().unwrap().interval.as_ref().unwrap().context.clone();
+    let owner = native.session_work().unwrap().interval.as_ref().unwrap().context.clone();
     let recorded = |work: &NativeSessionReadWork, owner: &culprit_protocol::NativeReadContext| {
         let mut cost = ReadCost { statements: 7, bytes: Some(512), ..Default::default() };
-        work.as_mssql().unwrap().charge(owner, &mut cost);
+        work.session_work().unwrap().charge(owner, &mut cost);
         assert_eq!((cost.statements, cost.bytes), (7, Some(512)));
         (cost.cpu_ms, cost.logical_reads)
     };
@@ -432,9 +432,9 @@ fn scheduler_only_charges_deltas_from_a_quiescent_matching_native_owner() {
     assert_eq!(recorded(&native, &changed), (None, None));
     changed.partition = SourcePartition::Target;
     assert_eq!(recorded(&native, &changed), (None, None));
-    native.as_mssql_mut().unwrap().settlement = NativeReadSettlement::Unconfirmed;
+    native.session_work_mut().unwrap().settlement = NativeReadSettlement::Unconfirmed;
     assert_eq!(recorded(&native, &owner), (None, None));
-    let body = native.as_mssql_mut().unwrap();
+    let body = native.session_work_mut().unwrap();
     body.settlement = NativeReadSettlement::Quiescent;
     body.interval.as_mut().unwrap().latest.as_mut().unwrap().cpu_ms = Some(culprit_model::Counter::new(1));
     assert_eq!(recorded(&native, &owner), (None, None));

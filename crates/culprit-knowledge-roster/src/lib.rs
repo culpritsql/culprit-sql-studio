@@ -29,6 +29,9 @@ pub static ENGINES: &[&culprit_check_kit::own_policies::OwnEngine] = &[
 /// The one engine whose server counts what a statement read from the machines that keep its data.
 pub type RemoteReads = mssql::query_store::page_server_reads::PageServers;
 
+/// What the one engine records whose server counts what the session of a read did.
+pub type SessionWork = mssql::resources::session_read::qualification::accounting::RecordedSessionWork;
+
 /// Declare the closed union of what the engines recorded, one variant for each of them.
 #[macro_export]
 macro_rules! engine_facts {
@@ -451,6 +454,13 @@ macro_rules! ask_engines {
             _ => $none,
         }
     };
+    // What the server counted for the session that a read ran in.
+    (session_work, [$($union:tt)+], $of:expr, |$fact:ident| $answer:expr, $none:expr) => {
+        match $of {
+            $($union)+::Mssql($fact) => $answer,
+            _ => $none,
+        }
+    };
 }
 
 /// Hand each engine that answers a group to the host's own `$each`: its ID, and its variant of the host's union.
@@ -536,6 +546,11 @@ macro_rules! each_engine {
         ]
     };
     (investigations, [$($union:tt)+], $each:ident) => {
+        [
+            $each($crate::mssql::ID, $($union)+::Mssql),
+        ]
+    };
+    (session_work, [$($union:tt)+], $each:ident) => {
         [
             $each($crate::mssql::ID, $($union)+::Mssql),
         ]

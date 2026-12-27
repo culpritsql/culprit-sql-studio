@@ -351,6 +351,22 @@ class EngineRosterTests(unittest.TestCase):
             with self.assertRaisesRegex(ValueError, "room for the remote reads of one engine"):
                 roster.parse_manifest(changed)
 
+    def test_exactly_one_engine_counts_the_work_of_a_session(self):
+        path = next(f"{owner.tag}::{owner.knowledge.session_work}" for owner in self.manifest.owners if owner.knowledge.session_work)
+        self.assertIn(f"pub type SessionWork = {path};", roster.render_knowledge_union(self.manifest))
+        for counting, answering in ((0, 0), (2, 2), (1, 0), (0, 1), (1, 2)):
+            changed = deepcopy(self.data)
+            for position, row in enumerate(changed["engines"]):
+                knowledge = row["knowledge"]
+                knowledge.pop("session_work", None)
+                knowledge["answers"] = [group for group in knowledge["answers"] if group != "session_work"]
+                if position < counting:
+                    knowledge["session_work"] = "Counts"
+                if position < answering:
+                    knowledge["answers"].append("session_work")
+            with self.assertRaisesRegex(ValueError, "session work of one engine|without a declaration or an engine"):
+                roster.parse_manifest(changed)
+
     def test_every_engine_with_a_gauge_answers_for_it(self):
         text = roster.render_knowledge_union(self.manifest)
         gauges = text.split("macro_rules! engine_gauges")[1].split("macro_rules!")[0]
@@ -574,6 +590,7 @@ class EngineRosterTests(unittest.TestCase):
             ({"interval": "history()"}, "must be the path of a Rust type"),
             ({"cached_statement": "cached<Row>"}, "must be the path of a Rust type"),
             ({"remote_reads": "remote<Row>"}, "must be the path of a Rust type"),
+            ({"session_work": "work()"}, "must be the path of a Rust type"),
             ({"recipe": 7}, "must be the path of a Rust type"),
             ({"focus": "Question<Row>"}, "focus must be the path of a Rust type"),
             ({"diagnosis": "found()"}, "diagnosis must be the path of a Rust type"),

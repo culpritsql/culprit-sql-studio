@@ -159,7 +159,7 @@ fn compilation_session_work(
     tasks: u32,
 ) -> Box<NativeSessionReadWork> {
     let mut work = native_source_overhead_read_metrics().native_session_work.unwrap();
-    let interval = work.as_mssql_mut().unwrap().interval.as_mut().unwrap();
+    let interval = work.session_work_mut().unwrap().interval.as_mut().unwrap();
     interval.context = source.observation.snapshot().unwrap().read_context(
         &source.target,
         &scope.partition,

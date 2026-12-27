@@ -1,9 +1,9 @@
-use crate::telemetry::ReadWorkMetrics;
-use crate::telemetry::{MssqlQualificationReadWork, MssqlSessionReadWork, NativeSessionReadWork, ReadPhaseAccounting};
+use crate::telemetry::{NativeSessionReadWork, ReadWorkMetrics};
 use culprit_model::NativeActivityIdentity;
 use culprit_model::plan::digest;
 use culprit_mssql::resources::session_read::{
     MssqlSessionReadInterval, MssqlSessionReadPoint, NativeReadSettlement, NativeReadWorkIssue,
+    qualification::accounting::{MssqlQualificationReadWork, ReadPhaseAccounting, RecordedSessionWork},
 };
 use culprit_protocol::SourceWorkState;
 use culprit_protocol::{CollectionBudget, CollectionStop};
@@ -66,7 +66,7 @@ fn failed_roster(count: usize) -> ReadWorkMetrics {
     metrics
 }
 fn unavailable_native() -> NativeSessionReadWork {
-    crate::telemetry::NativeSessionReadWork::from(MssqlSessionReadWork {
+    crate::telemetry::NativeSessionReadWork::from(RecordedSessionWork {
         qualification_work: None,
         settlement: NativeReadSettlement::Quiescent,
         issue: Some(NativeReadWorkIssue::NativeScopeUnqualified),

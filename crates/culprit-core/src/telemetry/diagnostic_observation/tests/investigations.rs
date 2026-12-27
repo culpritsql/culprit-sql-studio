@@ -11,13 +11,15 @@ use crate::telemetry::SnapshotInput;
 use crate::telemetry::{ActivityWaitFocus, ActivityWaitFocusResult};
 use crate::telemetry::{
     BuiltinRecipeSafety, CollectionManifest, CollectionRequest, CollectionSelection, DiagnosticInvestigationIntent,
-    DiagnosticInvestigationLineage, DiagnosticScope, FocusedRecipeKind, MssqlSessionReadWork, ReadWorkMetrics,
-    RecipeAdmission, RecipeCostReceipt, RecipeCostScope, RecipeDescriptor, RecipeExecutionAdmission, RecipeSelector,
+    DiagnosticInvestigationLineage, DiagnosticScope, FocusedRecipeKind, ReadWorkMetrics, RecipeAdmission,
+    RecipeCostReceipt, RecipeCostScope, RecipeDescriptor, RecipeExecutionAdmission, RecipeSelector,
     SnapshotSelectionFocus,
 };
 use culprit_model::native_counters::{CounterUnit, NativeCounterSample, NativeCounterSet};
 use culprit_model::{ComponentVersion, SharedResourceIdentity, SharedResourceKind, UtcInstant};
-use culprit_mssql::resources::session_read::{NativeReadSettlement, NativeReadWorkIssue};
+use culprit_mssql::resources::session_read::{
+    NativeReadSettlement, NativeReadWorkIssue, qualification::accounting::RecordedSessionWork,
+};
 use culprit_mssql_portable::capture::MssqlDataset;
 use culprit_mssql_portable::reports::focus::FocusSourceState;
 use culprit_protocol::ReadQueryMetrics;
@@ -748,7 +750,7 @@ fn native_ownership_must_be_settled_before_client_accounting_can_form_a_cost_rec
         let mut scenario = scenario();
         let receipt = scenario.receipt();
         receipt.read_metrics.native_session_work =
-            Some(Box::new(crate::telemetry::NativeSessionReadWork::from(MssqlSessionReadWork {
+            Some(Box::new(crate::telemetry::NativeSessionReadWork::from(RecordedSessionWork {
                 qualification_work: None,
                 settlement,
                 issue: Some(NativeReadWorkIssue::MissingFinalObservation),

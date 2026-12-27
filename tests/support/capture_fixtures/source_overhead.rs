@@ -40,6 +40,7 @@ pub fn native_source_overhead_read_metrics() -> ReadWorkMetrics {
     };
     use culprit_mssql::resources::session_read::{
         MssqlSessionReadInterval, MssqlSessionReadPoint, NativeReadSettlement,
+        qualification::accounting::RecordedSessionWork,
     };
     use culprit_protocol::{NativeReadContext, SourcePartition};
     let mut metrics = source_overhead_read_metrics();
@@ -66,7 +67,7 @@ pub fn native_source_overhead_read_metrics() -> ReadWorkMetrics {
         database_writable: Some(true),
     };
     metrics.native_session_work =
-        Some(Box::new(culprit_core::telemetry::NativeSessionReadWork::from(MssqlSessionReadWork {
+        Some(Box::new(culprit_core::telemetry::NativeSessionReadWork::from(RecordedSessionWork {
             qualification_work: None,
             settlement: NativeReadSettlement::Quiescent,
             issue: None,
