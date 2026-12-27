@@ -199,3 +199,6 @@ fn single_serial_path(cx: &Cx<'_>, join: &PlanNode) -> bool {
                 && serial_executions(parent) == Some(1.0)
         })
 }
+
+#[cfg(test)]
+mod tests;
