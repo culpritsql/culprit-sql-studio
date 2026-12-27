@@ -136,14 +136,19 @@ async fn fully_received_server_errors_preserve_source_failure_without_claiming_u
     ] {
         let (mut reader, mut observer, session) = fixture().await;
         let result = reader.query(sql, vec![], 1).await;
-        let shutdown = reader.close().await;
         assert_quiet(&mut observer, &session).await;
         assert!(
             matches!(result, Err(ReadError::Source(_))),
             "a complete server response must preserve its typed source error: {result:?}"
         );
-        assert_eq!(shutdown, SourceShutdown::Quiescent);
+        // A complete response leaves the reader usable until its owner closes it.
         assert!(reader.query("SELECT 1 AS n", vec![], 1).await.is_ok());
+        assert_eq!(reader.close().await, SourceShutdown::Quiescent);
+        assert_quiet(&mut observer, &session).await;
+        assert!(matches!(
+            reader.query("SELECT 1 AS n", vec![], 1).await,
+            Err(ReadError::Stopped(CollectionStop::InvalidPage))
+        ));
         assert_eq!(reader.close().await, SourceShutdown::Quiescent);
     }
 }
