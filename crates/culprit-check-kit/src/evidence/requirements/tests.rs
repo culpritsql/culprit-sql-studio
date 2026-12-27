@@ -1744,3 +1744,5 @@ fn growing_work_is_judged_only_with_a_query_of_each_statement_that_grew() {
         assert!(matches!(assess(open.clone()), CheckEvidence::Insufficient(_)), "{open:?}");
     }
 }
+
+mod partial_reads;
