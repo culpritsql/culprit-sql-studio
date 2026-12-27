@@ -106,11 +106,10 @@ async fn an_update_with_nearly_all_waits_for_locks_is_found_with_its_share_of_se
     assert_eq!((answer.kind, role(answer)), (DerivedAnswerKind::Finding, Some(AnsweredStatementKind::Suffered)));
 }
 
-/// The answer is out before the hour closes. Then the first capture is gone from the collector, the service restarts,
-/// the hour comes, comes again with other numbers, and its plan comes last. It stays one case that keeps its statement,
-/// and each change adds one revision.
+/// The poll only has a query hash. Query Store later corrects the counters and supplies the plan text for a known
+/// query ID. The recorded finding can name that plan, while the incident still cannot say which plan ran.
 #[tokio::test(start_paused = true)]
-async fn late_numbers_a_correction_and_a_late_plan_improve_the_same_case_once_each() {
+async fn late_numbers_correct_the_incident_but_only_the_recorded_query_can_claim_the_late_plan() {
     let mut server = Server::new(SHOP, vec![]);
     let members = vec![runs(71, CLOSES_DAYS), waits_for(72, 71, COUNTS_STOCK)];
     server.chains = vec![Chain { seen_by: 1, members, holder: Holder::OneStatement, object: "dbo.stock_days" }];
@@ -139,9 +138,11 @@ async fn late_numbers_a_correction_and_a_late_plan_improve_the_same_case_once_ea
     // Until everything of a step has arrived, a quarter of an hour goes by.
     works(&collector, left_until(2_700)).await;
     let corrected = incident(&collector, "Lock-wait").await;
+    assert!(!has_plan_text(&collector, CLOSES_DAYS).await, "only the plan ID is known");
     collector.servers.lock().unwrap().get_mut(SHOP).unwrap().hours.as_mut().unwrap().shows_plans = true;
     works(&collector, 3_600).await;
     let with_the_plan = incident(&collector, "Lock-wait").await;
+    assert!(has_plan_text(&collector, CLOSES_DAYS).await, "the plan text reached the warehouse");
 
     let all = [&first, &with_the_hour, &corrected, &with_the_plan];
     for next in all {
@@ -160,6 +161,10 @@ async fn late_numbers_a_correction_and_a_late_plan_improve_the_same_case_once_ea
     findings.retain(|answer| answer.kind == DerivedAnswerKind::Finding);
     let about = findings.iter().map(|answer| sql(answer).unwrap()).collect::<BTreeSet<_>>();
     assert_eq!((findings.len(), about.len()), (2, 2), "{findings:#?}");
+    let update = findings.into_iter().find(|answer| sql(answer).unwrap().contains("dbo.stock_days")).unwrap();
+    let recorded = opened_finding(&pages, update).statement.unwrap();
+    let [plan] = recorded.plans.as_slice() else { panic!("expected the plan of the update: {recorded:?}") };
+    assert_eq!((plan.query.query_id.as_str(), plan.plan_id.as_str()), ("41", "941"));
     let (_, case) = only_incident(&pages);
     let shares = case.case.impact.shares.iter().map(|share| (share.own, share.whole)).collect::<Vec<_>>();
     assert_eq!(shares, [(4_849.0, 4_955.0)], "once, with the last numbers");
@@ -168,6 +173,18 @@ async fn late_numbers_a_correction_and_a_late_plan_improve_the_same_case_once_ea
     // This server names a running statement only by its query hash, which statements with other constants share. So nobody
     // can say that this one ran with plan 941.
     assert!(statement.plans.is_empty(), "{:?}", statement.plans);
+}
+
+/// A plan identity in the counters alone does not establish that the XML reached the warehouse.
+async fn has_plan_text(collector: &Collector, query: Query) -> bool {
+    let (query_id, plan_id) = (query.id.to_string(), query.plan.to_string());
+    collector.delivered().await.plans.iter().any(|row| {
+        string(row, "Database") == SHOP
+            && string(row, "NativeQueryId") == query_id
+            && string(row, "NativePlanId") == plan_id
+            && string(row, "PlanPayloadState") == "available"
+            && row["PlanPayloadSha256"].as_str().is_some_and(|digest| digest.len() == 64)
+    })
 }
 
 /// The same answer again under a new number would tell a person of news that there aren't. The collector keeps such a step
