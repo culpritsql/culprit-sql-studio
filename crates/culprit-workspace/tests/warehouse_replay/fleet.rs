@@ -8,7 +8,7 @@ use culprit_evidence::analytical::indexes::ProjectionIndexes;
 use culprit_model::{Roster, error::ErrorDetail, error_detail::DeliveryProblem, identity::DatabaseIdentity};
 use culprit_protocol::{
     CollectionTarget, DamagedRows, TelemetryStream, WarehouseFleetFilter, WarehouseFleetFreshness, WarehouseFleetGap,
-    WarehouseFleetRequest, WarehouseFleetRowFacts,
+    WarehouseFleetReport, WarehouseFleetRequest, WarehouseFleetRowFacts,
 };
 use std::sync::Arc;
 
@@ -50,7 +50,8 @@ async fn a_damaged_analysis_is_named_and_the_other_database_is_still_listed_and_
     let owner_error =
         serde_json::to_vec(&narrow.require(&culprit_portable_roster::engine_ids::MSSQL).unwrap_err()).unwrap();
 
-    assert_eq!(service(&both, full).fleet(&request, budget, &cancellation).await.unwrap().rows.len(), 2);
+    let intact = service(&both, full).fleet(&request, budget, &cancellation).await.unwrap();
+    assert_eq!(intact.rows.len(), 2);
     for fixture in [&raw, &both] {
         let refusal = service(
             fixture,
@@ -71,7 +72,17 @@ async fn a_damaged_analysis_is_named_and_the_other_database_is_still_listed_and_
     }
     let full =
         service(&both, culprit_portable_roster::builtin_roster()).fleet(&request, budget, &cancellation).await.unwrap();
-    assert_eq!(full.rows.len(), 1);
+    // The damaged one stays in the list. Whether it has incidents can't be read any more, so it isn't shown as fine.
+    let row_of = |report: &WarehouseFleetReport, is_damaged: bool| {
+        let mut rows = report.rows.iter().filter(|row| (row.resource_id == later_id) == is_damaged).cloned();
+        let (Some(row), None) = (rows.next(), rows.next()) else { panic!("one row") };
+        row
+    };
+    let row = row_of(&full, true);
+    assert_eq!(row.freshness, WarehouseFleetFreshness::Partial);
+    assert!(row.needs_attention() && !row.input_read_complete);
+    let other = |report| serde_json::to_value(row_of(report, false)).unwrap();
+    assert_eq!(other(&full), other(&intact));
     assert!(!full.discovery_complete);
     let damaged = full.gaps.iter().filter_map(|gap| match gap {
         WarehouseFleetGap::DamagedRows { damaged } => Some(damaged),
