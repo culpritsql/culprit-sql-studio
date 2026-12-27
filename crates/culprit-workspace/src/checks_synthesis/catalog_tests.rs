@@ -1733,17 +1733,12 @@ async fn a_catalog_that_nobody_can_interpret_costs_only_itself() {
     let anchor = query.verified_original().unwrap();
     let whole = columns(&anchor, "2020-01-01T10:01:00Z", 241).await;
     let (at, family) = ("2020-01-01T10:00:00Z", EvidenceFamily::OperationalSamples);
-    let (source, mut rows) = table_rows(&anchor, at, false);
-    let ([TelemetryRecord::Operational(row)], (_, foreign)) =
-        (rows.as_mut_slice(), galera_evidence(GaleraCase::Queued))
-    else {
-        panic!("one table")
-    };
-    let [TelemetryRecord::Operational(foreign)] = foreign.as_slice() else { panic!("one reading of the cluster") };
-    (row.key, row.body) = (foreign.key.clone(), foreign.body.clone());
+    let (_, foreign) = galera_evidence(GaleraCase::Queued);
+    let [TelemetryRecord::Operational(row)] = foreign.as_slice() else { panic!("one reading of the cluster") };
     // The list of tables stands in a dataset that every engine has. So its own engine refuses the row, too.
+    let tables = source(&anchor, SnapshotDataset::Tables, row.source.as_str(), at, foreign.len(), false);
     let broken =
-        ReadOnlyFixture::capture_selected_for_refusal(source, rows, 240, at, &[family], ForeignUnscopedSample).await;
+        ReadOnlyFixture::capture_selected_for_refusal(tables, foreign, 240, at, &[family], ForeignUnscopedSample).await;
     let beside = |context: &[&EvidenceCapture]| {
         policy().synthesize_captures(&query, context, "2020-01-01T12:02:00Z", &display()).unwrap()
     };
