@@ -1,6 +1,7 @@
 //! Native activity projections. Scope and optional database identity are requested facts, independent of consumers.
 use super::page_server_reads::Availability;
 use super::{IdentityDetail, page_server_reads};
+use crate::rights::HAS_DATABASE_STATE;
 
 pub use crate::activity::FRAME_CLOCK;
 
@@ -34,7 +35,7 @@ pub fn frame_select_with_context(rows: &str, identity: IdentityDetail, context_c
  CAST(PARSENAME(CONVERT(varchar(128),SERVERPROPERTY('ProductVersion')),4) AS int) AS major,
  SUSER_SNAME() AS reader_login,USER_NAME() AS reader_user,
  CASE WHEN (CAST(SERVERPROPERTY('EngineEdition') AS int)=5 AND
-   (HAS_PERMS_BY_NAME(DB_NAME(),'DATABASE','VIEW DATABASE STATE')=1 OR IS_SRVROLEMEMBER('##MS_ServerStateReader##')=1))
+   ({HAS_DATABASE_STATE}=1 OR IS_SRVROLEMEMBER('##MS_ServerStateReader##')=1))
   OR HAS_PERMS_BY_NAME(NULL,NULL,'VIEW SERVER STATE')=1
   OR HAS_PERMS_BY_NAME(NULL,NULL,'VIEW SERVER PERFORMANCE STATE')=1 THEN 1 ELSE 0 END AS database_wide,
  d.database_name, CONVERT(varchar(40),@at,126)+'Z' AS observed_at,

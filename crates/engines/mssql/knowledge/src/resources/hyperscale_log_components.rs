@@ -1,5 +1,6 @@
 //! Native SQL Server Hyperscale log-rate acquisition, validation and interpretation.
 use crate::facts::{MssqlFact, snapshot::FactIn};
+use crate::rights::database_right;
 use crate::row::{
     NativeRow, RowError, count, fits_bigint, integer, invalid_data, optional_count, optional_counter, optional_text,
     require_primary, text,
@@ -58,12 +59,15 @@ pub fn bounded_budget(caller: &CollectionBudget) -> CollectionBudget {
 
 // Exact schema observed on the authorized HS metadata-only check; the DMF was not executed or cost-qualified.
 // No aliases/fallbacks are guessed from the conflicting documentation table.
-pub const LAYOUT: &str = r#"SELECT /* culprit */
+pub const LAYOUT: &str = concat!(
+    r#"SELECT /* culprit */
  CAST(SERVERPROPERTY('EngineEdition') AS int) AS edition,
  CONVERT(nvarchar(128),DATABASEPROPERTYEX(DB_NAME(),'Edition')) AS database_edition,
  CONVERT(nvarchar(60),DATABASEPROPERTYEX(DB_NAME(),'Updateability')) AS updateability,
  DB_ID() AS database_id,
- HAS_PERMS_BY_NAME(DB_NAME(),'DATABASE','VIEW DATABASE PERFORMANCE STATE') AS performance_visibility,
+ "#,
+    database_right!("'VIEW DATABASE PERFORMANCE STATE'"),
+    r#" AS performance_visibility,
  (SELECT COUNT_BIG(*) FROM sys.all_columns AS c
   WHERE c.object_id=OBJECT_ID(N'sys.dm_hs_database_log_rate') AND
    ((c.name=N'database_id' AND c.system_type_id=56 AND c.is_nullable=0)
@@ -76,7 +80,8 @@ pub const LAYOUT: &str = r#"SELECT /* culprit */
     OR(c.name=N'last_reported_time' AND c.system_type_id=61 AND c.is_nullable=1))) AS supported_columns,
  (SELECT COUNT_BIG(*) FROM sys.all_columns AS c
   WHERE c.object_id=OBJECT_ID(N'sys.dm_user_db_resource_governance')
-   AND c.name=N'primary_max_log_rate' AND c.system_type_id=127) AS configured_rate_columns"#;
+   AND c.name=N'primary_max_log_rate' AND c.system_type_id=127) AS configured_rate_columns"#
+);
 
 /// The configured rate stands beside the components' limits, so that one statement shows whether a component allows less.
 /// The capture reads its database's identity from the same governance view, so this column needs no other right.

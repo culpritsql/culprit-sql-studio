@@ -1,5 +1,6 @@
 //! One native cache relation and decoder retain original statement-grant observations for scans and telemetry.
 use crate::plan_cache::grants::StatementGrantStatistics;
+use crate::rights::HAS_DEFINITION;
 use crate::row::{NativeRow, RowError, count, decode_rows, integer, invalid_data, optional_count, optional_text};
 use crate::session::{ReadError, SqlServerSession};
 use crate::sql_parameter::SqlParameter;
@@ -36,9 +37,7 @@ impl Layout {
     }
     fn sql() -> String {
         let projection=COLUMNS.iter().map(|column|format!("CASE WHEN EXISTS(SELECT 1 FROM sys.all_columns WHERE object_id=OBJECT_ID(N'sys.dm_exec_query_stats') AND name=N'{column}') THEN 1 ELSE 0 END AS {column}")).collect::<Vec<_>>().join(",");
-        format!(
-            "SELECT HAS_PERMS_BY_NAME(DB_NAME(),'DATABASE','VIEW DEFINITION') AS metadata_visibility,{projection} OPTION(MAXDOP 1)"
-        )
+        format!("SELECT {HAS_DEFINITION} AS metadata_visibility,{projection} OPTION(MAXDOP 1)")
     }
     pub fn decode(row: &NativeRow) -> Result<Option<Self>> {
         let mut columns = Vec::new();

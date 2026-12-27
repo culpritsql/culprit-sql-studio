@@ -1,4 +1,5 @@
 use super::Kind;
+use crate::rights::database_right;
 use crate::row::{
     NativeRow, RowError, count, decode_rows, integer, invalid_data, optional_boolean, optional_integer, optional_text,
     optional_text_count, text,
@@ -16,8 +17,11 @@ use culprit_model::plan::{DefinitionPayload, PayloadUnavailable};
 use culprit_model::time::canonical_time;
 use culprit_protocol::CollectionStop;
 
-pub const LAYOUT: &str = r#"SELECT
- HAS_PERMS_BY_NAME(DB_NAME(),'DATABASE','VIEW DEFINITION') AS metadata_visibility,
+pub const LAYOUT: &str = concat!(
+    r#"SELECT
+ "#,
+    database_right!("'VIEW DEFINITION'"),
+    r#" AS metadata_visibility,
  CASE WHEN OBJECT_ID(N'sys.database_automatic_tuning_options') IS NOT NULL THEN 1 ELSE 0 END AS automatic_tuning,
  CASE WHEN OBJECT_ID(N'sys.dm_db_tuning_recommendations') IS NOT NULL THEN 1 ELSE 0 END AS recommendations,
  CASE WHEN OBJECT_ID(N'sys.query_store_plan') IS NOT NULL THEN 1 ELSE 0 END AS query_store,
@@ -25,7 +29,8 @@ pub const LAYOUT: &str = r#"SELECT
  CASE WHEN EXISTS(SELECT 1 FROM sys.all_columns WHERE object_id=OBJECT_ID(N'sys.query_store_plan') AND name=N'plan_forcing_type_desc') THEN 1 ELSE 0 END AS forcing_type,
  CASE WHEN EXISTS(SELECT 1 FROM sys.all_columns WHERE object_id=OBJECT_ID(N'sys.query_store_runtime_stats') AND name=N'replica_group_id') THEN 1 ELSE 0 END AS runtime_replica,
  CASE WHEN EXISTS(SELECT 1 FROM sys.all_columns WHERE object_id=OBJECT_ID(N'sys.query_store_query_hints') AND name=N'replica_group_id') THEN 1 ELSE 0 END AS hint_replica,
- CASE WHEN EXISTS(SELECT 1 FROM sys.all_columns WHERE object_id=OBJECT_ID(N'sys.query_store_query_hints') AND name=N'source') THEN 1 ELSE 0 END AS hint_source"#;
+ CASE WHEN EXISTS(SELECT 1 FROM sys.all_columns WHERE object_id=OBJECT_ID(N'sys.query_store_query_hints') AND name=N'source') THEN 1 ELSE 0 END AS hint_source"#
+);
 const OPTIONS: &str = "SELECT TOP (@P1) name,desired_state_desc,actual_state_desc,reason_desc FROM sys.database_automatic_tuning_options ORDER BY name OPTION(MAXDOP 1)";
 pub const PAYLOAD_NATIVE_BYTES: i64 = 256 * 1024;
 

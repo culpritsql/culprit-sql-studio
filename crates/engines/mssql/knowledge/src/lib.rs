@@ -9,6 +9,8 @@ const APPLICABLE_ENGINES: &[culprit_model::EngineId] = &[ID];
 #[cfg(test)]
 mod bindings;
 #[cfg(test)]
+mod shipped_sources;
+#[cfg(test)]
 mod tests;
 
 pub mod activity;

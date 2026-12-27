@@ -1,4 +1,5 @@
 //! Process startup is an opaque local source epoch. It is neither a UTC timestamp nor a stable compute ID.
+use crate::rights::database_right;
 use crate::row::{NativeRow, boolean, invalid_data, optional_counter, optional_text};
 use culprit_model::{Result, UtcInstant, plan::digest};
 use serde::Serialize;
@@ -86,7 +87,7 @@ pub(crate) const COLUMNS: &str = "@local_process_id AS local_process_id,@local_s
 /// https://learn.microsoft.com/sql/relational-databases/system-dynamic-management-objects/sys-dm-os-sys-info-transact-sql
 /// https://learn.microsoft.com/azure/azure-sql/database/security-server-roles
 macro_rules! azure_epoch_read {
-    ($($permission:literal)+) => {
+    ($($permission:expr),+) => {
         concat!(
             r#"
 DECLARE /* culprit */ @local_process_id bigint=TRY_CONVERT(bigint,SERVERPROPERTY('ProcessID')),
@@ -118,9 +119,13 @@ END;
 macro_rules! visible_epoch_read {
     ($database:literal) => {
         azure_epoch_read!(
-            $database
-            " AND (HAS_PERMS_BY_NAME(DB_NAME(),'DATABASE','VIEW DATABASE STATE')=1
- OR HAS_PERMS_BY_NAME(DB_NAME(),'DATABASE','VIEW DATABASE PERFORMANCE STATE')=1
+            $database,
+            " AND (",
+            database_right!("'VIEW DATABASE STATE'"),
+            "=1
+ OR ",
+            database_right!("'VIEW DATABASE PERFORMANCE STATE'"),
+            "=1
  OR IS_SRVROLEMEMBER('##MS_ServerStateReader##')=1
  OR HAS_PERMS_BY_NAME(NULL,NULL,'VIEW SERVER STATE')=1
  OR HAS_PERMS_BY_NAME(NULL,NULL,'VIEW SERVER PERFORMANCE STATE')=1)"

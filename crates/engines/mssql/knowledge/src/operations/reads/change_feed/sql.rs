@@ -1,5 +1,6 @@
 //! Published native catalog columns only. TOP bounds returned rows, not server-internal work.
 use crate::operations::reads::change_capture::layout;
+use crate::rights::{HAS_DATABASE_PERFORMANCE_STATE, HAS_DATABASE_STATE};
 // https://learn.microsoft.com/sql/relational-databases/system-dynamic-management-objects/sys-dm-change-feed-log-scan-sessions
 pub const SCAN_COLUMNS: &[&str] = &[
     "session_id",
@@ -43,7 +44,7 @@ pub fn availability() -> String {
     let scans = layout("sys.dm_change_feed_log_scan_sessions", SCAN_COLUMNS);
     let errors = layout("sys.dm_change_feed_errors", ERROR_COLUMNS);
     format!(
-        "SELECT /* culprit */ DB_ID() AS database_id,CONVERT(varchar(40),SYSUTCDATETIME(),127)+'Z' AS observed_at,HAS_PERMS_BY_NAME(DB_NAME(),'DATABASE',N'VIEW DATABASE STATE') AS has_database_state,HAS_PERMS_BY_NAME(DB_NAME(),'DATABASE',N'VIEW DATABASE PERFORMANCE STATE') AS has_database_performance_state,{scans} AS scan_layout,{errors} AS error_layout OPTION(MAXDOP 1)"
+        "SELECT /* culprit */ DB_ID() AS database_id,CONVERT(varchar(40),SYSUTCDATETIME(),127)+'Z' AS observed_at,{HAS_DATABASE_STATE} AS has_database_state,{HAS_DATABASE_PERFORMANCE_STATE} AS has_database_performance_state,{scans} AS scan_layout,{errors} AS error_layout OPTION(MAXDOP 1)"
     )
 }
 pub const SCANS: &str = r#"SELECT TOP (@P1) /* culprit */ DB_ID() AS database_id,

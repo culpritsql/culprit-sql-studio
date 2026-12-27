@@ -7,6 +7,7 @@ use crate::probe::query_store_read_error;
 pub use crate::probe::{
     Probe, QueryStoreProbe, QueryStoreState, expected_capabilities, monitoring_grant, permission_unknown, server_info,
 };
+use crate::rights::{HAS_DEFINITION, HAS_SHOWPLAN};
 use crate::row::optional_boolean;
 use crate::session::{SqlServerSession, one as query_one, rows as query};
 fn probe_sql() -> String {
@@ -25,8 +26,8 @@ SELECT
   (SELECT CAST(SUM(CAST(size AS bigint)) * 8192 AS bigint) FROM sys.database_files WHERE type = 0) AS data_bytes,
   {DATABASE_STATE} AS can_view_database_state,
   {SERVER_STATE} AS can_view_server_state,
-  HAS_PERMS_BY_NAME(NULL, 'DATABASE', 'SHOWPLAN') AS can_showplan,
-  HAS_PERMS_BY_NAME(DB_NAME(), 'DATABASE', 'VIEW DEFINITION') AS can_view_definition,
+  {HAS_SHOWPLAN} AS can_showplan,
+  {HAS_DEFINITION} AS can_view_definition,
   SUSER_SNAME() AS login_name,
   USER_NAME() AS user_name,
   CASE WHEN DB_ID(N'rdsadmin') IS NOT NULL THEN 1 ELSE 0 END AS rds

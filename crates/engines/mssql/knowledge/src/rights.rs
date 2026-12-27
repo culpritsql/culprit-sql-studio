@@ -75,6 +75,20 @@ const fn of_objects<const N: usize>(state: &[DeclaredRight]) -> [DeclaredRight; 
     rights
 }
 
+/// Whether the login has a right on the database that it is connected to: 1, 0, or NULL if the server doesn't know the right.
+/// `HAS_PERMS_BY_NAME` splits a name at its dots. Given a bare `DB_NAME()` in a database called `Shop.Orders`, it looks for
+/// something else and says 0 for a right that the login has. `$right` is SQL.
+macro_rules! database_right {
+    ($right:literal) => {
+        concat!("HAS_PERMS_BY_NAME(QUOTENAME(DB_NAME()),'DATABASE',", $right, ")")
+    };
+}
+pub(crate) use database_right;
+pub(crate) const HAS_DEFINITION: &str = database_right!("'VIEW DEFINITION'");
+pub(crate) const HAS_DATABASE_STATE: &str = database_right!("'VIEW DATABASE STATE'");
+pub(crate) const HAS_DATABASE_PERFORMANCE_STATE: &str = database_right!("'VIEW DATABASE PERFORMANCE STATE'");
+pub(crate) const HAS_SHOWPLAN: &str = database_right!("'SHOWPLAN'");
+
 /// What every login may read. Nobody can say what one lacks that the server refuses it.
 pub const OPEN: &[DeclaredRight] = &[];
 /// Without this one the catalog leaves out the objects that the login may not see, and says nothing.

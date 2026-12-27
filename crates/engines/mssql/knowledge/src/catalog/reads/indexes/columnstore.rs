@@ -4,6 +4,7 @@ use crate::catalog::indexes::{
 };
 use crate::catalog::sql::CatalogWindow;
 use crate::catalog::visibility::index_column_capability as capability;
+use crate::rights::HAS_DEFINITION;
 use crate::row::{NativeRow, invalid_data};
 use culprit_model::Result;
 use culprit_mssql_portable::plan::MssqlCatalogIndexColumn;
@@ -35,7 +36,7 @@ pub(super) fn query(parts: QueryParts, window: CatalogWindow) -> String {
     format!(
         r#"DECLARE /* culprit */ @culprit_index_major int=TRY_CONVERT(int,SERVERPROPERTY('ProductMajorVersion')),
  @culprit_index_edition int=TRY_CONVERT(int,SERVERPROPERTY('EngineEdition')),
- @culprit_index_metadata int=HAS_PERMS_BY_NAME(DB_NAME(),N'DATABASE',N'VIEW DEFINITION');
+ @culprit_index_metadata int={HAS_DEFINITION};
 {capabilities}
 {configuration_declarations}
 DECLARE /* culprit */ @culprit_index_sql nvarchar(max)={partitions}

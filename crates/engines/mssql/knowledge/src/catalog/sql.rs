@@ -1,5 +1,6 @@
 //! Shared SQL for scan and retained catalog readers.
 
+use crate::rights::HAS_DEFINITION;
 use crate::{row::invalid_data, sql_time::utc_local_iso};
 use culprit_model::Result;
 use culprit_protocol::list_parts::NEW_PART;
@@ -385,7 +386,7 @@ SELECT TOP (@P1) DB_ID() AS database_id,t.object_id,s.name AS schema_name,t.name
             r#",
  {full_text_columns},
  CAST(OBJECTPROPERTY(t.object_id,'TableHasPrimaryKey') AS int) AS has_primary_key,
- CASE WHEN HAS_PERMS_BY_NAME(DB_NAME(),'DATABASE','VIEW DEFINITION')=1
+ CASE WHEN {HAS_DEFINITION}=1
   THEN CASE WHEN EXISTS(SELECT 1 FROM sys.indexes i WHERE i.object_id=t.object_id AND i.index_id=0) THEN 1 ELSE 0 END END AS is_heap
 FROM sys.tables t JOIN sys.schemas s ON s.schema_id=t.schema_id
 LEFT MERGE JOIN totals p ON p.object_id=t.object_id

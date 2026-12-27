@@ -3,6 +3,7 @@ pub mod capture;
 #[cfg(any(test, feature = "native-test-support"))]
 pub mod fixture;
 use crate::operations::table_memory::{MssqlTableMemory, MssqlTableMemoryMetadata, TableMemoryCoverage};
+use crate::rights::database_right;
 use crate::row::{NativeRow, integer, invalid_data, optional_boolean, optional_count, text};
 use crate::session::{ReadError, SqlServerSession};
 use crate::sql_parameter::SqlParameter;
@@ -43,13 +44,14 @@ pub fn query(permission: &'static str, memory: bool) -> String {
     } else {
         ("", "")
     };
+    let has_permission = format!(database_right!("'{}'"), permission);
     format!("DECLARE /* culprit */ @observed_at varchar(40)=CONVERT(varchar(40),SYSUTCDATETIME(),127)+'Z';
 DECLARE /* culprit */ @updateability nvarchar(60)=CONVERT(nvarchar(60),DATABASEPROPERTYEX(DB_NAME(),N'Updateability'));
 SELECT TOP(2) /* culprit */ @observed_at AS observed_at,@updateability AS updateability,DB_ID() AS database_id,
  t.object_id,CONVERT(varchar(40),t.create_date,126) AS created_without_offset,
  CONVERT(varchar(40),t.modify_date,126) AS modified_without_offset,s.name AS schema_name,t.name AS table_name,
  t.is_memory_optimized,CONVERT(int,SERVERPROPERTY('IsXTPSupported')) AS xtp_supported,
- HAS_PERMS_BY_NAME(DB_NAME(),'DATABASE',N'{permission}') AS dmv_permission,
+ {has_permission} AS dmv_permission,
  HAS_PERMS_BY_NAME(QUOTENAME(s.name)+N'.'+QUOTENAME(t.name),'OBJECT',N'VIEW DEFINITION') AS table_visibility,
  {fields}CASE WHEN (SELECT COUNT(*) FROM sys.all_columns WHERE object_id=OBJECT_ID(N'sys.dm_db_xtp_table_memory_stats')
   AND ((name=N'object_id' AND system_type_id=56) OR

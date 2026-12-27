@@ -1,6 +1,7 @@
 //! A one-to-zero-or-one persisted catalog companion, never a full-text population/queue traversal.
 use crate::catalog::sql::CatalogWindow;
 use crate::catalog::tables::{MssqlFullTextChangeTracking, MssqlFullTextIndex, MssqlTableFullText};
+use crate::rights::HAS_DEFINITION;
 use crate::row::{NativeRow, invalid_data, optional_boolean, optional_integer, optional_text};
 use culprit_model::Result;
 use culprit_mssql_portable::reports::catalog::MssqlCatalogAvailability;
@@ -30,7 +31,7 @@ pub(super) fn query(window: CatalogWindow, table_query: impl Fn(&str, &str) -> s
     let arguments = super::temporal::arguments() + &crate::catalog::reads::indexes::configuration::arguments(false);
     let configuration = crate::catalog::reads::indexes::configuration::declarations(false);
     format!(
-        r#"DECLARE /* culprit */ @culprit_full_text_metadata int=HAS_PERMS_BY_NAME(DB_NAME(),'DATABASE','VIEW DEFINITION');
+        r#"DECLARE /* culprit */ @culprit_full_text_metadata int={HAS_DEFINITION};
 DECLARE /* culprit */ @culprit_full_text_select int=HAS_PERMS_BY_NAME(N'{CATALOG}',N'OBJECT',N'SELECT');
 DECLARE /* culprit */ @culprit_full_text_availability int=CASE
  WHEN @culprit_full_text_metadata=0 OR @culprit_full_text_select=0 THEN 2

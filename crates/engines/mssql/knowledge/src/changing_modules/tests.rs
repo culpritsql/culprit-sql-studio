@@ -1,6 +1,6 @@
 use super::*;
+use crate::shipped_sources::shipped_sources;
 use std::collections::BTreeMap;
-use std::path::Path;
 
 /// These functions wait for a lock while somebody changes the object that they are asked about. One such object then costs
 /// a statement all of its rows.
@@ -41,32 +41,11 @@ const ENDS_WITH_AN_ERROR: [(&str, usize); 6] = [
     ("plan_cache/reads/retained_definitions.rs", 1),
 ];
 
-fn count(directory: &Path, root: &Path, found: &mut BTreeMap<String, usize>) {
-    for entry in std::fs::read_dir(directory).unwrap() {
-        let path = entry.unwrap().path();
-        let name = path.strip_prefix(root).unwrap().to_str().unwrap().replace('\\', "/");
-        if name.contains("test") || name.contains("fixture") {
-            continue;
-        }
-        if path.is_dir() {
-            count(&path, root, found);
-        } else if name.ends_with(".rs") || name.ends_with(".sql") {
-            let source = std::fs::read_to_string(&path).unwrap();
-            let shipped = source.split("#[cfg(test)]\nmod tests {").next().unwrap();
-            let lines = shipped.lines().filter(|line| !line.trim_start().starts_with("//"));
-            let calls = lines.map(|line| WAITING.iter().map(|call| line.matches(call).count()).sum::<usize>()).sum();
-            if calls > 0 {
-                found.insert(name, calls);
-            }
-        }
-    }
-}
-
 #[test]
 fn every_statement_that_can_wait_for_a_change_goes_through_the_guard_or_is_on_the_list() {
-    let root = Path::new(env!("CARGO_MANIFEST_DIR")).join("src");
-    let mut found = BTreeMap::new();
-    count(&root, &root, &mut found);
+    let calls = |source: &str| WAITING.iter().map(|call| source.matches(call).count()).sum::<usize>();
+    let sources = shipped_sources().into_iter().map(|(name, source)| (name, calls(&source)));
+    let found = sources.filter(|(_, calls)| *calls > 0).collect::<BTreeMap<_, _>>();
     let known = GUARDED
         .iter()
         .chain(&ENDS_WITH_AN_ERROR)

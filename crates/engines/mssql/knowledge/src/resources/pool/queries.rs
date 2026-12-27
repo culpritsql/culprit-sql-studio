@@ -1,5 +1,6 @@
 //! SQL Server's closed pool membership and configuration projections.
 use crate::activity::reads::visibility::MISSING_RIGHT_ERRORS;
+use crate::rights::database_right;
 
 const MEMBERSHIP_FROM: &str =
     "FROM sys.database_service_objectives s JOIN sys.databases d ON s.database_id=d.database_id WHERE d.name=DB_NAME()";
@@ -27,7 +28,11 @@ OPTION(MAXDOP 1)"#
 // Azure SQL documents this effective-permission query in the connected user database; a missing row stays NULL.
 // https://learn.microsoft.com/en-us/azure/azure-sql/database/security-server-roles#c-complete-example-add-a-login-to-a-server-level-role-retrieve-metadata-for-role-membership-and-permissions-and-run-a-test-query
 // https://learn.microsoft.com/en-us/sql/relational-databases/system-functions/sys-fn-my-permissions-transact-sql
-const CURRENT_COLUMNS: &str = ",DB_ID() AS selected_database_id,g.database_id,g.database_name,CONVERT(int,SERVERPROPERTY('EngineEdition')) AS pool_engine_edition,CONVERT(nvarchar(64),DATABASEPROPERTYEX(DB_NAME(),'Edition')) AS native_tier,(SELECT TOP (1) CAST(1 AS int) FROM sys.fn_my_permissions(NULL,N'SERVER') granted_permission WHERE granted_permission.permission_name=N'VIEW SERVER PERFORMANCE STATE') AS server_performance_state,HAS_PERMS_BY_NAME(DB_NAME(),'DATABASE',N'VIEW DEFINITION') AS metadata_visibility";
+const CURRENT_COLUMNS: &str = concat!(
+    ",DB_ID() AS selected_database_id,g.database_id,g.database_name,CONVERT(int,SERVERPROPERTY('EngineEdition')) AS pool_engine_edition,CONVERT(nvarchar(64),DATABASEPROPERTYEX(DB_NAME(),'Edition')) AS native_tier,(SELECT TOP (1) CAST(1 AS int) FROM sys.fn_my_permissions(NULL,N'SERVER') granted_permission WHERE granted_permission.permission_name=N'VIEW SERVER PERFORMANCE STATE') AS server_performance_state,",
+    database_right!("'VIEW DEFINITION'"),
+    " AS metadata_visibility"
+);
 
 // Fixed user-resource-pool columns; database/workload-group limits are deliberately separate.
 // https://learn.microsoft.com/sql/relational-databases/system-dynamic-management-objects/sys-dm-user-db-resource-governor-azure-sql-database

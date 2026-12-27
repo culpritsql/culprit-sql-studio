@@ -2,6 +2,7 @@
 //!
 //! The driver controls transport, cancellation and observation. A reader sees the admitted profile,
 //! typed parameters, strict rows and settlement of the original connection.
+use crate::rights::database_right;
 use crate::{
     row::{NativeRow, integer, invalid_data, text},
     sql_parameter::SqlParameter,
@@ -323,8 +324,12 @@ pub async fn one<R: SqlServerSession>(reader: &mut R, sql: &str) -> Result<Nativ
 /// thrown away unread.
 pub const TRANSACTION_COUNT: &str = "SELECT /* culprit */ @@TRANCOUNT AS open_transactions";
 
-pub const CLOCK: &str = r#"SELECT /* culprit */ CONVERT(varchar(40),SYSUTCDATETIME(),127)+'Z' AS observed_at,
- HAS_PERMS_BY_NAME(DB_NAME(),'DATABASE','VIEW DEFINITION') AS metadata_visibility"#;
+pub const CLOCK: &str = concat!(
+    r#"SELECT /* culprit */ CONVERT(varchar(40),SYSUTCDATETIME(),127)+'Z' AS observed_at,
+ "#,
+    database_right!("'VIEW DEFINITION'"),
+    r#" AS metadata_visibility"#
+);
 
 pub async fn clock<R: SqlServerSession>(reader: &mut R) -> Result<(String, bool)> {
     let rows = reader.query(CLOCK, vec![], 1).await.map_err(ReadError::into_error)?;

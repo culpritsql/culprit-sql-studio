@@ -3,6 +3,7 @@ use crate::activity::reads::visibility::{MISSING_RIGHT_ERRORS, is_missing_right}
 use crate::catalog::database_properties::{
     DatabasePosture, DatabasePropertiesObservation, DatabasePropertiesRead, DatabasePropertyCode,
 };
+use crate::rights::database_right;
 use crate::row::{NativeRow, integer, invalid_data, optional_boolean, optional_integer, optional_text, text};
 use crate::session::{ReadError, SqlServerSession};
 use culprit_model::time::canonical_time;
@@ -13,9 +14,17 @@ use culprit_protocol::CollectionStop;
 pub mod fixture;
 pub mod replica_role;
 
-const PREFIX: &str = "CONVERT(varchar(40),SYSUTCDATETIME(),127)+'Z' AS observed_at,HAS_PERMS_BY_NAME(DB_NAME(),'DATABASE','VIEW DEFINITION') AS metadata_visibility,CAST(0 AS int) AS property_error_number,@culprit_properties_database_id AS selected_database_id,@culprit_properties_database_name AS selected_database,CONVERT(int,SERVERPROPERTY('EngineEdition')) AS native_engine_edition,d.database_id AS catalog_database_id,d.name AS database_name,CONVERT(varchar(23),d.create_date,126) AS catalog_created_without_offset,d.state,d.state_desc,d.user_access,d.user_access_desc,CAST(DATABASEPROPERTYEX(DB_NAME(),'Updateability') AS nvarchar(128)) AS updateability,d.is_read_only,d.is_in_standby,d.is_broker_enabled,d.collation_name,d.compatibility_level,d.snapshot_isolation_state,d.snapshot_isolation_state_desc,d.is_read_committed_snapshot_on,d.is_auto_shrink_on,d.is_auto_create_stats_on,d.is_auto_update_stats_on,d.is_auto_update_stats_async_on,d.is_parameterization_forced";
+const PREFIX: &str = concat!(
+    "CONVERT(varchar(40),SYSUTCDATETIME(),127)+'Z' AS observed_at,",
+    database_right!("'VIEW DEFINITION'"),
+    " AS metadata_visibility,CAST(0 AS int) AS property_error_number,@culprit_properties_database_id AS selected_database_id,@culprit_properties_database_name AS selected_database,CONVERT(int,SERVERPROPERTY('EngineEdition')) AS native_engine_edition,d.database_id AS catalog_database_id,d.name AS database_name,CONVERT(varchar(23),d.create_date,126) AS catalog_created_without_offset,d.state,d.state_desc,d.user_access,d.user_access_desc,CAST(DATABASEPROPERTYEX(DB_NAME(),'Updateability') AS nvarchar(128)) AS updateability,d.is_read_only,d.is_in_standby,d.is_broker_enabled,d.collation_name,d.compatibility_level,d.snapshot_isolation_state,d.snapshot_isolation_state_desc,d.is_read_committed_snapshot_on,d.is_auto_shrink_on,d.is_auto_create_stats_on,d.is_auto_update_stats_on,d.is_auto_update_stats_async_on,d.is_parameterization_forced"
+);
 const SUFFIX: &str = ",d.page_verify_option,d.page_verify_option_desc,d.recovery_model,d.recovery_model_desc,d.target_recovery_time_in_seconds,CONVERT(varchar(23),CONVERT(datetime,DATABASEPROPERTYEX(DB_NAME(),'LastGoodCheckDbTime')),126) AS last_good_checkdb_without_offset FROM (VALUES(1)) AS selected_database(only_row) LEFT JOIN sys.databases AS d ON d.name=@culprit_properties_database_name OPTION(MAXDOP 1)";
-const FALLBACK: &str = "CONVERT(varchar(40),SYSUTCDATETIME(),127)+'Z' AS observed_at,HAS_PERMS_BY_NAME(DB_NAME(),'DATABASE','VIEW DEFINITION') AS metadata_visibility,DB_NAME() AS selected_database,ERROR_NUMBER() AS property_error_number";
+const FALLBACK: &str = concat!(
+    "CONVERT(varchar(40),SYSUTCDATETIME(),127)+'Z' AS observed_at,",
+    database_right!("'VIEW DEFINITION'"),
+    " AS metadata_visibility,DB_NAME() AS selected_database,ERROR_NUMBER() AS property_error_number"
+);
 
 /// Fixed SQL only. Dynamic compilation keeps pre-2016 servers and hidden columns out of an invalid binding;
 /// permitted property-detail failures return the original clock shape in the SAME dispatch, never a retry.

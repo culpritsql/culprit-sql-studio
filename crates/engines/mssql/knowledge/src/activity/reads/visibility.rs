@@ -1,4 +1,5 @@
 //! Positive native permission checks do not infer authority from an endpoint or login label.
+use crate::rights::database_right;
 use culprit_model::{Error, ErrorCode, i18n::Message, message};
 
 /// The right that shows what belongs to the whole server: its workers, tasks, running plans and their tempdb pages.
@@ -36,22 +37,32 @@ pub fn is_missing_right(error: i64) -> bool {
 }
 
 /// Azure SQL Database asks for the role on the server only in elastic pools and on Basic, S0 and S1.
-pub const SERVER_STATE: &str = r#"CASE WHEN CAST(SERVERPROPERTY('EngineEdition') AS int)=5 THEN
+pub const SERVER_STATE: &str = concat!(
+    r#"CASE WHEN CAST(SERVERPROPERTY('EngineEdition') AS int)=5 THEN
   CASE WHEN IS_SRVROLEMEMBER('##MS_ServerStateReader##')=1
     OR HAS_PERMS_BY_NAME(NULL,NULL,'VIEW SERVER STATE')=1
     OR HAS_PERMS_BY_NAME(NULL,NULL,'CONTROL SERVER')=1 THEN 1
    WHEN NULLIF(CONVERT(nvarchar(32),DATABASEPROPERTYEX(DB_NAME(),'ServiceObjective')),'') IS NOT NULL
     AND CONVERT(nvarchar(32),DATABASEPROPERTYEX(DB_NAME(),'ServiceObjective')) NOT IN('Basic','S0','S1','ElasticPool','System')
-    AND HAS_PERMS_BY_NAME(DB_NAME(),'DATABASE','VIEW DATABASE STATE')=1 THEN 1 ELSE 0 END
+    AND "#,
+    database_right!("'VIEW DATABASE STATE'"),
+    r#"=1 THEN 1 ELSE 0 END
  WHEN CAST(PARSENAME(CONVERT(varchar(128),SERVERPROPERTY('ProductVersion')),4) AS int)>=16
   THEN CASE WHEN HAS_PERMS_BY_NAME(NULL,NULL,'VIEW SERVER PERFORMANCE STATE')=1 THEN 1 ELSE 0 END
- ELSE CASE WHEN HAS_PERMS_BY_NAME(NULL,NULL,'VIEW SERVER STATE')=1 THEN 1 ELSE 0 END END"#;
+ ELSE CASE WHEN HAS_PERMS_BY_NAME(NULL,NULL,'VIEW SERVER STATE')=1 THEN 1 ELSE 0 END END"#
+);
 
 /// The same question for what one database says about itself. There a right on the database is enough everywhere.
-pub const DATABASE_STATE: &str = "CASE WHEN CAST(SERVERPROPERTY('EngineEdition') AS int) NOT IN(5,8)
+pub const DATABASE_STATE: &str = concat!(
+    "CASE WHEN CAST(SERVERPROPERTY('EngineEdition') AS int) NOT IN(5,8)
   AND CAST(PARSENAME(CONVERT(varchar(128),SERVERPROPERTY('ProductVersion')),4) AS int)>=16
-  THEN HAS_PERMS_BY_NAME(DB_NAME(),'DATABASE','VIEW DATABASE PERFORMANCE STATE')
-  ELSE HAS_PERMS_BY_NAME(DB_NAME(),'DATABASE','VIEW DATABASE STATE') END";
+  THEN ",
+    database_right!("'VIEW DATABASE PERFORMANCE STATE'"),
+    "
+  ELSE ",
+    database_right!("'VIEW DATABASE STATE'"),
+    " END"
+);
 
 /// Only these native instance views document the unfiltered request and connection population needed
 /// to identify an idle session. Azure SQL Database's public request contract is connection-scoped;

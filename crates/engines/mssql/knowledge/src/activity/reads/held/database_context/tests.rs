@@ -4,6 +4,7 @@ use crate::ID;
 use crate::activity::reads::held::{IdentityDetail, ReadOptions};
 use crate::activity::reads::visibility::MISSING_RIGHT_ERRORS;
 use crate::instance::fixture::{epoch, metadata};
+use crate::rights::{HAS_DATABASE_PERFORMANCE_STATE, HAS_DATABASE_STATE};
 use crate::row::{Val, replace};
 use crate::session::ReadError;
 use crate::session::scripted::{FakeRead, refusal};
@@ -61,12 +62,9 @@ async fn azure_context_reads_its_bounded_guarded_process_epoch_without_the_boxed
     assert!(reader.session().calls.iter().all(|call| !call.sql.contains("sys.database_recovery_status")));
     assert!(reader.session().calls[1].sql.contains("sys.dm_user_db_resource_governance"));
     assert!(reader.session().calls[1].sql.contains("FROM sys.dm_os_sys_info OPTION(MAXDOP 1)"));
-    assert!(reader.session().calls[1].sql.contains("HAS_PERMS_BY_NAME(DB_NAME(),'DATABASE','VIEW DATABASE STATE')=1"));
-    assert!(
-        reader.session().calls[1]
-            .sql
-            .contains("HAS_PERMS_BY_NAME(DB_NAME(),'DATABASE','VIEW DATABASE PERFORMANCE STATE')=1")
-    );
+    for right in [HAS_DATABASE_STATE, HAS_DATABASE_PERFORMANCE_STATE] {
+        assert!(reader.session().calls[1].sql.contains(&format!("{right}=1")));
+    }
     assert!(reader.session().calls[1].sql.contains("IS_SRVROLEMEMBER('##MS_ServerStateReader##')=1"));
     let guard = format!("ERROR_NUMBER() NOT IN({MISSING_RIGHT_ERRORS}) THROW");
     assert!(reader.session().calls[1].sql.contains(&guard));

@@ -1,5 +1,6 @@
 //! Published DMV/catalog columns only. TOP caps output; it does not claim bounded internal engine work.
 use crate::operations::reads::change_capture::layout;
+use crate::rights::database_right;
 pub fn status() -> String {
     let scan = layout(
         "sys.dm_cdc_log_scan_sessions",
@@ -38,9 +39,9 @@ pub fn status() -> String {
     );
     let select = |enabled: &str| {
         format!(
-            "SELECT /* culprit */ {current_id} AS database_id,CONVERT(varchar(40),SYSUTCDATETIME(),127)+'Z' AS observed_at,CAST({enabled} AS int) AS enabled,HAS_PERMS_BY_NAME({current_name},'DATABASE',@P1) AS has_permission,{scan} AS scan_layout,{errors} AS error_layout FROM sys.databases d WHERE {predicate} OPTION(MAXDOP 1)",
+            "SELECT /* culprit */ {current_id} AS database_id,CONVERT(varchar(40),SYSUTCDATETIME(),127)+'Z' AS observed_at,CAST({enabled} AS int) AS enabled,{has_right} AS has_permission,{scan} AS scan_layout,{errors} AS error_layout FROM sys.databases d WHERE {predicate} OPTION(MAXDOP 1)",
             current_id = crate::database_identity::catalog::CURRENT_DATABASE_ID,
-            current_name = crate::database_identity::catalog::CURRENT_DATABASE_NAME,
+            has_right = database_right!("@P1"),
             predicate = crate::database_identity::catalog::predicate("d")
         )
     };

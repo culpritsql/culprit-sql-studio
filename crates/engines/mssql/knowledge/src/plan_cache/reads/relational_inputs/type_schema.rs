@@ -1,6 +1,7 @@
 //! Bounded current catalog metadata shares the original payload dispatch, without supplying compilation facts.
 use crate::plan_cache::definitions::{MssqlCurrentTypeSchemaExt, MssqlModuleParameters};
 use crate::plan_cache::runtime::CachedStatementContext;
+use crate::rights::HAS_DEFINITION;
 use crate::row::{NativeRow, invalid_data, optional_boolean, optional_integer, optional_text};
 use culprit_model::Result;
 use culprit_mssql_portable::plan::{
@@ -32,7 +33,7 @@ pub fn relation(text_alias: &str) -> String {
     let types = types(text_alias);
     format!(
         r#"OUTER APPLY(SELECT CONVERT(varchar(40),SYSUTCDATETIME(),127)+'Z' AS observed_at,
- HAS_PERMS_BY_NAME(DB_NAME(),'DATABASE','VIEW DEFINITION') AS visible,
+ {HAS_DEFINITION} AS visible,
  (SELECT JSON_QUERY((SELECT DB_ID() AS [identity.database_id],m.object_id AS [identity.object_id],
  CONVERT(varchar(40),m.create_date,126) AS [identity.created_without_offset],
  s.name AS [schema],m.name,CONVERT(varchar(40),m.modify_date,126) AS modified_without_offset

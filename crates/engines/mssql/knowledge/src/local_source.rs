@@ -3,6 +3,7 @@
 use crate::activity::reads::{ActivityContext, IdentityDetail, sql};
 use crate::instance;
 use crate::resources::session_read::NativeReadWorkIssue;
+use crate::rights::{HAS_DATABASE_PERFORMANCE_STATE, HAS_DATABASE_STATE};
 use crate::row::{NativeRow, invalid_data, optional_text, text};
 use crate::session::{ReadError, SqlServerSession, stops_remaining_reads};
 use crate::sql_parameter::SqlParameter;
@@ -408,7 +409,9 @@ pub fn query(identity: IdentityDetail, detail: Detail) -> String {
         Detail::Authority | Detail::Activity => String::new(),
         Detail::TaskSpace => format!(",{} AS task_space_permission", crate::activity::reads::visibility::SERVER_STATE),
         Detail::PageLookup => {
-            ",CASE WHEN OBJECT_ID('sys.dm_db_page_info') IS NOT NULL THEN 1 ELSE 0 END AS page_info_available,CASE WHEN HAS_PERMS_BY_NAME(DB_NAME(),'DATABASE','VIEW DATABASE STATE')=1 OR HAS_PERMS_BY_NAME(DB_NAME(),'DATABASE','VIEW DATABASE PERFORMANCE STATE')=1 THEN 1 ELSE 0 END AS page_permission".to_owned()
+            format!(
+                ",CASE WHEN OBJECT_ID('sys.dm_db_page_info') IS NOT NULL THEN 1 ELSE 0 END AS page_info_available,CASE WHEN {HAS_DATABASE_STATE}=1 OR {HAS_DATABASE_PERFORMANCE_STATE}=1 THEN 1 ELSE 0 END AS page_permission"
+            )
         }
     };
     let rows = format!(

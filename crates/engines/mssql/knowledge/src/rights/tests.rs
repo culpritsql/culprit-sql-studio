@@ -8,6 +8,8 @@ use culprit_model::SharedResourceKind;
 use culprit_protocol::{CollectionBudget, recipes::RecipeSubject};
 use std::collections::BTreeSet;
 
+mod names;
+
 /// Any login that may see a table may also see how old its statistics are.
 const OPEN_VIEWS: &[&str] = &["sys.dm_db_stats_properties"];
 

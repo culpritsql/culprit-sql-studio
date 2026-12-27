@@ -1,5 +1,6 @@
 //! Optional same-row catalog fields. Layout/permissions are evaluated once per batch, not per application table.
 use crate::catalog::tables::MssqlTableTemporalConfiguration;
+use crate::rights::HAS_DEFINITION;
 use crate::row::{NativeRow, invalid_data, optional_text};
 use culprit_model::Result;
 
@@ -62,12 +63,17 @@ impl Column {
     }
 }
 pub(super) fn declarations() -> String {
-    format!("DECLARE /* culprit */ @culprit_temporal_metadata int=HAS_PERMS_BY_NAME(DB_NAME(),N'DATABASE',N'VIEW DEFINITION'),
+    format!(
+        "DECLARE /* culprit */ @culprit_temporal_metadata int={HAS_DEFINITION},
  @culprit_temporal_select int=HAS_PERMS_BY_NAME(N'sys.tables',N'OBJECT',N'SELECT'),
  @culprit_temporal_major int=TRY_CONVERT(int,SERVERPROPERTY(N'ProductMajorVersion')),
  @culprit_temporal_edition int=TRY_CONVERT(int,SERVERPROPERTY(N'EngineEdition'));
-{}", COLUMNS.into_iter().map(Column::capability).collect::<Vec<_>>().join("
-"))
+{}",
+        COLUMNS.into_iter().map(Column::capability).collect::<Vec<_>>().join(
+            "
+"
+        )
+    )
 }
 pub(super) fn expression(parts: QueryParts) -> String {
     let before = crate::statement_origin::nested_beginning(&parts.before_temporal);

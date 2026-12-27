@@ -1,9 +1,9 @@
 use super::MssqlCatalogAvailability;
+use crate::rights::database_right;
 use crate::row::{NativeRow, integer, invalid_data};
 use culprit_model::Result;
 
-pub const DATABASE_METADATA: &str =
-    "SELECT HAS_PERMS_BY_NAME(DB_NAME(),'DATABASE','VIEW DEFINITION') AS metadata_visibility";
+pub const DATABASE_METADATA: &str = concat!("SELECT ", database_right!("'VIEW DEFINITION'"), " AS metadata_visibility");
 
 pub fn unavailable() -> culprit_model::Error {
     culprit_model::Error::new(

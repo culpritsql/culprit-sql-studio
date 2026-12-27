@@ -3,6 +3,7 @@ use super::*;
 use crate::catalog::database_properties::{
     MssqlDatabaseReplicaRole, MssqlDatabaseReplicaRoleSource, MssqlDatabaseReplicaRoleUnavailable,
 };
+use crate::rights::{HAS_DATABASE_STATE, HAS_DEFINITION};
 
 // Provider protocol states are distinct from all native role/counter codes.
 pub const UNSUPPORTED_PLATFORM: i64 = 0;
@@ -56,7 +57,7 @@ pub(super) fn batch() -> String {
  @culprit_role_observer_replica_id uniqueidentifier=NULL,@culprit_role_rows int=NULL,@culprit_role_is_primary bit=NULL,
  @culprit_role_edition int=CONVERT(int,SERVERPROPERTY('EngineEdition')),
  @culprit_role_major int=TRY_CONVERT(int,SERVERPROPERTY('ProductMajorVersion')),
- @culprit_role_visibility int=HAS_PERMS_BY_NAME(DB_NAME(),'DATABASE','VIEW DEFINITION'),
+ @culprit_role_visibility int={HAS_DEFINITION},
  @culprit_role_permission int=NULL,@culprit_role_sql nvarchar(max)=NULL;
  BEGIN TRY
  IF @culprit_role_edition IN(2,3,4,5,8) AND @culprit_role_major>=11
@@ -80,7 +81,7 @@ pub(super) fn batch() -> String {
     BEGIN
      SET /* culprit */ @culprit_role_interface={AZURE_INTERFACE};
      SET /* culprit */ @culprit_role_observer_replica_id={observer};
-     SET /* culprit */ @culprit_role_permission=HAS_PERMS_BY_NAME(DB_NAME(),'DATABASE','VIEW DATABASE STATE');
+     SET /* culprit */ @culprit_role_permission={HAS_DATABASE_STATE};
      IF COL_LENGTH(N'sys.dm_database_replica_states',N'database_id')=4
       AND COL_LENGTH(N'sys.dm_database_replica_states',N'is_local')=1
       AND COL_LENGTH(N'sys.dm_database_replica_states',N'is_primary_replica')=1
