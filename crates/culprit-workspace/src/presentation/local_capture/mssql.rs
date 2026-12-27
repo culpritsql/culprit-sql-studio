@@ -1,12 +1,10 @@
 use super::{ENTRY_LIMIT, entry_reference as reference, snapshots::SavedRead, summary};
 use crate::{
     LocalCaptureAnalysisKind, LocalSnapshotAnalysis, MssqlCapturedAnalysis,
-    presentation::{
-        sections::{brief_json, projected},
-        waits::wire,
-    },
+    presentation::{sections::projected, waits::wire},
     reports::mssql::{CompilationReport, CompletedSpillReport, QueryStoreStatementExplanation},
 };
+use culprit_check_kit::presentation::section::brief_json;
 use culprit_core::analysis::labelled::{AgentView, labelled};
 use culprit_core::facts::mssql::query_store::identity;
 use culprit_model::{GenericSection, Result, disclosure::SqlDisclosure};

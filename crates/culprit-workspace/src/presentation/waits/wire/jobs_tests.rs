@@ -1,6 +1,6 @@
 use super::*;
-use crate::presentation::sections::BRIEF_ENTRY_LIMIT;
 use crate::reports::fixtures::{ReportFixture, set_section};
+use culprit_check_kit::presentation::section::BRIEF_ENTRY_LIMIT;
 use culprit_core::ResolvedSnapshot;
 use culprit_core::{Report, telemetry::*};
 use culprit_model::presentation::section::public_jobs;

@@ -2,8 +2,9 @@
 use super::{CaptureView, DeliveryProblem, EvidencePresenter, Result, resources};
 use crate::{
     evidence::{ArchivedSection, archived_section},
-    presentation::sections::{brief_json, brief_text, projected},
+    presentation::sections::projected,
 };
+use culprit_check_kit::presentation::section::{brief_json, brief_text};
 use culprit_core::analysis::labelled::labelled;
 use culprit_protocol::saved_report::Archive;
 

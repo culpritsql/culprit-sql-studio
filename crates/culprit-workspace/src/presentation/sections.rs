@@ -3,7 +3,7 @@
 use std::borrow::Cow;
 use std::collections::BTreeSet;
 
-use culprit_check_kit::presentation::work_summary::append_entries_shown;
+use culprit_check_kit::presentation::section::{BRIEF_ENTRY_LIMIT, brief_json};
 use culprit_core::{ResolvedReport, SectionSet};
 use culprit_model::error::Result;
 use culprit_model::{
@@ -14,9 +14,6 @@ use culprit_model::{
 use serde_json::{Value, json};
 
 use crate::presentation::mask::project_generic_section;
-
-/// How many entries of a section a terminal or an agent gets from one saved read.
-pub(crate) const BRIEF_ENTRY_LIMIT: usize = 5;
 
 pub struct ReportSections<'a> {
     generic: Vec<Cow<'a, GenericSection>>,
@@ -35,13 +32,6 @@ pub fn declared_titles(roster: &culprit_model::Roster) -> Vec<String> {
     titles.into_iter().collect()
 }
 
-/// A labelled section with only its first entries, and how many it has. The original stays in the saved evidence.
-fn brief(section: &GenericSection) -> (GenericSection, usize) {
-    let mut shown = public_generic(section);
-    shown.body.entries.truncate(BRIEF_ENTRY_LIMIT);
-    (shown, section.body.entries.len())
-}
-
 /// The section as its reader may see it. Without a policy it's the operator who saved the read.
 pub fn projected(section: &GenericSection, policy: Option<SqlDisclosure>) -> GenericSection {
     let mut section = section.clone();
@@ -49,21 +39,6 @@ pub fn projected(section: &GenericSection, policy: Option<SqlDisclosure>) -> Gen
         project_generic_section(&mut section, policy);
     }
     section
-}
-
-/// The same for an agent, with how many entries it left out.
-pub fn brief_json(section: &GenericSection) -> Value {
-    let (shown, available) = brief(section);
-    let mut value = json!(shown);
-    value["entries"] = json!({"available": available, "presented": shown.body.entries.len()});
-    value
-}
-
-pub fn brief_text(section: &GenericSection) -> String {
-    let (shown, available) = brief(section);
-    let mut text = Section::Generic(&shown).text();
-    append_entries_shown(&mut text, BRIEF_ENTRY_LIMIT, available);
-    text
 }
 
 impl<'a> ReportSections<'a> {

@@ -39,7 +39,7 @@ fn health_drilldown_preserves_positive_retained_history_without_a_checksum_event
     history.header.provenance.database = scan.snapshot.identity.clone();
     scan.set_generic(vec![history.clone()]);
     let shown = crate::presentation::waits::wire::render_granted_fixture_report(&scan).unwrap();
-    assert_eq!(shown["sections"][0], crate::presentation::sections::brief_json(&history));
+    assert_eq!(shown["sections"][0], culprit_check_kit::presentation::section::brief_json(&history));
     SuspectPageHistoryCase::Active.assert_public_section(&shown["sections"][0], true);
 }
 

@@ -2,12 +2,10 @@
 
 use culprit_model::redact::public;
 
-use culprit_check_kit::presentation::mask::{is_exact_measurement, mask_localized_text};
+use culprit_check_kit::presentation::{mask::is_exact_measurement, section::SectionMask};
 use culprit_core::Finding;
 use culprit_model::{
-    GenericSection, JobEntryRow, JobsSection, Metric, SectionBody, SectionCell, SectionColumn, SectionEntry,
-    SectionHeader, SectionProvenance, SectionReason, SectionTable, SectionValue, disclosure::SqlDisclosure,
-    hide_secrets, plan::ActivityClient, without_secrets,
+    GenericSection, JobEntryRow, JobsSection, Metric, disclosure::SqlDisclosure, hide_secrets, plan::ActivityClient,
 };
 
 /// True when `value` is a validated ISO-8601 / RFC-3339 or SQL offset-free timestamp (`YYYY-MM-DD[T ]HH:MM:SS...`).
@@ -48,126 +46,29 @@ pub(crate) fn project_report_text(
     policy.report_text(text)
 }
 
-pub fn mask_section_cell(cell: &mut SectionCell, policy: SqlDisclosure) {
-    if policy.allows_original() {
-        return;
-    }
-    match cell {
-        SectionCell::Missing => {}
-        SectionCell::Text { text } => mask_localized_text(text, policy),
-        SectionCell::Number { value, unit } => public((value, unit)),
-        SectionCell::Counter { value: number } | SectionCell::Code { code: number } => public(number),
-        SectionCell::Time { at } => public(at),
-        SectionCell::LocalTime { at } => {
-            if !is_timestamp(at) {
-                *at = policy.opaque(at).to_owned();
-            }
-        }
-        SectionCell::Name { value } => hide_secrets([value]),
-    }
-}
-
-/// A source that isn't ours to name is shown without a password in it.
-fn project_section_source(source: &mut culprit_model::SourceId, owner: &culprit_model::EngineId) {
-    if !culprit_core::redact::public_source_name(owner, source.as_str())
-        && let Ok(shown) = culprit_model::SourceId::try_from(without_secrets(source.as_str()).into_owned())
-    {
-        *source = shown;
-    }
-}
-
-pub(super) fn project_section_header(header: &mut SectionHeader, policy: SqlDisclosure) {
-    let SectionHeader { id, title, provenance, status, sources, observed_rows, unavailable_reasons, limitations } =
-        header;
-    public((id, status, observed_rows));
-    let SectionProvenance { engine, scan_id, database, taken_at } = provenance;
-    public((database, taken_at));
-    if policy.allows_original() {
-        return;
-    }
-    hide_secrets(scan_id);
-    mask_localized_text(title, policy);
-    for culprit_model::SectionSource { source, state } in sources {
-        public(state);
-        project_section_source(source, engine);
-    }
-    for SectionReason { source, message } in unavailable_reasons {
-        project_section_source(source, engine);
-        mask_localized_text(message, policy);
-    }
-    for limitation in limitations {
-        mask_localized_text(limitation, policy);
-    }
-}
-
-fn project_section_value(value: &mut SectionValue, policy: SqlDisclosure) {
-    let SectionValue { key, label, cell } = value;
-    public(key);
-    mask_localized_text(label, policy);
-    mask_section_cell(cell, policy);
-}
-
-fn project_section_entry(entry: &mut SectionEntry, policy: SqlDisclosure) {
-    let SectionEntry { title, explanation, values, investigation, verification } = entry;
-    mask_localized_text(title, policy);
-    mask_localized_text(explanation, policy);
-    for value in values {
-        project_section_value(value, policy);
-    }
-    for step in investigation {
-        mask_localized_text(step, policy);
-    }
-    for step in verification {
-        mask_localized_text(step, policy);
-    }
+/// What a reader of a shared report may see of a section.
+fn shared(policy: SqlDisclosure) -> SectionMask<'static> {
+    SectionMask::new(policy, &culprit_core::redact::public_source_name)
 }
 
 /// Exhaustively project a [`GenericSection`] according to `policy`.
 pub fn project_generic_section(section: &mut GenericSection, policy: SqlDisclosure) {
-    let GenericSection { header, body } = section;
-    project_section_header(header, policy);
-    if policy.allows_original() {
-        return;
-    }
-    hide_secrets([&mut header.id]);
-    let SectionBody { summary, values, entries, tables, prose } = body;
-    if let Some(summary) = summary {
-        mask_localized_text(summary, policy);
-    }
-    for value in values {
-        project_section_value(value, policy);
-    }
-    for entry in entries {
-        project_section_entry(entry, policy);
-    }
-    for SectionTable { columns, rows } in tables {
-        for SectionColumn { key, label } in columns {
-            public(key);
-            mask_localized_text(label, policy);
-        }
-        for row in rows {
-            for cell in row.values_mut() {
-                mask_section_cell(cell, policy);
-            }
-        }
-    }
-    for line in prose {
-        mask_localized_text(line, policy);
-    }
+    shared(policy).section(section);
 }
 
 /// Exhaustively project a [`JobsSection<JobEntryRow>`] according to `policy`.
 pub fn project_jobs_section(section: &mut JobsSection<JobEntryRow>, policy: SqlDisclosure) {
     let JobsSection { header, rows } = section;
-    project_section_header(header, policy);
+    let mask = shared(policy);
+    mask.header(header);
     if policy.allows_original() {
         return;
     }
     for JobEntryRow { source, job_id, observation_key, state, occurred_at, entry, metrics } in rows {
         public((state, occurred_at));
-        project_section_source(source, &header.provenance.engine);
+        mask.source(source, &header.provenance.engine);
         hide_secrets(job_id.iter_mut().chain([observation_key]));
-        project_section_entry(entry, policy);
+        mask.entry(entry);
         for Metric { label, value, unit, text, key } in metrics {
             public((label, value, unit, key));
             if let Some(raw) = text
@@ -189,9 +90,10 @@ pub(crate) fn shown_client(client: Option<&ActivityClient>) -> Option<ActivityCl
 #[cfg(test)]
 mod tests {
     use super::*;
+    use culprit_check_kit::presentation::mask::mask_localized_text;
     use culprit_model::redact::shows_argument;
     use culprit_model::{
-        LocalizedText, REDACTED_PLACEHOLDER,
+        LocalizedText, REDACTED_PLACEHOLDER, SectionReason,
         i18n::{Message, MessageValue},
     };
 
@@ -297,42 +199,6 @@ mod tests {
             let public = project_report_text(&original, policy);
             assert_eq!(public, original);
             assert_eq!(public.source(), original.source());
-        }
-    }
-
-    #[test]
-    fn a_shared_section_keeps_a_cell_by_its_type_whatever_its_key_says() {
-        use culprit_model::{Counter, Unit, UtcInstant, message};
-        let name = "731204";
-        let policy = redacted_pg();
-        let kept = [
-            SectionCell::Missing,
-            SectionCell::Text {
-                text: message!("view.tuning.summary.rows", count = MessageValue::Digits("42".into())).into(),
-            },
-            SectionCell::Number { value: 0.5, unit: Unit::Ratio },
-            SectionCell::Counter { value: Counter::new(u64::MAX) },
-            SectionCell::Code { code: Counter::new(824) },
-            SectionCell::Time { at: UtcInstant::parse("2026-10-11T12:00:00Z").unwrap() },
-            SectionCell::LocalTime { at: "2026-10-11T12:00:00.123".into() },
-        ];
-        let named = SectionCell::name(name);
-        let withheld = SectionCell::Text { text: LocalizedText::engine("…") };
-        let cases = kept.into_iter().map(|cell| (cell.clone(), cell)).chain([
-            (named.clone(), named),
-            (SectionCell::name("replica password=pa55"), SectionCell::name("replica password=…")),
-            // A number or a time in untyped text says nothing about what it is.
-            (SectionCell::Text { text: LocalizedText::engine(name) }, withheld.clone()),
-            (SectionCell::Text { text: LocalizedText::engine("2026-10-11T12:00:00Z") }, withheld),
-            (SectionCell::LocalTime { at: name.into() }, SectionCell::LocalTime { at: "…".into() }),
-        ]);
-        for (cell, shared) in cases {
-            for key in ["session_id", "rows"] {
-                let mut value =
-                    SectionValue { key: key.into(), label: LocalizedText::engine("…"), cell: cell.clone() };
-                project_section_value(&mut value, policy);
-                assert_eq!(value.cell, shared, "{key}");
-            }
         }
     }
 
