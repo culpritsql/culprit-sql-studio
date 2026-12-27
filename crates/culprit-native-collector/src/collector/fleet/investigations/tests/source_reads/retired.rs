@@ -212,11 +212,14 @@ async fn a_damaged_diagnosis_costs_only_the_incident_that_it_ended() {
         Frame { source, records }
     };
     let archive = Archive::new().await;
-    let (mut runtime, ..) = failed_execution(0, Some(&archive.owner), recorded(&[10_001], 1)).await;
+    let (mut runtime, first, _) = failed_execution(0, Some(&archive.owner), recorded(&[10_001], 1)).await;
     assert!(open_incidents(&runtime.fixture.outbox).await.is_empty());
     let entries = runtime.fixture.outbox.status(100, None).await.unwrap().entries;
-    let is_diagnosis = |selection: &CollectionSelection| matches!(selection, CollectionSelection::Diagnostics { .. });
-    let mut diagnoses = entries.into_iter().filter(|entry| is_diagnosis(&entry.request.selection));
+    // The poll that the fixture begins with has a diagnosis of its own.
+    let mut diagnoses = entries.into_iter().filter(|entry| match &entry.request.selection {
+        CollectionSelection::Diagnostics { parent, .. } => parent.capture == first.capture,
+        _ => false,
+    });
     let (Some(earlier), None) = (diagnoses.next(), diagnoses.next()) else { panic!("one diagnosis") };
     let delivery = runtime.fixture.outbox.delivery();
     delivery.quarantine_archive(&earlier.capture.observation_id, None).await.unwrap();
