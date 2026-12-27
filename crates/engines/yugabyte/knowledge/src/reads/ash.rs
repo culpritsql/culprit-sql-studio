@@ -296,6 +296,42 @@ mod tests {
     }
 
     #[tokio::test]
+    async fn truncated_and_interrupted_samples_cannot_establish_a_complete_history() {
+        use crate::reads::fixture::{NODE, Reader, row};
+        let probe = Probe { node: Some(NODE.into()), ..probe_fixture() };
+        let options = SnapshotOptions::default().with_window_minutes(1).unwrap();
+        let sample = row(&[
+            ("at", Some("2026-11-15T09:59:35Z")),
+            ("query", Some("-42")),
+            ("node", Some(NODE)),
+            ("component", Some("YSQL")),
+            ("kind", Some("RPCWait")),
+            ("event", Some("TableWrite")),
+            ("weight", Some("1")),
+        ]);
+        for (warns_with, rows, interval, expected) in
+            [(None, 1, "1000", Some(1000)), (Some(1), 1, "1000", Some(1000)), (None, 2, "0", None)]
+        {
+            let bounds = row(&[
+                ("start", Some("2026-11-15T09:59:00Z")),
+                ("end", Some("2026-11-15T10:00:00Z")),
+                ("all_stats", Some("t")),
+                ("sampled_every", Some(interval)),
+            ]);
+            let mut reader = Reader {
+                replies: [Ok(vec![sample.clone(); rows]), Ok(vec![bounds])].into(),
+                warns_with,
+                ..Reader::default()
+            };
+            let reading = read_local_requests(&mut reader, &probe, &options, 1).await.unwrap();
+            assert_eq!(reading.history.period.partial, warns_with.is_some() || rows > 1);
+            assert_eq!(reading.history.period.observations, 1.0);
+            assert_eq!(reading.window.every_ms, expected);
+            assert_eq!(reading.window.whole_from.is_some(), warns_with.is_none());
+        }
+    }
+
+    #[tokio::test]
     async fn read_history_refuses_zero_and_above_ceiling_windows_without_clamping() {
         let probe = probe_fixture();
         for invalid_minutes in [0, culprit_model::window::MAX_WINDOW_MINUTES + 1] {

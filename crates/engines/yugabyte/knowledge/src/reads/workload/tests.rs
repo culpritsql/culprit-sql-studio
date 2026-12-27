@@ -176,8 +176,12 @@ async fn multiple_contexts_unknown_or_changed_members_processes_and_partial_read
             "process" => reader.replies[3] = Ok(epoch(NODE, "2026-11-16T09:00:00Z")),
             _ => reader.notice_on = Some(3),
         }
-        let result =
-            read(&mut reader, &probe, 5, &mut Coverage::default(), crate::reads::fixture_owner().spec()).await.unwrap();
+        let mut coverage = Coverage::default();
+        let result = read(&mut reader, &probe, 5, &mut coverage, crate::reads::fixture_owner().spec()).await.unwrap();
+        if matches!(changed, "member" | "warning") {
+            let why = culprit_model::message!("provider.yugabyte.coverage.contributors_changed");
+            assert!(coverage.finish().2.iter().any(|note| note.message.source() == Some(&why)), "{changed}");
+        }
         assert_eq!(reader.calls.len(), 4, "{changed}");
         assert_eq!(result.queries[0].executions, 2.0, "existing positive runtime remains retained");
         assert!(result.queries[0].temporary_work.is_none(), "{changed}");
@@ -335,6 +339,8 @@ async fn a_stopped_read_costs_only_its_own_answer_and_is_never_repeated() {
                     assert!(workload.queries[0].native_identity.is_none(), "{case}");
                     assert!(!workload.counter_set.unwrap().complete, "{case}");
                     assert!(stopped(DocdbRead::CounterEpochs.source()), "{case}");
+                    let why = culprit_model::message!("provider.yugabyte.coverage.epochs_incomplete");
+                    assert!(coverage.finish().2.iter().any(|note| note.message.source() == Some(&why)), "{case}");
                     assert!(reader.replies.is_empty(), "{case}");
                 } else {
                     assert!(result.is_none(), "{case}");

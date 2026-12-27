@@ -88,7 +88,8 @@ async fn a_complete_current_population_preserves_positive_totals_without_proving
     let mut indexes = indexes();
     let mut reader = reader(&indexes);
     let mut coverage = Coverage::default();
-    let (population, _) = read(&mut reader, &probe(true), &[], &mut indexes, &mut coverage).await;
+    let (population, start) = read(&mut reader, &probe(true), &[], &mut indexes, &mut coverage).await;
+    assert_eq!(start.unwrap().hours_until(&probe(true).now), Some(240.0));
     assert_eq!(reader.calls, 5);
     assert!(reader.replies.is_empty());
     assert_eq!(population, IndexPopulation::ObservedMembers);
@@ -101,6 +102,8 @@ async fn a_complete_current_population_preserves_positive_totals_without_proving
             .iter()
             .any(|source| source.source == sources::INDEX_USAGE.name && source.state == SourceState::Collected)
     );
+    let no_rate = culprit_model::message!("provider.yugabyte.coverage.index_usage_epochs");
+    assert!(!coverage.finish().2.iter().any(|note| note.message.source() == Some(&no_rate)));
 }
 
 #[tokio::test]
