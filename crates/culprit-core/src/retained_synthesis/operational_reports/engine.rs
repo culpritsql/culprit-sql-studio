@@ -213,7 +213,8 @@ fn lend<'a>(
     SavedRead::lend(source, capture, source.recorded_scope(), rows, complete, only)
 }
 
-/// What an engine says about rows that a test holds, as if they were read from a saved capture.
+/// What an engine says about rows that a test holds, as if they were read from a saved capture. Every reader of one
+/// checks each row before it lends them.
 #[cfg(any(test, feature = "test-support"))]
 pub fn explain_rows<'a>(
     kind: EngineReportKind,
@@ -223,6 +224,9 @@ pub fn explain_rows<'a>(
 ) -> Result<EngineReport> {
     let owner = crate::telemetry::fixture::fixture_engine(source.target.engine());
     let (capture, rows) = (rows_of_a_test(), rows.into_iter().collect::<Vec<_>>());
+    if !rows.iter().all(|row| row.is_valid_sample_for(&source.target.engine())) {
+        return Err(locate_error!(DeliveryProblem::Integrity.error()));
+    }
     explain(kind, source, EngineAccess::admitted(owner), |only| lend(source, &capture, stored(rows), complete, only))
 }
 
