@@ -270,16 +270,7 @@ async fn prove(fixture: &mut MaintenanceFixture, recover_at_default_cadence: boo
     synthesis::verify_incident(incident, &history.latest, expected_revision, &victim, &owner, focused_capture);
     let pages = Box::pin(archive.told_about(NATIVE_CONNECTION)).await;
     told::names_the_session_and_no_statement(&pages, incident, &owner, &victim, "items SET value=value+");
-    assert_eq!(
-        stored_incidents.iter().filter(|incident| incident.entry.episode_id == history.first.id).count(),
-        history.references.len()
-    );
-    assert!(
-        history
-            .references
-            .iter()
-            .all(|reference| stored_incidents.iter().any(|incident| incident.revision_reference == *reference))
-    );
+    history.has_an_analysis_of_each_news_and_of_nothing_else(&stored_incidents);
     let stored_summary = stored_incidents
         .iter()
         .map(|incident| {

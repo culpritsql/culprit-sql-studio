@@ -6,7 +6,14 @@ use culprit_model::{
     identity::{BlockingRequestState, FocusedRequestBinding, FocusedRequestMembership},
     plan::DefinitionPayload,
 };
-use culprit_mysql_knowledge::{blocking_capture::MAX_NATIVE_DEPTH, reads::capture::blocking::MAX_QUERIES};
+use culprit_mysql_knowledge::{
+    blocking_capture::MAX_NATIVE_DEPTH,
+    reads::{
+        capture::recipes::DECLARED,
+        native::metadata::{CLOSING_IDENTITY_QUERIES, IDENTITY_QUERIES},
+        session::{QUERIES_WITH_VALUES, SESSION_SETUP_QUERIES},
+    },
+};
 use culprit_mysql_provider::native_test_support::{self as owned, BlockingFixture};
 use culprit_native_collector::collector::{
     fleet::{FleetJournal, FleetRunner},
@@ -43,16 +50,11 @@ const BASELINES: [&str; 5] =
     ["mysql.activity", "mysql.deadlock-history", "mysql.indexes", "mysql.settings", "mysql.tables"];
 /// The most queries a scheduled read may send, with its setup.
 fn query_limit(schedule: &str) -> u32 {
-    match schedule {
-        "mysql.activity" => 25,
-        "mysql.deadlock-history" => 20,
-        "mysql.settings" => 15,
-        // A long list needs more statements than the configured budget allows here.
-        "mysql.tables" | "mysql.indexes" => CollectionBudget::default().max_queries,
-        "mysql.blocking" => MAX_QUERIES,
-        _ => panic!("unselected native schedule"),
-    }
+    let read = DECLARED.iter().find(|read| read.id == schedule).expect("a declared read");
+    read.bounded(&CollectionBudget::default()).max_queries
 }
+/// What each of these reads asks beside its own questions: the setup of the session, and which server answers at both ends.
+const CONTEXT: u32 = SESSION_SETUP_QUERIES + IDENTITY_QUERIES + CLOSING_IDENTITY_QUERIES;
 /// Most reads use their whole limit. A poll asks for the waits for rows only if the server lists fewer than it counts, and
 /// for whoever has the rows only if somebody waits. A server without a deadlock is not asked for its time zone. A question
 /// about a lock looks for the head of a queue only if there is one, and it has nobody else's text to read if the chain has
@@ -62,10 +64,10 @@ fn assert_queries(schedule: &str, manifest: &culprit_core::telemetry::Collection
     assert_eq!(manifest.request.budget.max_queries, limit, "{schedule}");
     let sent = manifest.source_queries;
     let is_expected = match schedule {
-        "mysql.activity" => (17..=limit).contains(&sent),
+        "mysql.activity" => (CONTEXT + 3..=limit).contains(&sent),
         "mysql.deadlock-history" | "mysql.blocking" => sent <= limit,
         // Which tables there are, and their rows.
-        "mysql.tables" | "mysql.indexes" => sent == 18,
+        "mysql.tables" | "mysql.indexes" => sent == CONTEXT + 2 * QUERIES_WITH_VALUES,
         _ => sent == limit,
     };
     assert!(is_expected, "{schedule}: {sent}");
@@ -104,7 +106,11 @@ fn configured(
         .find(|schedule| schedule.id == "mysql.activity")
         .unwrap();
     assert_eq!(schedule.every_seconds, default_period(&schedule.id));
-    assert_eq!(schedule.budget.max_queries, 25, "focused policy cannot enlarge baseline native work");
+    assert_eq!(
+        schedule.budget.max_queries,
+        query_limit(&schedule.id),
+        "focused policy cannot enlarge baseline native work"
+    );
     let ScheduledCollection::Activity { policy } = &schedule.collection else { panic!() };
     assert_eq!((policy.blocked_after_ms, policy.running_after_ms), (30_000, None));
     assert!(
@@ -267,13 +273,7 @@ async fn prove(fixture: &mut BlockingFixture, completion: Completion) {
     synthesis::verify_incident(incident, &history.latest, reference, &victim, &owner, &focused_capture);
     let pages = Box::pin(archive.told_about(CONNECTION)).await;
     told::names_the_session_and_no_statement(&pages, incident, &owner, &victim, last);
-    assert_eq!(
-        incidents.iter().filter(|row| row.entry.episode_id == history.first.id).count(),
-        history.references.len()
-    );
-    assert!(
-        history.references.iter().all(|reference| incidents.iter().any(|row| row.revision_reference == *reference))
-    );
+    history.has_an_analysis_of_each_news_and_of_nothing_else(&incidents);
     Box::pin(write_receipt(
         &mut outbox,
         ReceiptContext {
