@@ -18,6 +18,8 @@ use culprit_protocol::{
 };
 use std::sync::atomic::Ordering;
 
+pub(super) mod statements;
+
 fn blocker() -> ActivityWaitOwner {
     ActivityWaitOwner::Session { id: "51".into(), generation: Some("2020-01-01T08:00:00".into()) }
 }
@@ -54,6 +56,10 @@ pub(super) async fn on_a_server_that_remembers() -> Runtime {
 }
 
 async fn runtime_of(poll: Frame) -> Runtime {
+    Runtime::from_captured_fixture(with_lock_recipe(poll).await).await
+}
+
+async fn with_lock_recipe(poll: Frame) -> Harness {
     let mut fixture = Harness::with_activity(poll).await;
     let recipe = &mut fixture.backend.recipe;
     recipe.id = "fixture.blocking-chain".into();
@@ -62,7 +68,7 @@ async fn runtime_of(poll: Frame) -> Runtime {
     receipt.recipe_id = recipe.id.clone();
     receipt.selector = RecipeSelector::Focused(FocusedRecipeKind::Blocking);
     assert!(recipe.is_valid());
-    Runtime::from_captured_fixture(fixture).await
+    fixture
 }
 
 pub(super) async fn incident(runtime: &Runtime) -> DiagnosticEpisode {
@@ -135,19 +141,21 @@ async fn an_incident_of_a_node_that_has_no_role_gets_its_question_asked() {
     assert_eq!(runtime.fixture.backend.calls.observed.load(Ordering::SeqCst), before + 1);
 }
 
-/// A distributed transaction that lost its session is on the disk. The server has it again after a restart, with its locks.
-#[tokio::test]
-async fn the_next_run_of_a_server_is_asked_who_waits_for_a_transaction_that_outlived_the_first() {
-    let mssql = EngineId::from_static("mssql");
-    let run = |epoch: &Option<String>| SourcePartition::InstanceLocal {
+fn run(epoch: &Option<String>) -> SourcePartition {
+    SourcePartition::InstanceLocal {
         member: Some(SharedResourceIdentity {
-            engine: mssql.clone(),
+            engine: EngineId::from_static("mssql"),
             kind: SharedResourceKind::Instance,
             namespace: NativeIdentity::new("fixture-replica-set"),
             native: NativeIdentity::new("fixture-server"),
         }),
         epoch: epoch.clone(),
-    };
+    }
+}
+
+/// A distributed transaction that lost its session is on the disk. The server has it again after a restart, with its locks.
+#[tokio::test]
+async fn the_next_run_of_a_server_is_asked_who_waits_for_a_transaction_that_outlived_the_first() {
     let mut source = investigation_fixture().baseline_source;
     source.partition = run(&source.observation.activity().unwrap().epoch);
     let mut waiter = waits_behind_the_blocker();

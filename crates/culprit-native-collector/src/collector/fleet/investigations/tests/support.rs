@@ -444,6 +444,18 @@ impl FleetBackend<BuiltinCaptureFiles> for Backend {
                     self.activity.clone()
                 }
                 CollectionSelection::Snapshot {
+                    dataset: SnapshotDataset::Native(NativeDataset::Mssql(MssqlDataset::BlockingStatements)),
+                    input: Some(SnapshotInput::Focused {
+                        focus: SnapshotSelectionFocus::RequestAmongOthers { focus, others },
+                        partition: None,
+                    }),
+                } => {
+                    let intent = admission.investigation.as_ref().expect("only a wait asks for participant statements");
+                    assert_eq!(intent.selection().unwrap(), request.selection);
+                    assert_eq!(intent.qualification.budget(), &request.budget);
+                    super::chain::statements::answer(focus, others)
+                }
+                CollectionSelection::Snapshot {
                     dataset: SnapshotDataset::Native(NativeDataset::Mssql(MssqlDataset::PageWaitTargets)),
                     input:
                         Some(SnapshotInput::Focused {
