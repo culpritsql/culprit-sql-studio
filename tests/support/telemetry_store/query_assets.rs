@@ -69,6 +69,15 @@ fn installed_name(command: &str) -> &str {
     start.split(['(', ' ']).next().unwrap()
 }
 
+/// A store takes one statement at a time.
+#[test]
+fn each_command_installs_one_thing() {
+    for command in configured(binding()).unwrap().commands {
+        let begun = |line: &str| line.starts_with("CREATE ") || line.starts_with(".create");
+        assert!(begun(&command) && command.lines().filter(|line| begun(line)).count() == 1, "{command}");
+    }
+}
+
 #[test]
 fn friendly_helpers_keep_publication_membership_and_closed_namespace_binding_for_all_three_gold_families() {
     let b = binding();

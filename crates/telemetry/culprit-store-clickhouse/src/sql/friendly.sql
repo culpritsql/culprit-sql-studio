@@ -39,6 +39,7 @@ SELECT * FROM (
 ) WHERE IsNewest OR IsNewestOfSource;
 
 $CHOSEN_READS;
+
 CREATE OR REPLACE VIEW $NHeaders SQL SECURITY INVOKER AS
 SELECT *,JSONExtractRaw(SourceDescription,'observation','data') AS Header FROM $NChosenReads(ranges={ranges:Array(String)},asof={asof:DateTime64(9, 'UTC')});
 
