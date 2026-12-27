@@ -827,3 +827,64 @@ fn a_read_and_a_question_that_add_nothing_to_a_shortage_go_on_while_the_others_r
     };
     assert_eq!(resting(told), (seconds(0), seconds(0)));
 }
+
+fn shortage(scope: Scope, resource: LimitedResource, age: u32) -> PressureReading {
+    PressureReading {
+        scope,
+        resource: Some(resource),
+        metric: Some("measured".into()),
+        value: Some(95.0),
+        limit: Some(80.0),
+        sample_age_seconds: Some(age),
+    }
+}
+
+#[test]
+fn an_exempt_read_defers_only_other_reads_that_would_add_to_a_recent_shortage() {
+    let mut pool = ResourceAdmission::default();
+    let check = LoadCheck {
+        high: vec![shortage(Database, DataReads, 4), shortage(Pool, Workers, 18), shortage(Server, LogWrites, 65)],
+        ..LoadCheck::default()
+    };
+    let frugal = AskedRead { uses: NOTHING, ..background("0") };
+    pool.learn(OutcomeKind::Complete, &check, frugal, seconds(10));
+    assert_eq!(pool.pressure.rests_until(frugal), Duration::ZERO);
+    let same = background("0");
+    assert_eq!(pool.pressure.rests_until(same), seconds(66));
+    assert_eq!(pool.pressure.rests_until(background("1")), seconds(52));
+    let only_log = AskedRead { uses: ReadUse { log_writes: true, ..NOTHING }, ..same };
+    assert_eq!(pool.pressure.rests_until(only_log), Duration::ZERO);
+    assert_eq!(pool.pressure.next_poll(AskedRead { is_poll: true, ..same }), Duration::ZERO);
+    assert!(pool.pressure.state(seconds(11)).unwrap().is_empty());
+    assert!(pool.pressure.refusals().is_empty());
+    pool.learn(OutcomeKind::Complete, &LoadCheck::default(), frugal, seconds(52));
+    assert_eq!(pool.pressure.rests_until(background("1")), Duration::ZERO);
+    assert_eq!(pool.pressure.rests_until(same), seconds(66));
+    pool.learn(OutcomeKind::Complete, &LoadCheck::default(), frugal, seconds(66));
+    assert_eq!(pool.pressure.rests_until(same), Duration::ZERO);
+}
+
+#[test]
+fn secondary_shortages_never_change_a_refusal_or_survive_a_canceled_read() {
+    let held = background("0");
+    let worker_only = AskedRead { uses: ReadUse { workers: true, ..NOTHING }, ..held };
+    let mut pool = ResourceAdmission::default();
+    let check = LoadCheck {
+        high: vec![shortage(Server, Workers, 0), shortage(Database, DataReads, 10)],
+        ..refused_for(Server, Some(Workers))
+    };
+    pool.learn(OutcomeKind::Stopped, &check, held, seconds(1));
+    assert_eq!(pool.pressure.rests_until(held), Duration::ZERO);
+    pool.learn(OutcomeKind::Pressure, &check, held, seconds(5));
+    let io = AskedRead { uses: ReadUse { data_reads: true, ..NOTHING }, ..held };
+    assert_eq!(pool.pressure.rests_until(worker_only), seconds(65));
+    assert_eq!(pool.pressure.rests_until(io), seconds(55));
+    assert_eq!(pool.pressure.refusals().len(), 1);
+    let low = LoadCheck { passed: vec![MeasuredLoad { scope: Database, resource: DataReads }], ..LoadCheck::default() };
+    pool.learn(OutcomeKind::Complete, &low, background("1"), seconds(7));
+    assert_eq!(pool.pressure.rests_until(io), seconds(55));
+    pool.learn(OutcomeKind::Complete, &low, io, seconds(8));
+    assert_eq!(pool.pressure.rests_until(io), Duration::ZERO);
+    assert_eq!(pool.pressure.rests_until(worker_only), seconds(65));
+    assert_eq!(pool.pressure.refusals(), [(&Load::Server, Some(Workers), 1)]);
+}

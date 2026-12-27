@@ -26,6 +26,9 @@ use crate::fleet::admission_state::{Load, RestState};
 use culprit_model::{LimitedResource, MeasuredLoad, MeasurementScope, error::PressureReading};
 use culprit_protocol::recipes::ReadUse;
 
+mod recent;
+use recent::RecentShortages;
+
 /// A refusal so long after the end of a rest is about something new. Where no read measures the load, only the time can
 /// show that.
 const FORGOTTEN_AFTER: Duration = MAX_FAILURE_DELAY;
@@ -101,6 +104,16 @@ pub(super) fn whose_question(job: &FocusedJob) -> (String, String) {
 /// Why reads rest: a load, and the resource of it that was too high, if that is known.
 type Cause = (Load, Option<LimitedResource>);
 
+fn cause(target: &str, scope: MeasurementScope, resource: Option<LimitedResource>) -> Option<Cause> {
+    let owner = match scope {
+        MeasurementScope::Database => Load::Database(target.to_owned()),
+        MeasurementScope::Pool => Load::Pool,
+        MeasurementScope::Server => Load::Server,
+        _ => return None,
+    };
+    Some((owner, resource))
+}
+
 #[derive(Clone)]
 struct Rest {
     refusals: u32,
@@ -150,6 +163,7 @@ impl Rest {
 #[derive(Clone, Default)]
 pub(super) struct Pressure {
     rests: BTreeMap<Cause, Rest>,
+    recent: RecentShortages,
     /// Since when a load concerns the whole pool. Not saved, like the times of the last reads.
     since: Option<Duration>,
 }
@@ -163,7 +177,7 @@ impl Pressure {
     /// From when on this may be asked, if it is a question or any read that isn't a poll.
     pub fn rests_until(&self, read: AskedRead<'_>) -> Duration {
         let is_unmeasured = self.unmeasured(read).next().is_some();
-        if is_unmeasured { UNTIL_MEASURED } else { self.latest(read, |rest| rest.until) }
+        if is_unmeasured { UNTIL_MEASURED } else { self.latest(read, |rest| rest.until).max(self.recent.until(read)) }
     }
 
     /// The rests that this read can't end itself, so that it waits until another one has found room.
@@ -188,17 +202,19 @@ impl Pressure {
     /// When this poll may start.
     pub(super) fn next_poll(&self, read: AskedRead<'_>) -> Duration {
         self.latest(read, |rest| if read.has_check || rest.holds_all { rest.next_try } else { Duration::ZERO })
+            .max(self.recent.until(read))
     }
 
     fn refused(&mut self, check: &LoadCheck, read: AskedRead<'_>, now: Duration) {
-        let own = Load::Database(read.target.to_owned());
-        let mut cause = match check.refused_by {
-            Some(RefusedBy { scope: MeasurementScope::Database, resource }) => (own, resource),
-            Some(RefusedBy { scope: MeasurementScope::Pool, resource }) => (Load::Pool, resource),
-            Some(RefusedBy { scope: MeasurementScope::Server, resource }) => (Load::Server, resource),
-            _ if self.rests.keys().any(|(load, _)| *load == own) => (own, None),
-            _ => (Load::Unmeasured(read.target.to_owned()), None),
-        };
+        let reported = check.refused_by.and_then(|by| cause(read.target, by.scope, by.resource));
+        let mut cause = reported.unwrap_or_else(|| {
+            let own = Load::Database(read.target.to_owned());
+            if self.rests.keys().any(|(load, _)| *load == own) {
+                (own, None)
+            } else {
+                (Load::Unmeasured(read.target.to_owned()), None)
+            }
+        });
         // A read that is refused for what it doesn't rest for would be refused again at once. So its cause counts as
         // unknown.
         if !read.waits_for(&cause) {
@@ -350,7 +366,7 @@ impl Pressure {
             let rest = Rest { refusals, by_check, reading: None, holds_all, next_try, until, remembered };
             Ok(((saved.load.clone(), saved.resource), rest))
         };
-        let mut pressure = Self { rests: saved.iter().map(rest).collect::<Result<_>>()?, since: None };
+        let mut pressure = Self { rests: saved.iter().map(rest).collect::<Result<_>>()?, ..Self::default() };
         pressure.since = pressure.concerns_all(now).then_some(now);
         Ok(pressure)
     }
@@ -385,6 +401,7 @@ impl AskedRead<'_> {
 
 impl ResourceAdmission {
     pub(super) fn learn(&mut self, kind: OutcomeKind, load: &LoadCheck, read: AskedRead<'_>, now: Duration) {
+        self.pressure.recent.observe(kind, load, read.target, now);
         let forgotten = self.pressure.forget(now);
         match kind {
             OutcomeKind::Pressure => self.pressure.refused(load, read, now),
