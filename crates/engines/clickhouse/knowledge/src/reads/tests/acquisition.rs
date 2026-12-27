@@ -114,7 +114,8 @@ struct Sent {
     statements: std::sync::Arc<Mutex<BTreeSet<&'static str>>>,
     version: &'static str,
     /// What the server says about the rights that show every table and column. Without it the answer never comes.
-    sees_all: Option<u8>,
+    sees_tables: Option<u8>,
+    sees_columns: Option<u8>,
 }
 
 /// Before 24.12 nobody could ask the server for one right.
@@ -122,7 +123,7 @@ const VERSIONS: [&str; 2] = ["23.8.4.69", "26.8.36.3"];
 
 impl Sent {
     fn on(version: &'static str) -> Self {
-        Self { statements: Default::default(), version, sees_all: Some(1) }
+        Self { statements: Default::default(), version, sees_tables: Some(1), sees_columns: Some(1) }
     }
 }
 
@@ -143,7 +144,8 @@ impl Session for Sent {
         let rows = if statement == IDENTITY_SQL {
             serde_json::json!([Identity { version: self.version.into(), ..fixture() }])
         } else if [shown::CHECK_TABLES_SQL, shown::CHECK_COLUMNS_SQL].contains(&statement) {
-            let result = self.sees_all.ok_or_else(|| CollectionStop::TimedOut.error())?;
+            let right = if statement == shown::CHECK_TABLES_SQL { self.sees_tables } else { self.sees_columns };
+            let result = right.ok_or_else(|| CollectionStop::TimedOut.error())?;
             serde_json::json!([{ "result": result }])
         } else if statement == RecordedExecution::READ.statements[0] {
             let ClickHouseRequestIdentity { node, query_id, started_us, ended_us, .. } = insert(1_767_322_900_000_000);
@@ -229,8 +231,8 @@ fn a_recipe_declares_exactly_the_statements_that_its_captures_send() {
 #[test]
 fn a_capture_says_that_a_list_can_be_shorter_than_what_is_there() {
     let budget = recipes().find(|recipe| recipe.kind == RecipeKind::Operational).unwrap().budget;
-    let captured = |sees_all, budget: &CollectionBudget| {
-        let session = Sent { sees_all, ..Sent::on(VERSIONS[1]) };
+    let captured = |sees_tables, budget: &CollectionBudget| {
+        let session = Sent { sees_tables, ..Sent::on(VERSIONS[1]) };
         let selection = CaptureSelection::Operational(None);
         let mut reader =
             CaptureReader::new(|| Ok(session.clone()), "localhost".into(), 8123, selection, budget).unwrap();
@@ -257,8 +259,8 @@ fn a_capture_says_that_a_list_can_be_shorter_than_what_is_there() {
 
 #[test]
 fn a_scan_names_the_right_that_shows_every_table_and_the_one_that_shows_every_column() {
-    let closed = |sees_all| {
-        let session = Sent { sees_all, ..Sent::on(VERSIONS[1]) };
+    let closed = |sees_tables, sees_columns| {
+        let session = Sent { sees_tables, sees_columns, ..Sent::on(VERSIONS[1]) };
         let options = culprit_model::snapshot_options::SnapshotOptions::default();
         let environment = culprit_model::Environment::Local;
         let read = complete(super::scan::acquire(&session, "localhost", 8123, environment, "shop", &options)).unwrap();
@@ -266,13 +268,45 @@ fn a_scan_names_the_right_that_shows_every_table_and_the_one_that_shows_every_co
         let tables = fields.sources.iter().find(|source| source.source.as_str() == Tables::READ.source.name).unwrap();
         (tables.state, fields.closed.iter().map(|closed| closed.right.clone()).collect::<Vec<_>>())
     };
-    assert_eq!(closed(Some(1)), (SourceState::Empty, vec![]));
-    let (tables, lacks) = closed(Some(0));
+    assert_eq!(closed(Some(1), Some(1)), (SourceState::Empty, vec![]));
+    let columns = MissingRight::Named { rights: vec![shown::SHOW_COLUMNS.into()] };
+    assert_eq!(closed(Some(1), Some(0)), (SourceState::Empty, vec![columns]));
+    let (tables, lacks) = closed(Some(0), Some(0));
     assert_eq!((tables, lacks.len()), (SourceState::Partial, 2));
     for right in [shown::SHOW_TABLES, shown::SHOW_COLUMNS] {
         assert!(lacks.contains(&MissingRight::Named { rights: vec![right.into()] }), "{lacks:?}");
     }
-    assert_eq!(closed(None), (SourceState::Partial, vec![]), "nobody knows it");
+    assert_eq!(closed(None, None), (SourceState::Partial, vec![]), "nobody knows it");
+}
+
+#[test]
+fn a_followup_that_reads_only_logs_does_not_spend_a_query_on_table_visibility() {
+    let selection = CaptureSelection::Operational(Some(Box::new(ClickHouseInvestigation {
+        target: fixture().target("localhost", 8123),
+        request: insert(1_767_322_900_000_000),
+        table: None,
+        earlier_request: None,
+    })));
+    let budget = recipes().find(|recipe| recipe.kind == RecipeKind::RecordedExecution).unwrap().budget;
+    let session = Sent::on(VERSIONS[1]);
+    let mut reader = CaptureReader::new(|| Ok(session.clone()), "localhost".into(), 8123, selection, &budget).unwrap();
+    complete(reader.observe()).unwrap();
+    assert!(complete(reader.verify()).unwrap());
+    let sent = session.statements.lock().unwrap();
+    assert!(sent.contains(RecordedExecution::READ.statements[0]));
+    assert!(!sent.contains(shown::CHECK_TABLES_SQL));
+}
+
+#[test]
+fn an_optional_read_spends_exactly_one_slot_and_leaves_the_reserved_slots_intact() {
+    let mut effort = Effort::of(3);
+    assert!(effort.charge_a_spare(2));
+    assert_eq!(effort.sent(), 1);
+    assert!(!effort.charge_a_spare(2));
+    assert_eq!(effort.sent(), 1);
+    effort.charge().unwrap();
+    effort.charge().unwrap();
+    assert!(effort.charge().is_err());
 }
 
 fn smallest_capture_budget() -> CollectionBudget {
@@ -721,14 +755,27 @@ fn a_missing_request_profile_is_distinct_from_a_network_wait_of_zero() {
     use culprit_model::WaitClass;
     let owner = fixture();
     let window = Window::ending(owner.clock().unwrap(), 1).unwrap();
-    for (network_send_us, observed) in [(None, None), (Some(0), Some(0.0))] {
+    for (network_send_us, observed) in [(None, None), (Some(0), Some(0.0)), (Some(21_500), Some(21.5))] {
         let row = FamilyRow { network_send_us, ..family() };
         let statement = row.archive(&owner, &window).unwrap().statement(SQL.into());
         assert_eq!(statement.measured_wait_ms(WaitClass::Network), observed);
         assert_eq!(statement.measured_wait_ms(WaitClass::Lock), None);
     }
+}
+
+#[test]
+fn query_family_rows_need_their_original_node_executions_and_a_finite_nonnegative_deviation() {
+    let owner = fixture();
+    let window = Window::ending(owner.clock().unwrap(), 1).unwrap();
+    assert!(FamilyRow { executions: 0, ..family() }.archive(&owner, &window).is_err());
+    assert!(FamilyRow { node: "another".into(), ..family() }.archive(&owner, &window).is_err());
+    let measured = family().archive(&owner, &window).unwrap();
+    assert!(ClickHouseObservation::QueryFamily(measured.clone()).is_valid());
     for stddev_ms in [f64::NAN, f64::INFINITY, -1.0] {
         assert!(FamilyRow { stddev_ms, ..family() }.archive(&owner, &window).is_err());
+        let mut saved = measured.clone();
+        saved.resources.as_mut().unwrap().stddev_ms = stddev_ms;
+        assert!(!ClickHouseObservation::QueryFamily(saved).is_valid());
     }
 }
 
