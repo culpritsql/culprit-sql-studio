@@ -82,6 +82,8 @@ fn index(
         ("native_opclasses", "9942"),
         ("native_collations", "0"),
         ("key_opclasses", ""),
+        ("idx_scan", "3"),
+        ("counted_since", "2020-01-01T05:00:00.000000Z"),
         ("all_rows", "2"),
     ];
     let known = named.into_iter().chain(state).chain(key).chain(types).map(|(name, value)| (name, Some(value)));
