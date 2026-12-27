@@ -73,6 +73,7 @@ fn index(
     name: &'static str,
     primary: &'static str,
     column: &'static str,
+    total: &'static str,
 ) -> Vec<(&'static str, Option<&'static str>)> {
     let named = [("native_id", id), ("schema_name", "public"), ("name", name), ("table_name", "invoice_lines")];
     let state = [("primary", primary), ("unique", primary), ("ready", "t"), ("valid", "t"), ("access_method", "lsm")];
@@ -84,7 +85,7 @@ fn index(
         ("key_opclasses", ""),
         ("idx_scan", "3"),
         ("counted_since", "2020-01-01T05:00:00.000000Z"),
-        ("all_rows", "2"),
+        ("all_rows", total),
     ];
     let known = named.into_iter().chain(state).chain(key).chain(types).map(|(name, value)| (name, Some(value)));
     let unknown =
@@ -148,10 +149,12 @@ impl Node {
                 row(&[&statement[..], &block, &counted, &docdb, &on_disk, &epoch].concat())
             }
             sql if sql.contains("AS row_estimate") => table(),
-            sql if sql.contains("AS native_values") => columns(),
+            sql if sql.contains("AS native_values") && sql.contains("a.attnum") => columns(),
             sql if sql.contains("AS key_opclasses") => {
-                let own = index("101", "invoice_lines_pkey", "t", "1");
-                let used = (self.plan == USES_AN_INDEX).then(|| index("102", "ix_invoice_lines_invoice", "f", "2"));
+                let has_index = self.plan == USES_AN_INDEX;
+                let total = if has_index { "2" } else { "1" };
+                let own = index("101", "invoice_lines_pkey", "t", "1", total);
+                let used = has_index.then(|| index("102", "ix_invoice_lines_invoice", "f", "2", total));
                 rows([own].into_iter().chain(used))
             }
             _ => Reply::Empty,
@@ -242,6 +245,7 @@ async fn a_heavy_statement_is_judged_by_the_plan_that_its_node_used_last() {
             (SnapshotDataset::Tables, node("11:05", 1, 10.0)),
             (SnapshotDataset::Columns, node("11:06", 1, 10.0)),
             (SnapshotDataset::Indexes, node("11:07", 1, 10.0)),
+            (SnapshotDataset::ForeignKeys, node("11:08", 1, 10.0)),
             (SnapshotDataset::StatementDefinitions, node("11:15", 1, 10.0)),
             (SnapshotDataset::RetainedPlans, node("11:20", 1, 10.0)),
             (counters, node("11:45", 24, 750.0)),
