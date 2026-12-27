@@ -4,7 +4,7 @@ use super::{
     source_rhythm::installed,
     *,
 };
-use crate::adapter_conformance::open_incidents::{Counts, assert_counted, assert_stand, published};
+use crate::adapter_conformance::open_incidents::{Counts, IncidentView, assert_stand, published};
 
 #[tokio::test]
 #[ignore = "requires the owned ClickHouse container from dev/smoke-clickhouse.py"]
@@ -62,25 +62,37 @@ fn fill(server: &Server) {
 
 async fn assert_all_counted(server: &Server, began: i64, now: &str) {
     let oldest = format!("toInt64(ifNull(dateDiff('minute',OldestNewsAt,toDateTime64({began},9,'UTC')),-1)) AS Oldest");
-    let of_the_status = "toUInt64(UnselectedIncidentHeads) AS NotShown,toUInt64(UnavailableFirstObservations) AS First";
-    for (view, arguments) in
-        [("StatusRows", String::new()), ("FleetSummary", format!("from={now}-INTERVAL 1 DAY,until={now},"))]
-    {
-        // The fleet doesn't say why an incident isn't shown. The status does.
-        let own = if view == "StatusRows" { of_the_status } else { "toUInt64(0) AS NotShown,toUInt64(0) AS First" };
+    let as_of = format!("asof={now},max_age_seconds=1800");
+    for view in [IncidentView::StatusRows, IncidentView::FleetSummary] {
+        let mut columns = vec![
+            ("Alias", "Nullable(String)"),
+            ("Active", "UInt64"),
+            ("Uncertain", "UInt64"),
+            ("WithoutNews", "UInt64"),
+            ("Oldest", "Int64"),
+        ];
+        let (call, reasons) = match view {
+            IncidentView::StatusRows => {
+                columns.extend([("NotShown", "UInt64"), ("First", "UInt64")]);
+                (
+                    format!("StatusRows({as_of})"),
+                    ",toUInt64(UnselectedIncidentHeads) AS NotShown,toUInt64(UnavailableFirstObservations) AS First",
+                )
+            }
+            IncidentView::FleetSummary => (format!("FleetSummary(from={now}-INTERVAL 1 DAY,until={now},{as_of})"), ""),
+        };
         let query = format!(
-            "SELECT Alias,toUInt64(ActiveIncidents) AS Active,toUInt64(UncertainIncidents) AS Uncertain,{own},toUInt64(IncidentsWithoutNews) AS WithoutNews,{oldest} FROM Pilot{view}({arguments}asof={now},max_age_seconds=1800)"
+            "SELECT Alias,toUInt64(ActiveIncidents) AS Active,toUInt64(UncertainIncidents) AS Uncertain,toUInt64(IncidentsWithoutNews) AS WithoutNews,{oldest}{reasons} FROM Pilot{call}"
         );
-        let numbers = ["Active", "Uncertain", "NotShown", "First", "WithoutNews"].map(|name| (name, "UInt64"));
-        let columns = [&[("Alias", "Nullable(String)")][..], &numbers, &[("Oldest", "Int64")]].concat();
         let rows = server.values(query, BTreeMap::new(), &columns).await;
         let counted = rows.iter().map(|row| {
-            let [active, uncertain, not_shown, without_first_record, without_news] =
-                [1, 2, 3, 4, 5].map(|cell| row[cell].as_u64().unwrap());
-            let oldest_news = u32::try_from(row[6].as_i64().unwrap()).ok();
+            let [active, uncertain, without_news] = [1, 2, 3].map(|cell| row[cell].as_u64().unwrap());
+            let oldest_news = u32::try_from(row[4].as_i64().unwrap()).ok();
+            let [not_shown, without_first_record] =
+                [5_usize, 6].map(|cell| row.get(cell).map(|value| value.as_u64().unwrap()));
             let counts = Counts { active, uncertain, not_shown, without_first_record, without_news, oldest_news };
             (row[0].as_str().unwrap().to_owned(), counts)
         });
-        assert_counted(view, &counted.collect::<Vec<_>>());
+        view.assert_counted(&counted.collect::<Vec<_>>());
     }
 }
