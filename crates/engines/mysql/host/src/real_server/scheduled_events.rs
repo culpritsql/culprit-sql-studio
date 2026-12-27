@@ -11,7 +11,7 @@ use culprit_admission::SourceGate;
 use culprit_core::telemetry::*;
 use culprit_model::error_detail::CollectionStop;
 use culprit_model::{coverage::SourceState, error::Result};
-use culprit_mysql_knowledge::jobs::event_budget;
+use culprit_mysql_knowledge::{jobs::event_budget, reads::session::SESSION_SETUP_QUERIES};
 use culprit_mysql_provider::native_test_support::scheduled_events::{
     self as fixture, NativeEvent, ScheduledEventControl,
 };
@@ -26,7 +26,7 @@ use tokio_util::sync::CancellationToken;
 mod original;
 
 const CASE_TIMEOUT: Duration = Duration::from_secs(90);
-const SOURCE_QUERIES: u32 = 23;
+const SOURCE_QUERIES: u32 = SESSION_SETUP_QUERIES + 16;
 
 #[tokio::test]
 #[ignore = "requires the nonce-owned MySQL/MariaDB smoke fixture; metadata acceptance only, never event execution or cost qualification"]

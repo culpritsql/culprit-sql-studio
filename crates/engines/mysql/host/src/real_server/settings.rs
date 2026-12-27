@@ -6,7 +6,7 @@ use culprit_admission::SourceGate;
 use culprit_core::telemetry::*;
 use culprit_model::error::Result;
 use culprit_model::{error_detail::CollectionStop, plan::digest};
-use culprit_mysql_knowledge::reads::capture::recipes::DECLARED;
+use culprit_mysql_knowledge::reads::{capture::recipes::DECLARED, session::SESSION_SETUP_QUERIES};
 use culprit_mysql_provider::native_test_support::require_owned_settings;
 use culprit_native_collector::collector::analytical::test_support::native_capture::OwnedCaptures;
 use culprit_native_collector::collector::capture::{self, SourceFactory};
@@ -18,6 +18,9 @@ use std::collections::BTreeSet;
 use std::sync::Arc;
 use std::sync::atomic::{AtomicBool, Ordering};
 use tokio_util::sync::CancellationToken;
+/// The session's own, and those that this read adds.
+const SOURCE_QUERIES: u32 = SESSION_SETUP_QUERIES + 8;
+
 struct Factory {
     provider: Arc<dyn Provider>,
     admission: SourceProfileAdmission,
@@ -90,7 +93,7 @@ async fn owned_settings_profile_seals_eighteen_actual_phases_with_current_member
     assert_eq!(provider.source_shutdown(), SourceShutdown::Quiescent);
     let manifest = &captured.manifest;
     assert_eq!(manifest.status, CollectionStatus::Complete);
-    assert_eq!(manifest.source_queries, 15);
+    assert_eq!(manifest.source_queries, SOURCE_QUERIES);
     let source = manifest.description.as_ref().unwrap();
     let context = source.observation.snapshot_acquisition_context().unwrap();
     assert!(context.has_qualified_local_owner());
@@ -138,7 +141,7 @@ async fn owned_settings_profile_seals_eighteen_actual_phases_with_current_member
 async fn owned_settings_caller_seventeen_and_retired_profile_cannot_seal_or_replace_the_original_native_owner() {
     let directory = tempfile::tempdir().unwrap();
     let mut limited = request();
-    limited.budget.max_queries = 14;
+    limited.budget.max_queries = SOURCE_QUERIES - 1;
     let factory = Factory { provider: owned().await, admission: admission(&limited, Arc::new(AtomicBool::new(true))) };
     let output = directory.path().join("limited");
     let result =
@@ -150,7 +153,7 @@ async fn owned_settings_caller_seventeen_and_retired_profile_cannot_seal_or_repl
     let manifest: CollectionManifest =
         serde_json::from_slice(&std::fs::read(output.join("manifest.json")).unwrap()).unwrap();
     assert_eq!(manifest.status, CollectionStatus::Incomplete(CollectionStop::QueryLimit));
-    assert_eq!(manifest.source_queries, 14);
+    assert_eq!(manifest.source_queries, SOURCE_QUERIES - 1);
     assert!(manifest.description.as_ref().unwrap().observation.snapshot_acquisition_context().is_none());
     let request = request();
     let active = Arc::new(AtomicBool::new(true));

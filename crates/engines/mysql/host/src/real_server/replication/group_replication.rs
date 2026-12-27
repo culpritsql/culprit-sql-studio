@@ -3,6 +3,7 @@
 use culprit_mysql_knowledge::{
     capture_dataset::MysqlCaptureDataset as MysqlDataset,
     group_replication::{MYSQL_GROUP_MEMBERS_SOURCE, MYSQL_GROUP_STATISTICS_SOURCE, MysqlGroupReplicationPoint},
+    reads::session::SESSION_SETUP_QUERIES,
     replication_trends::ReplicationCaptureScope,
 };
 
@@ -105,6 +106,5 @@ async fn a_server_without_a_group_says_that_the_read_does_not_apply_and_no_empty
     let snapshot = source.observation.snapshot().unwrap();
     let states: Vec<_> = snapshot.sources.iter().map(|source| source.state).collect();
     assert_eq!(states, [culprit_model::coverage::SourceState::NotApplicable; 2]);
-    // Nine more belong to the session itself, as in every read.
-    assert_eq!(capture.manifest.source_queries, 3 + 9);
+    assert_eq!(capture.manifest.source_queries, SESSION_SETUP_QUERIES + 3);
 }

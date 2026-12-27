@@ -1,7 +1,9 @@
 //! Genuine isolated Galera evidence through the installed adapter and sealed Outbox.
 
 use culprit_model::Counter;
-use culprit_mysql_knowledge::capture_dataset::MysqlCaptureDataset as MysqlDataset;
+use culprit_mysql_knowledge::{
+    capture_dataset::MysqlCaptureDataset as MysqlDataset, reads::session::SESSION_SETUP_QUERIES,
+};
 
 use super::*;
 use culprit_model::ObservationBounds;
@@ -23,7 +25,7 @@ async fn verify_native_component() {
     assert!(std::mem::size_of_val(&pending) <= MAX_FUTURE_BYTES);
     let captured = Box::pin(pending).await;
     assert_eq!(captured.manifest.status, CollectionStatus::Complete);
-    assert_eq!(captured.manifest.source_queries, 17);
+    assert_eq!(captured.manifest.source_queries, SESSION_SETUP_QUERIES + 10);
     let source = captured.manifest.description.as_ref().unwrap();
     assert_eq!(source.target, CollectionTarget::Shared(context.member.clone()));
     let (scope, context) = recorded(source).unwrap();
