@@ -60,6 +60,26 @@ impl Queue {
     }
 }
 
+/// Makes room for hundreds of sessions, and says how many the server let in before.
+async fn let_connect(control: &mut Conn, sessions: u32) -> u32 {
+    let before = control.query_first("SELECT @@GLOBAL.max_connections").await.unwrap().unwrap();
+    control.query_drop(format!("SET GLOBAL max_connections={sessions}")).await.unwrap();
+    before
+}
+
+/// The server ends a session a little after its client has left. The next test finds no place until then.
+async fn put_the_limit_back(control: &mut Conn, limit: u32) {
+    for _ in 0..600 {
+        let open: Option<(String, u32)> =
+            control.query_first("SHOW GLOBAL STATUS LIKE 'Threads_connected'").await.unwrap();
+        if open.unwrap().1 < limit / 2 {
+            return control.query_drop(format!("SET GLOBAL max_connections={limit}")).await.unwrap();
+        }
+        tokio::time::sleep(Duration::from_millis(100)).await;
+    }
+    panic!("the server still has the sessions of this test after a minute");
+}
+
 async fn make_the_table(control: &mut Conn) {
     for sql in [
         "USE culprit_smoke",
@@ -169,8 +189,7 @@ fn ran_last(answer: &Captured, session: &str) -> Option<String> {
 async fn everybody_who_waits_for_a_row_is_one_incident_that_names_who_has_it_and_its_statement() {
     let fixture = OwnedServer::open();
     let mut control = fixture.control().await;
-    let limit: u32 = control.query_first("SELECT @@GLOBAL.max_connections").await.unwrap().unwrap();
-    control.query_drop("SET GLOBAL max_connections=400").await.unwrap();
+    let limit = let_connect(&mut control, 400).await;
     make_the_table(&mut control).await;
     for (queues, waiters) in [(1, 50), (2, 25), (1, TOO_MANY_FOR_THE_LIST)] {
         let case = format!("{queues} queues of {waiters}");
@@ -219,7 +238,7 @@ async fn everybody_who_waits_for_a_row_is_one_incident_that_names_who_has_it_and
         }
     }
     control.query_drop("DROP TABLE culprit_queues").await.unwrap();
-    control.query_drop(format!("SET GLOBAL max_connections={limit}")).await.unwrap();
+    put_the_limit_back(&mut control, limit).await;
     control.disconnect().await.unwrap();
 }
 

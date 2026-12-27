@@ -103,8 +103,7 @@ impl Queue {
 async fn everybody_behind_a_change_of_a_table_is_one_incident_that_names_who_forgot_a_transaction() {
     let fixture = OwnedServer::open();
     let mut control = fixture.control().await;
-    let limit: u32 = control.query_first("SELECT @@GLOBAL.max_connections").await.unwrap().unwrap();
-    control.query_drop("SET GLOBAL max_connections=400").await.unwrap();
+    let limit = let_connect(&mut control, 400).await;
     let list = list_table_locks(&mut control, "YES").await;
     for (in_the_way, readers) in
         [(InTheWay::ForgottenTransaction, 3), (InTheWay::ForgottenTransaction, 200), (InTheWay::LongSelect, 200)]
@@ -148,7 +147,7 @@ async fn everybody_behind_a_change_of_a_table_is_one_incident_that_names_who_for
     }
     control.query_drop("DROP TABLE culprit_queues").await.unwrap();
     list_table_locks(&mut control, &list).await;
-    control.query_drop(format!("SET GLOBAL max_connections={limit}")).await.unwrap();
+    put_the_limit_back(&mut control, limit).await;
     control.disconnect().await.unwrap();
 }
 

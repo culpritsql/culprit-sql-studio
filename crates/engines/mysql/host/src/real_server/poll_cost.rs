@@ -26,9 +26,8 @@ async fn a_poll_names_who_forgot_a_transaction_however_many_wait_for_the_table()
 async fn names_the_holder_however_many_wait(lock: &str) {
     let fixture = OwnedServer::open();
     let mut control = fixture.control().await;
-    let (version, limit): (String, u32) =
-        control.query_first("SELECT VERSION(), @@GLOBAL.max_connections").await.unwrap().unwrap();
-    control.query_drop("SET GLOBAL max_connections=1200").await.unwrap();
+    let version: String = control.query_first("SELECT VERSION()").await.unwrap().unwrap();
+    let limit = let_connect(&mut control, 1_200).await;
     let list = list_table_locks(&mut control, "YES").await;
     let mut captures = OwnedCaptures::new().unwrap();
     let thousand = std::env::var_os(WITH_A_THOUSAND).map(|_| 1_000);
@@ -59,7 +58,7 @@ async fn names_the_holder_however_many_wait(lock: &str) {
     }
     control.query_drop("DROP TABLE culprit_queues").await.unwrap();
     list_table_locks(&mut control, &list).await;
-    control.query_drop(format!("SET GLOBAL max_connections={limit}")).await.unwrap();
+    put_the_limit_back(&mut control, limit).await;
     control.disconnect().await.unwrap();
 }
 
