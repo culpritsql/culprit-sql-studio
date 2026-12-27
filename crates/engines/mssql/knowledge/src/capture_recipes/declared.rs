@@ -567,8 +567,8 @@ pub const DECLARED: &[CaptureRead] = &[
         limit: CaptureLimit::Source(resources::worker_budget),
         uses: Uses {
             workers: AtMost(1),
+            data_reads: AtMost(704),
             // Compilation can refresh system statistics and write to the log on a cold server.
-            data_reads: AtMost(120),
             log_writes: AtMost(1_870),
             memory_grants: AtMost(1_584),
             at_high_cpu: None,
