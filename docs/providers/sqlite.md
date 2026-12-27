@@ -26,7 +26,7 @@ Culprit needs filesystem read permission on the database file (plus its `-wal` /
 - **Zero application instrumentation required**: Culprit never installs hooks, triggers, extensions or driver wrappers, and never runs `WAL` checkpoints or `VACUUM`.
 - **Connection-local pragmas**: Settings persisted in the database header (`journal_mode`, `auto_vacuum`, `page_size`, `user_version`) are read directly; per-connection pragmas (`synchronous`, `foreign_keys`, `cache_size`, `busy_timeout`) belong to your application's own connections, so Culprit explains how to verify them in application code rather than guessing from its own connection.
 
-## Rows that break a foreign key
+### Rows that break a foreign key
 
 SQLite enforces a declared foreign key only on a connection that ran `PRAGMA foreign_keys = ON`, and the file doesn't say which connections did. So a scan looks for the proof: rows whose parent row doesn't exist, as `PRAGMA foreign_key_check` lists them. The finding names each key, how many rows break it and up to 20 row IDs of each. A shared copy leaves out the row IDs.
 
