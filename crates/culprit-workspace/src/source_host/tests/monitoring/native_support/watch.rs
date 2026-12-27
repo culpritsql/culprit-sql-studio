@@ -16,6 +16,10 @@ pub(in crate::source_host::tests::monitoring) struct Watch<'a> {
     workspace: Workspace,
     plan: Enrollment,
     outbox: Outbox,
+    /// Opened once, as a process does it. Work that ends in the background can keep its file a little longer.
+    journal: Option<FleetJournal>,
+    /// The sources that this login may not read.
+    refused: Vec<&'static str>,
     synthesis: synthesis::NativeSynthesis,
     cancellation: &'a CancellationToken,
 }
@@ -29,7 +33,13 @@ impl<'a> Watch<'a> {
         let path = directory.join("outbox");
         let mut outbox = Outbox::create(crate::capture_fixture_roster(), &path, OutboxLimits::default()).unwrap();
         let synthesis = synthesis::NativeSynthesis::install(&mut outbox, &workspace, cancellation).await.unwrap();
-        Self { directory, config, workspace, plan, outbox, synthesis, cancellation }
+        let (journal, refused) = (None, vec![]);
+        Self { directory, config, workspace, plan, outbox, journal, refused, synthesis, cancellation }
+    }
+
+    /// The server refuses this source to the login, and the collector has to say which right is missing.
+    pub fn may_not_read(&mut self, source: &'static str) {
+        self.refused.push(source);
     }
 
     /// Read this source as often as a collector may, and not only every few minutes.
@@ -56,7 +66,7 @@ impl<'a> Watch<'a> {
         self.read_until(|read| read.len() == times, async {}).await
     }
 
-    /// Each read has to get to its end.
+    /// Each read has to get to its end, unless the login lacks the right for it.
     async fn read_until(
         &mut self,
         is_done: impl Fn(&[String]) -> bool,
@@ -64,9 +74,12 @@ impl<'a> Watch<'a> {
     ) -> Vec<String> {
         let inventory = self.plan.inventory.as_ref().unwrap();
         let shard = &self.config.shard;
-        let journal = FleetJournal::open(&self.directory.join("fleet"), inventory, shard).await.unwrap();
+        if self.journal.is_none() {
+            self.journal = Some(FleetJournal::open(&self.directory.join("fleet"), inventory, shard).await.unwrap());
+        }
+        let journal = self.journal.as_ref().unwrap();
         let backend = self.plan.backend(&self.workspace);
-        let mut runner = FleetRunner::new(&backend, inventory, shard, &journal, &mut self.outbox).unwrap();
+        let mut runner = FleetRunner::new(&backend, inventory, shard, journal, &mut self.outbox).unwrap();
         let mut read = vec![];
         let mut meanwhile = Some(meanwhile);
         while !is_done(&read) {
@@ -78,7 +91,12 @@ impl<'a> Watch<'a> {
                 Ok(())
             };
             let result = runner.run(self.cancellation, Some(1), seen).await.unwrap();
-            assert_eq!((result.attempts, result.complete, result.incomplete), (1, 1, 0), "{last:?}");
+            let last = last.expect("a read says how it ended");
+            let is_refused = self.refused.contains(&last.schedule.as_str());
+            let names_the_right = last.diagnostic.as_ref().is_some_and(|why| why.refusal.is_some());
+            assert_eq!(names_the_right, is_refused, "{last:?}");
+            let expected = if is_refused { (1, 0, 1) } else { (1, 1, 0) };
+            assert_eq!((result.attempts, result.complete, result.incomplete), expected, "{last:?}");
             if let Some(meanwhile) = meanwhile.take() {
                 meanwhile.await;
             }
