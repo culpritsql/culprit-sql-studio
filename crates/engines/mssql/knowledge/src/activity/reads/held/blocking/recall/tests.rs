@@ -202,3 +202,59 @@ async fn a_saved_answer_does_not_hide_new_work_of_the_same_session() {
     record.facts.key.session.generation = "another-session".into();
     assert!(!known.already_known(&record));
 }
+
+#[tokio::test]
+async fn the_client_lookup_cannot_outgrow_its_page_or_its_row_count() {
+    let lookup = asking_about(vec![waiter(), owner()]).await;
+    let budget = CollectionBudget { page_rows: 1, ..CollectionBudget::default() };
+    let mut limited = reader(Vec::new(), budget);
+    let error = limited.read_client_texts(&lookup.recorded).await.err().unwrap();
+    assert_eq!(CollectionStop::from_error(&error), CollectionStop::RowLimit);
+    assert_eq!(limited.query_count(), 0);
+    assert_eq!(limited.close().await, SourceShutdown::Quiescent);
+
+    let budget = CollectionBudget { page_bytes: 14 * 1024, ..CollectionBudget::default() };
+    let mut limited = reader(vec![Ok(Vec::new())], budget);
+    limited.read_client_texts(&lookup.recorded).await.unwrap();
+    // Two equal shares of 7 KiB, less 4 KiB metadata, each with room for UTF-8 expansion.
+    assert_eq!(wanted_by(&limited).matches(r#"largest="1024""#).count(), 2);
+    assert_eq!(limited.close().await, SourceShutdown::Quiescent);
+}
+
+fn before_text() -> Vec<ReadResult<Vec<NativeRow>>> {
+    use crate::resources::reads::history::fixture::instance_pressure_row;
+    let mut values = bound();
+    values.push(Ok(vec![instance_pressure_row()]));
+    values
+}
+
+#[tokio::test]
+async fn cancelling_during_client_sql_keeps_no_proof_and_releases_the_held_reader() {
+    use crate::activity::reads::held::telemetry::{HeldCapture, blocking_statements::StatementRequest};
+    let lookup = asking_about(vec![waiter()]).await;
+    let mut current = reader(Vec::new(), CollectionBudget::default());
+    *current.fixture_session_mut() = FakeRead::new(before_text()).pause_on_query(5);
+    let mut capture = HeldCapture::new(current, StatementRequest(lookup));
+    tokio::select! {
+        biased;
+        _ = capture.observe() => panic!("the client SQL is still running"),
+        _ = tokio::task::yield_now() => {}
+    }
+    assert_eq!(capture.session().calls.len(), 5);
+    assert!(!capture.verify().await.unwrap());
+    assert_eq!(capture.close().await, SourceShutdown::Quiescent);
+    assert_eq!(capture.session().closed, 1);
+}
+
+#[tokio::test]
+async fn a_request_cannot_look_up_a_statement_recorded_in_another_database() {
+    use crate::activity::reads::held::telemetry::{HeldRequest, blocking_statements::StatementRequest};
+    let mut lookup = asking_about(vec![waiter()]).await;
+    let Work::Statement(statement) = &mut lookup.recorded[0].work else { panic!("recorded statement") };
+    statement.qualifiers.insert("database_id".into(), "843".into());
+    let mut current = reader(bound(), CollectionBudget::default());
+    let error = StatementRequest(lookup).observe(&mut current).await.err().unwrap();
+    assert_eq!(CollectionStop::from_error(&error), CollectionStop::SourceChanged);
+    assert_eq!(current.query_count(), 3);
+    assert_eq!(current.close().await, SourceShutdown::Quiescent);
+}

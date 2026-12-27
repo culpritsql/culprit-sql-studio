@@ -215,6 +215,12 @@ impl<R: SqlServerSession> ActivityReader<R> {
             text.limit_bytes(limit);
         }
         let read = crate::statement_texts::client_texts(&mut self.io, &wanted).await?;
+        // There is no settled frame yet. A spent budget cannot pay for the final source proof.
+        match read.failed {
+            Some(MissingReason::NotInTime) => return Err(CollectionStop::TimedOut.error()),
+            Some(MissingReason::LimitReached) => return Err(CollectionStop::QueryLimit.error()),
+            _ => {}
+        }
         let answers = asked.into_iter().map(|(work, at)| work.answered(read.texts[at].clone()));
         Ok(AskedTexts::new(answers.collect(), read.failed))
     }

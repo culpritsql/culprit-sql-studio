@@ -63,6 +63,14 @@ async fn refusal_is_recorded_against_the_statements_and_never_opens_a_catalog_fa
     let request = request().await;
     for (error, missing) in lost_answers() {
         let (mut source, trace) = open_source(replies(Err(error)), &request, Some(1));
+        if missing == PayloadUnavailable::NotInTime {
+            let error = source.describe().await.err().unwrap();
+            assert_eq!(CollectionStop::from_error(&error), CollectionStop::TimedOut);
+            assert!(trace.calls().last().unwrap().sql.contains("dm_exec_sql_text("));
+            assert_eq!(source.close().await, SourceShutdown::Quiescent);
+            assert_eq!(trace.close_count(), 1);
+            continue;
+        }
         let description = source.describe().await.unwrap();
         description.matches_request(&request).unwrap();
         let result = answer(&description);
