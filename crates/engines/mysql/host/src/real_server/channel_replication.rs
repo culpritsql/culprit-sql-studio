@@ -16,7 +16,7 @@ use culprit_model::{
 };
 use culprit_mysql_knowledge::{reads::Flavor, replication_trends::CHANNEL_SOURCE};
 use culprit_mysql_provider::native_test_support as support;
-use culprit_protocol::{CollectionStatus, SourcePartition};
+use culprit_protocol::{CollectionBudget, CollectionStatus, SourcePartition};
 use fixture::{Fixture, Login, budget};
 pub(super) use fixture::{required, valid_owner};
 
@@ -244,17 +244,21 @@ pub(super) fn counter(sample: &NativeReplicationSample, key: &str) -> Option<u64
 #[tokio::test]
 #[ignore = "requires the smoke supervisor's disposable two-channel replica"]
 async fn incident_owner_cost_on_a_minimal_monitor() {
+    // The closing identity check reuses the grants from this connection, so 16 queries now cover the uptime check.
+    // With one fewer the monitor must still return both channels without naming an owner.
+    const QUERIES_WITH_OWNER: u32 = 16;
     let fixture = Fixture::open().await;
     let mut qualified_count = 0;
     for round in 0..6 {
         for candidate in [round % 2 == 0, round % 2 != 0] {
-            let mut cap = budget();
-            cap.max_queries = if candidate { 32 } else { 16 };
+            let max_queries = if candidate { QUERIES_WITH_OWNER } else { QUERIES_WITH_OWNER - 1 };
+            let cap = CollectionBudget { max_queries, ..budget() };
             let capture = capture::collect(&fixture, Login::Monitor, cap).await;
             assert_eq!(capture.manifest.status, CollectionStatus::Complete);
             let source = capture.manifest.description.as_ref().unwrap();
             let qualified = source.observation.snapshot_acquisition_context().is_some();
             qualified_count += usize::from(qualified);
+            assert!(capture.manifest.source_queries <= max_queries);
             assert!(candidate || !qualified);
             assert_eq!(source.observation.snapshot().unwrap().records, 2);
             let metrics = &capture.manifest.read_metrics.as_ref().unwrap().templates;
