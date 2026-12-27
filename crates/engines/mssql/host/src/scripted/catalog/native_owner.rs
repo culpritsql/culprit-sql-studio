@@ -241,13 +241,16 @@ async fn only_a_drained_single_stream_can_recheck_and_empty_scope_is_confirmed_w
             generation: Some(1),
             ..Default::default()
         };
-        let (mut source, trace) = source(CatalogRead::Tables, script, CollectionBudget::default());
+        // A page waits for the next batch until it's full. The first row fills this one, so the server isn't done with it.
+        let budget = CollectionBudget { page_rows: 1, ..CollectionBudget::default() };
+        let (mut source, trace) = source(CatalogRead::Tables, script, budget);
         let initial = source.describe().await.unwrap();
         let CollectionRead::Page { next_cursor, .. } =
             source.read_page(TelemetryStream::OperationalSamples, None).await.unwrap()
         else {
             panic!()
         };
+        assert_eq!(next_cursor.is_some(), !empty, "whether the server can have more rows");
         if !empty {
             let count = source.query_count();
             assert!(source.finish().await.is_err());
