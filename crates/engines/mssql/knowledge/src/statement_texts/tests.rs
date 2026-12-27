@@ -325,3 +325,18 @@ async fn a_later_idle_module_must_still_match_the_observed_batch() {
         assert_eq!(reader.queries(), MOST_QUERIES);
     }
 }
+
+#[tokio::test]
+async fn neither_client_sql_nor_a_module_can_come_from_a_replacement_connection() {
+    let wanted = [statement(BATCH, 0, -1), statement(MODULE, 4, 22)];
+    for change_at in [1, 2] {
+        let answers = vec![
+            Ok(vec![text(0, "SELECT 1"), row(1, Some("not-collected"), None, None, None)]),
+            Ok(vec![text(0, "SELECT 2")]),
+        ];
+        let mut reader = FakeRead::new(answers).with_generation(1).change_generation_at(change_at);
+        let error = participant_texts(&mut reader, &wanted).await.err().unwrap();
+        assert_eq!(CollectionStop::from_error(&error), CollectionStop::SourceChanged);
+        assert_eq!(reader.queries(), change_at);
+    }
+}

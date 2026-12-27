@@ -244,12 +244,20 @@ async fn ask<R: SqlServerSession>(
     }
     let selectors = asked.iter().map(|(text, ordinal)| text.selector(*ordinal)).collect::<String>();
     let parameters = vec![SqlParameter::Text(format!("<texts>{selectors}</texts>"))];
+    let connection = reader.connection_generation();
     let result = loop {
         if *remaining == 0 {
             break Err(culprit_protocol::CollectionStop::QueryLimit.error());
         }
         *remaining -= 1;
         let result = reader.query(sql, parameters.clone(), asked.len()).await.map_err(ReadError::into_error);
+        // A handle belongs to the source that the caller verified on its held connection.
+        if connection.is_some() && reader.connection_generation() != connection {
+            match result {
+                Err(error) => break Err(error),
+                Ok(_) => return Err(culprit_protocol::CollectionStop::SourceChanged.error()),
+            }
+        }
         // A module may have begun changing between its lock check and SQL lookup.
         if *remaining == 0 || !result.as_ref().is_err_and(is_lock_timeout) {
             break result;
