@@ -28,12 +28,19 @@ use std::{
     time::Duration,
 };
 
+/// Identify the synthetic DDL or ingestion operation without printing inline payloads.
+fn operation(text: &str) -> String {
+    text.lines().next().unwrap_or_default().split_whitespace().take(4).collect::<Vec<_>>().join(" ")
+}
+
 struct Emulator {
     port: u16,
 }
 impl Emulator {
+    #[track_caller]
     fn management(&self, database: bool, text: &str) -> Value {
-        self.management_result(database, text).expect("owned emulator management response")
+        self.management_result(database, text)
+            .unwrap_or_else(|error| panic!("owned emulator {}: {error:?}", operation(text)))
     }
     fn management_result(&self, database: bool, text: &str) -> Result<Value> {
         let mut body = json!({"csl":text});
@@ -53,11 +60,15 @@ impl Emulator {
             .limit(16 * 1024 * 1024)
             .read_to_vec()
             .map_err(|_| DeliveryProblem::Transport.error())?;
-        let reply: Value = serde_json::from_slice(&bytes).map_err(|_| DeliveryProblem::Integrity.error())?;
+        let reply: Value = serde_json::from_slice(&bytes).map_err(|error| {
+            eprintln!("Owned emulator {} HTTP {status}, {} bytes, invalid JSON: {error}", operation(text), bytes.len());
+            DeliveryProblem::Integrity.error()
+        })?;
         if !status.is_success() || reply.get("error").is_some() || reply.get("Exceptions").is_some() {
             const DIAGNOSTIC_CHARS: usize = 4096;
             eprintln!(
-                "Owned emulator management HTTP {status}: {}",
+                "Owned emulator {} HTTP {status}: {}",
+                operation(text),
                 String::from_utf8_lossy(&bytes).chars().take(DIAGNOSTIC_CHARS).collect::<String>()
             );
             return Err(DeliveryProblem::Transport.error());
@@ -203,20 +214,26 @@ impl Scenario {
         }
     }
 }
-/// Deploys the schema into an empty database, then takes one column away and adds it as an upgrade does.
+/// Exercise an incomplete schema and its repair before installing mappings and functions that need that column.
 async fn missing_tables_and_columns(emulator: &Arc<Emulator>) {
     let ingestion = Arc::new(ReadyDispatcher::new(Arc::new(Blobs::default())));
     let store = AdxStore::new(emulator.clone(), ingestion).unwrap();
     let tables = declared_columns(&SchemaCatalog::new().unwrap()).into_keys().collect::<Vec<_>>();
     assert_eq!(store.missing_columns().await.unwrap(), tables);
-    for command in DeploymentAssets::new().unwrap().commands {
-        emulator.management(true, &command);
+    let assets = DeploymentAssets::new().unwrap();
+    let (creates, dependents): (Vec<_>, Vec<_>) =
+        assets.commands.iter().partition(|command| command.starts_with(".create table "));
+    for command in creates {
+        emulator.management(true, command);
     }
     assert_eq!(store.missing_columns().await.unwrap(), Vec::<String>::new());
-    emulator.management(true, ".drop table CulpritCollectorConnectionsV1 columns (Purpose)");
+    emulator.management(true, ".drop column CulpritCollectorConnectionsV1.Purpose");
     assert_eq!(store.missing_columns().await.unwrap(), ["CulpritCollectorConnectionsV1.Purpose (string)"]);
     emulator.management(true, ".create-merge table CulpritCollectorConnectionsV1 (Purpose:string)");
     assert_eq!(store.missing_columns().await.unwrap(), Vec::<String>::new());
+    for command in dependents {
+        emulator.management(true, command);
+    }
 }
 
 #[tokio::test]
