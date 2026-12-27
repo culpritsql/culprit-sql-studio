@@ -37,6 +37,8 @@ for that existing proof path.
 Import `culprit-dashboard.json` through Grafana's dashboard import and select the existing data source for that
 exact warehouse database. Configure its default database (and ADX cluster) beforehand. Neither the pack nor
 Culprit supplies Grafana credentials. Use the installed plugin's read-only identity and existing row/access policy.
+For ClickHouse, that identity needs `readonly = 2`. With `readonly = 1` the server refuses every query of the pack,
+because each one sets its own limits for time and rows.
 Background alerts need a separately approved datasource authentication mode that works without an interactive user;
 do not silently substitute a broader service identity.
 
