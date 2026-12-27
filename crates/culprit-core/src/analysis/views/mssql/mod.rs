@@ -81,11 +81,8 @@ mod request_memory {
 }
 pub mod statement_grants;
 #[cfg(test)]
-pub(crate) mod storage {
-    pub(crate) mod tests;
-    mod tempdb_log {
-        mod tests;
-    }
+mod storage {
+    mod tests;
 }
 #[cfg(test)]
 pub(crate) mod suspect_pages {

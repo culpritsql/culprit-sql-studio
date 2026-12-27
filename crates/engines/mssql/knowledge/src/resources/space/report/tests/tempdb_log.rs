@@ -1,17 +1,21 @@
-use crate::telemetry::StorageRead;
+use crate::{
+    pressure_checks::allocation::{LOG_CAPACITY_SOURCE, TEMP_CAPACITY_SOURCE},
+    resources::space::{
+        OperationalSpace, StoragePopulation,
+        read::{StoragePoint, StorageRead, StorageSample},
+        report::{StorageEntry, explain},
+    },
+    test_support::storage,
+};
 use culprit_model::Counter;
 use culprit_model::coverage::{SourceState, StateSourceCoverage};
 use culprit_model::identity::{NativeIdentity, SharedResourceIdentity, SharedResourceKind};
 use culprit_model::plan::digest;
 use culprit_model::t;
-use culprit_mssql::resources::space::read::{StoragePoint, StorageSample};
-use culprit_mssql::resources::space::report::explain;
-use culprit_mssql::resources::space::{OperationalSpace, StoragePopulation};
-use culprit_mssql_portable::reports::storage::StorageEntry;
 use culprit_protocol::{CollectionTarget, NativeReadContext, ObservationReadContext, SourcePartition};
 
 fn read() -> StorageRead {
-    let mut read = super::super::tests::read();
+    let mut read = storage::read();
     let StoragePoint::OperationalSpace(mut space) = read.observations.remove(0).body else { unreachable!() };
     space.population = StoragePopulation::SharedTempdbTransactionLog;
     space.kind = culprit_model::FileKind::Log;
@@ -22,12 +26,12 @@ fn read() -> StorageRead {
     space.reuse_wait = Some("ACTIVE_TRANSACTION".into());
     space.parts.clear();
     read.observations = vec![StorageSample {
-        source: crate::source_id::LOG_CAPACITY.into(),
+        source: LOG_CAPACITY_SOURCE.into(),
         key: "shared-tempdb-log".into(),
         body: StoragePoint::OperationalSpace(space),
     }];
     let owner = SharedResourceIdentity {
-        engine: culprit_portable_roster::engine_ids::MSSQL,
+        engine: crate::ID,
         kind: SharedResourceKind::Instance,
         namespace: NativeIdentity::new("original-native-machine").qualified("kind", "sql-server-network-machine"),
         native: NativeIdentity::new("original-native-instance").qualified("kind", "sql-server-instance"),
@@ -42,7 +46,7 @@ fn read() -> StorageRead {
             database_writable: None,
         }),
     };
-    read.sources = vec![StateSourceCoverage::collected(crate::source_id::LOG_CAPACITY.into(), 1)];
+    read.sources = vec![StateSourceCoverage::collected(LOG_CAPACITY_SOURCE.into(), 1)];
     assert!(read.is_valid());
     read
 }
@@ -63,7 +67,7 @@ fn original_shared_log_point_explains_exact_allocated_free_bytes_and_a_last_chec
     let report = explain(&read).unwrap();
     let [entry] = report.entries.as_slice() else { panic!("one original shared log point") };
     assert_eq!(entry.scope, culprit_model::resources::FileScope::Server);
-    assert_eq!(entry.source, crate::source_id::LOG_CAPACITY);
+    assert_eq!(entry.source, LOG_CAPACITY_SOURCE);
     assert_eq!(entry.observation_key, "shared-tempdb-log");
     assert_eq!(entry.title, t!("view.storage.temp_log.title"));
     assert_eq!(free(entry), Some("9007199254740992"));
@@ -129,7 +133,7 @@ fn independent_data_capacity_and_partial_log_visibility_never_supply_the_log_fre
     read.sources[0].state = SourceState::Partial;
     read.sources[0].complete_scope = false;
     let mut data = read.observations[0].clone();
-    data.source = crate::source_id::TEMP_CAPACITY.into();
+    data.source = TEMP_CAPACITY_SOURCE.into();
     data.key = "shared-tempdb".into();
     let StoragePoint::OperationalSpace(space) = &mut data.body else { unreachable!() };
     space.population = StoragePopulation::SharedTempdbDataFiles;
@@ -137,14 +141,16 @@ fn independent_data_capacity_and_partial_log_visibility_never_supply_the_log_fre
     space.total_bytes = Some(Counter::new(u64::MAX));
     space.used_bytes = Some(Counter::new(u64::MAX));
     read.observations.push(data);
-    read.sources.push(StateSourceCoverage::collected(crate::source_id::TEMP_CAPACITY.into(), 1));
+    read.sources.push(StateSourceCoverage::collected(TEMP_CAPACITY_SOURCE.into(), 1));
     let report = explain(&read).unwrap();
     assert_eq!(report.source_state, SourceState::Partial);
-    assert_eq!(free(&report.entries[0]), Some("9007199254740992"));
-    assert!(!report.entries[1].fields.iter().any(|field| field.key == "allocated_free_bytes"));
+    let [data, log] = report.entries.as_slice() else { panic!("the data and the log") };
+    assert_eq!(data.source, TEMP_CAPACITY_SOURCE, "the fullest one comes first");
+    assert_eq!(free(log), Some("9007199254740992"));
+    assert!(!data.fields.iter().any(|field| field.key == "allocated_free_bytes"));
     read.observations.remove(0);
     read.sources[0] = StateSourceCoverage::unavailable(
-        crate::source_id::LOG_CAPACITY.into(),
+        LOG_CAPACITY_SOURCE.into(),
         culprit_model::error::ErrorCode::PermissionDenied,
         None,
     );
@@ -167,8 +173,8 @@ fn original_shared_scope_is_required_and_saved_explanation_is_identical_in_each_
         });
     }
     let mut wrong = read;
-    wrong.target = super::super::tests::read().target;
+    wrong.target = storage::read().target;
     assert!(explain(&wrong).is_err());
-    let database = explain(&super::super::tests::read()).unwrap();
+    let database = explain(&storage::read()).unwrap();
     assert!(!database.entries.iter().any(|entry| entry.explanation.contains(&t!("view.storage.temp_log.active"))));
 }

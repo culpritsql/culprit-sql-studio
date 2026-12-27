@@ -9,6 +9,7 @@ use culprit_mssql::resources::files::{MssqlDatabaseFile, MssqlDatabaseFileProfil
 use culprit_mssql::{
     resources::space::read::{StoragePoint, StorageSample},
     storage_file_census,
+    test_support::storage::read,
 };
 use culprit_protocol::{NativeReadContext, ObservationReadContext, SourcePartition};
 
@@ -16,9 +17,6 @@ fn explain(read: &StorageRead) -> Option<Box<StorageFileSummary>> {
     storage_file_census::explain(&read.file_census()?)
 }
 
-fn read() -> StorageRead {
-    crate::analysis::views::mssql::storage::tests::read()
-}
 fn file(read: &mut StorageRead) -> &mut MssqlDatabaseFile {
     let StoragePoint::DatabaseFile(file) = &mut read.observations[1].body else { unreachable!() };
     file
