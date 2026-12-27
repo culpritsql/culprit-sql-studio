@@ -88,12 +88,12 @@ pub(super) fn blames_nothing(revision: &Row) -> bool {
     !participants.as_array().unwrap().iter().any(blames) && parsed(revision, "ResponsibleParts") == json!([])
 }
 
-/// One unbroken chain that ended, with the affected request behind every revision and nobody to blame.
+/// One unbroken chain that ended, with the affected request behind every revision and nobody to blame. The collector keeps
+/// a step without news to itself, so the numbers can have gaps. Each revision still names the one that a reader got before.
 pub(super) fn settled<'a>(delivered: &'a Delivered, revisions: &[&Row]) -> &'a Row {
     let mut previous = Value::Null;
     let mut waited = None;
-    for (index, revision) in revisions.iter().enumerate() {
-        assert_eq!(string(revision, "Revision"), (index + 1).to_string());
+    for revision in revisions {
         assert_eq!(revision["PreviousRevision"], previous);
         previous = revision["Revision"].clone();
         let affected = delivered.affected(revision).expect("a revision names nobody");

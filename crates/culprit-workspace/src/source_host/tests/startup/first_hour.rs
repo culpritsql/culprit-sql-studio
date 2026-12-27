@@ -177,8 +177,8 @@ async fn an_hour_in_parts_late_rows_and_a_restart_delay_no_poll_and_lose_nothing
         let taken = log.samples.taken.lock().unwrap()[database].len();
         assert_eq!((polls.count(), servers[database].censuses), (taken, taken), "every poll of {database} arrived");
 
-        // Every request that waited is recorded. Each page has one chain of revisions, which counts all of them, and
-        // the revisions from before the restart are still the same.
+        // Every request that waited is recorded. Each page has one chain of revisions, none of them is missing, and
+        // those from before the restart are still the same.
         let recorded = delivered.waits(database).into_iter().map(|row| Recorded::of(row).session);
         let recorded = recorded.collect::<BTreeSet<_>>();
         assert_eq!(recorded, (0..WAITS).map(|poll| (201 + poll).to_string()).collect(), "{database}");
