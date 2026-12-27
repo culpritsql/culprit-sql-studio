@@ -1937,8 +1937,10 @@ If the work exceeds it, intervals between polls can exceed 75 seconds. Check the
 
 For a SQL Server lock wait, the poll records who waited for whom, when it happened and the available
 request and session identifiers. The collector saves this observation before it asks for SQL. The
-first lookup uses the recorded handles of the waiter and its chain. A request elsewhere in the same
-poll cannot stand in for one of them. A session number alone cannot identify a request after it ends.
+first lookup asks only for client SQL that the recorded handles of the waiter and its chain can still
+identify. If no participant has such a handle, the collector skips this lookup and keeps the separate
+lock investigation. That investigation can also read procedure text. A request elsewhere in the same
+poll cannot stand in for a participant. A session number alone cannot identify a request after it ends.
 
 The collector saves any statements it can verify, even if other statements are missing. A separate
 read can then check locks and object names and look up missing statements. It keeps every participant
@@ -1955,9 +1957,11 @@ For a long-running query the collector first asks what the query is doing. A SQL
 workers is first asked what they wait for, as described under `page-task-holders`; the general question comes next and
 is still a first follow-up. On a PostgreSQL standby the collector first asks what holds up recovery, because the server
 cancels a query that does, by default after 30 seconds (`max_standby_streaming_delay`). The general question follows at
-least 60 seconds later. If the server has cancelled the query by then, that answer is missing. If a request of SQL Server
-waits for a worker, the collector first asks who has the workers, because that shows only for a moment. What those who
-wait run is the second question, and the server can still answer it when they have gone on.
+least 60 seconds later. If the server has cancelled the query by then, that answer is missing.
+When a SQL Server request waits for a worker, the collector checks the load before asking which requests
+hold the workers. Worker scarcity alone still allows that single-worker read. If another limit such as
+memory pressure rules it out, the collector keeps the wait and skips the census. A separate question asks
+what the waiting requests ran, which SQL Server may still know after the wait ends.
 
 When SQL Server still has the plan of the running statement, the collector then asks which operators of it are at work,
 and keeps the plan with the answer. A statement whose first run hasn't ended gets this question too. SQL Server adds a
