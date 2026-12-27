@@ -190,7 +190,8 @@ impl NativeSynthesis {
                 }
                 expected.digests.clone()
             };
-            let entry = super::archive::retained(outbox, cancellation)
+            let entry = archive
+                .ready(outbox, cancellation)
                 .await?
                 .into_iter()
                 .find(|entry| entry.capture == output.capture)

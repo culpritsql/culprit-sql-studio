@@ -27,6 +27,8 @@ pub(in crate::source_host::tests::monitoring) struct NativeArchive {
     head: Option<String>,
     _guard: OperationGuard,
     operation: OperationHandle,
+    /// Refusals that the fixture observed on this connection before reading the archive.
+    refused: Vec<(String, TelemetryCollection)>,
     captures: usize,
     bytes: u64,
     rows: usize,
@@ -70,11 +72,20 @@ impl NativeArchive {
             head: None,
             _guard: guard,
             operation,
+            refused: Vec::new(),
             captures: 0,
             bytes: 0,
             rows: 0,
         }))
     }
+    pub fn expect_refusal(&mut self, connection: &str, collection: TelemetryCollection) {
+        self.refused.push((connection.into(), collection));
+    }
+
+    pub async fn ready(&self, outbox: &Outbox, cancellation: &CancellationToken) -> Result<Vec<OutboxEntry>> {
+        ready_after_refusals(outbox, cancellation, self.refused.clone()).await
+    }
+
     /// Every page about the last hour of this connection, in order, as the product reads them.
     pub async fn told_about(&self, connection: &str) -> Vec<WarehouseWindowReport> {
         product_read::told_about(&self.store, self.objects.clone(), connection, 1).await
@@ -185,19 +196,43 @@ pub(in crate::source_host::tests::monitoring) async fn retained(
     outbox: &Outbox,
     cancellation: &CancellationToken,
 ) -> Result<Vec<OutboxEntry>> {
+    ready_after_refusals(outbox, cancellation, Vec::new()).await
+}
+
+/// A denied read leaves an unpublished entry. It must have settled, and there must be exactly one for each
+/// refusal the collector reported. Only complete captures go into the archive, including during synthesis.
+async fn ready_after_refusals(
+    outbox: &Outbox,
+    cancellation: &CancellationToken,
+    mut refused: Vec<(String, TelemetryCollection)>,
+) -> Result<Vec<OutboxEntry>> {
     case::require_active(cancellation)?;
     let status = case::admitted(cancellation, outbox.status(MAX_ARCHIVE_CAPTURES as u32, None)).await?;
-    if status.next_cursor.is_some()
-        || status
-            .entries
-            .iter()
-            .any(|entry| entry.state != OutboxCaptureState::Ready || entry.source_work != SourceWorkState::Quiescent)
-    {
+    if status.next_cursor.is_some() {
         return Err(DeliveryProblem::Capacity.error());
     }
-    let mut entries = status.entries;
+    let mut entries = Vec::new();
+    for entry in status.entries {
+        if entry.source_work != SourceWorkState::Quiescent {
+            return Err(DeliveryProblem::Integrity.error());
+        }
+        match entry.state {
+            OutboxCaptureState::Ready => entries.push(entry),
+            OutboxCaptureState::Incomplete if entry.problem.is_none() => {
+                let matches = |(connection, collection): &(String, TelemetryCollection)| {
+                    *connection == entry.connection && *collection == entry.request.collection()
+                };
+                let expected = refused.iter().position(matches).ok_or_else(|| DeliveryProblem::Integrity.error())?;
+                refused.swap_remove(expected);
+            }
+            _ => return Err(DeliveryProblem::Integrity.error()),
+        }
+    }
+    if !refused.is_empty() {
+        return Err(DeliveryProblem::Integrity.error());
+    }
     let mut positioned = entries
-        .drain(..)
+        .into_iter()
         .map(|entry| {
             let revision = entry.capture.revision.as_ref().ok_or_else(|| DeliveryProblem::Integrity.error())?;
             let position = (

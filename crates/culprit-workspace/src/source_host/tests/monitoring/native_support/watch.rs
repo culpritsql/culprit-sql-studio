@@ -107,7 +107,14 @@ impl<'a> Watch<'a> {
     /// Analyse and archive all of it, and read every page about this connection.
     pub async fn told_about(mut self, connection: &str) -> Vec<WarehouseWindowReport> {
         let mut archive = archive::NativeArchive::create(self.directory, self.cancellation).await.unwrap();
-        for entry in archive::retained(&self.outbox, self.cancellation).await.unwrap() {
+        for target in &self.plan.inventory.as_ref().unwrap().targets {
+            for schedule in &target.schedules {
+                if self.refused.contains(&schedule.id.as_str()) {
+                    archive.expect_refusal(&target.connection, schedule.collection.collection());
+                }
+            }
+        }
+        for entry in archive.ready(&self.outbox, self.cancellation).await.unwrap() {
             archive.capture(&self.outbox, &entry, self.cancellation).await.unwrap();
         }
         self.synthesis.drain(&mut self.outbox, &mut archive, self.cancellation).await.unwrap();
