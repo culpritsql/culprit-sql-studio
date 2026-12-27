@@ -34,10 +34,8 @@ const THREADS: usize = 4;
 
 /// A check that keeps quiet about what another finding already explains. It decides that before refinement, so no merge
 /// is recorded. Its own finding may appear when the other one goes.
-const LEAVES_IT_TO: [(&str, &str, &str); 2] = [
-    ("scan-heavy", "filtered-scan", "a plan already names the filter and the index to add"),
-    ("lock-time", "failing-query", "the runs that waited are the ones that timed out"),
-];
+const LEAVES_IT_TO: [(&str, &str, &str); 1] =
+    [("lock-time", "failing-query", "the runs that waited are the ones that timed out")];
 
 /// What says that a failed insert, the flush that wrote it and its table's failures are one problem. `clickhouse-health`
 /// reports them apart without it.
