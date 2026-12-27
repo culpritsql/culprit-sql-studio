@@ -36,6 +36,8 @@ use culprit_protocol::{
 };
 use std::collections::BTreeSet;
 
+mod blocking;
+
 const HOST: &str = "fixture.invalid";
 const PORT: u16 = 9;
 const VERSIONS: [u32; 7] = [120_000, 130_000, 140_000, 150_000, 160_000, 170_000, 180_000];
@@ -48,6 +50,8 @@ struct Host {
     first: bool,
     second: bool,
     profiled: bool,
+    lock_at: &'static str,
+    lock_complete: bool,
 }
 
 impl Host {
@@ -58,6 +62,8 @@ impl Host {
             first: case & 2 != 0,
             second: case & 4 != 0,
             profiled: case & 8 != 0,
+            lock_at: AT,
+            lock_complete: true,
         })
     }
 
@@ -234,7 +240,9 @@ impl Session {
             ])],
             _ if sql.contains("timescaledb_information") && sql.contains("view_oid") => self.host.job_views(),
             _ if sql.contains("pg_recovery_process") => recovery_rows(version),
-            _ if is(relation_locks::focused_locks_sql()) => vec![snapshot_lock()],
+            _ if is(relation_locks::focused_locks_sql()) => {
+                vec![snapshot_lock(self.host.lock_at, self.host.lock_complete)]
+            }
             _ if sql.contains("pg_stat_progress") || sql.contains("query_bytes") || sql.contains("snapshot_rows") => {
                 vec![]
             }
@@ -310,19 +318,19 @@ fn calm_session(version: u32) -> Row {
 }
 
 /// What session 42 waits for, and that session 43 holds it. The read asks this from 14 on.
-fn snapshot_lock() -> Row {
+fn snapshot_lock(at: &str, complete: bool) -> Row {
     let owners = serde_json::json!([{
         "pid":"43","actor_matches":true,"single_backend":true,"granted":[],"waiting":[],"active":true,
         "wait_event_type":null,"wait_event":null
     }]);
     row(&[
         ("pid", Some("42")),
-        ("observed_at", Some(AT)),
+        ("observed_at", Some(at)),
         ("waiter_matches", Some("true")),
         ("single_backend", Some("true")),
         ("actor_rows", Some("2")),
         ("snapshot_rows", Some("2")),
-        ("blockers_complete", Some("true")),
+        ("blockers_complete", Some(if complete { "true" } else { "false" })),
         ("locktype", Some("virtualxid")),
         ("mode", Some("ShareLock")),
         ("elapsed_ms", Some("60000")),
