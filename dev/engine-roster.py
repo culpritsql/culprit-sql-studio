@@ -2289,7 +2289,7 @@ def render_knowledge_union(manifest: Manifest) -> str:
             *answer(f"participant_mut(&mut self) -> &mut {wire}::activity::ActivityRequestFocus<$Request>", f"{question}::participant_mut(own)"),
             *answer(f"whole_poll(&self) -> Option<&{wire}::NativeReadContext>", f"{question}::whole_poll(own)"),
             *answer(f"references(&self) -> Vec<&{wire}::DiagnosticEvidenceRef>", f"{question}::references(own)"),
-            *answer(f"ask_about(&mut self, others: {wire}::activity::AskedChain)", f"{question}::ask_about(own, others)"),
+            *answer(f"with_participants(self, others: {wire}::activity::AskedChain) -> Option<Self>", f"{question}::with_participants(own, others).map(Self::{{variant}})"),
             *answer("missing_right(&self) -> Option<::culprit_model::i18n::Message>", f"{question}::missing_right(own)"),
             *answer("finding(&self, found: Option<u32>) -> Option<::culprit_model::i18n::Message>", f"{question}::finding(own, found)"),
             *answer("is_asked_by(&self, incident: &$Incident) -> bool", f"{question}::is_asked_by(own, incident)"),
