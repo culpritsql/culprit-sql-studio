@@ -9,4 +9,8 @@ export type DerivedParticipantStatement = { "kind": "suffered", statement: Deriv
 /**
  * The rings. It counts for nothing else.
  */
+relations: Array<DerivedRelation>, } | { "kind": "in-line", statement: DerivedStatement, 
+/**
+ * When they stood there. It counts for nothing else.
+ */
 relations: Array<DerivedRelation>, } | { "kind": "supported", statement: DerivedStatement, support: Array<DerivedReason>, } | { "kind": "disputed", statement: ResponsibleStatement, against: Array<DerivedStatementIdentity>, } | { "kind": "responsible", statement: ResponsibleStatement, };

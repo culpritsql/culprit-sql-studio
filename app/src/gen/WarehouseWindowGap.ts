@@ -3,6 +3,7 @@ import type { DamagedRows } from "./DamagedRows";
 import type { DiagnosticCaptureRef } from "./DiagnosticCaptureRef";
 import type { EvidenceGap } from "./EvidenceGap";
 import type { PublishedResourceGap } from "./PublishedResourceGap";
+import type { UnreadCase } from "./UnreadCase";
 import type { UtcInstant } from "./UtcInstant";
 
 export type WarehouseWindowGap = { "kind": "no-published-originals" } | { "kind": "no-published-analyses" } | { "kind": "data-without-analysis" } | { "kind": "data-ends-earlier", until: UtcInstant, } | { "kind": "history-not-arrived", 
@@ -17,4 +18,4 @@ expected_by: UtcInstant | null,
 /**
  * That time had passed when the window was read.
  */
-is_late: boolean, } | { "kind": "more-published-analyses" } | { "kind": "more-cases", cases: number, } | { "kind": "unread-analyses", analyses: number, } | { "kind": "read-limit-reached" } | { "kind": "publication-discovery", gaps: Array<PublishedResourceGap>, } | { "kind": "original-limit" } | { "kind": "unsupported-original", original: DiagnosticCaptureRef, } | { "kind": "original-unavailable", original: DiagnosticCaptureRef, gaps: Array<EvidenceGap>, } | { "kind": "unplaced-native-clock", original: DiagnosticCaptureRef, } | { "kind": "unanalyzed-intervals", intervals: number, } | { "kind": "unavailable-analysis-inputs", analysis: DiagnosticCaptureRef, } | { "kind": "incomplete-published-analysis", analysis: DiagnosticCaptureRef, } | { "kind": "not-visible-yet", capture: DiagnosticCaptureRef, } | { "kind": "damaged-rows", damaged: DamagedRows, };
+is_late: boolean, } | { "kind": "more-published-analyses" } | { "kind": "more-cases", cases: number, } | { "kind": "unread-case", case: UnreadCase, } | { "kind": "unread-analyses", analyses: number, } | { "kind": "read-limit-reached" } | { "kind": "publication-discovery", gaps: Array<PublishedResourceGap>, } | { "kind": "original-limit" } | { "kind": "unsupported-original", original: DiagnosticCaptureRef, } | { "kind": "original-unavailable", original: DiagnosticCaptureRef, gaps: Array<EvidenceGap>, } | { "kind": "unplaced-native-clock", original: DiagnosticCaptureRef, } | { "kind": "unanalyzed-intervals", intervals: number, } | { "kind": "unavailable-analysis-inputs", analysis: DiagnosticCaptureRef, } | { "kind": "incomplete-published-analysis", analysis: DiagnosticCaptureRef, } | { "kind": "not-visible-yet", capture: DiagnosticCaptureRef, } | { "kind": "index-columns-not-read", indexes: number, } | { "kind": "damaged-rows", damaged: DamagedRows, };

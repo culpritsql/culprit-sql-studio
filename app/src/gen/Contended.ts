@@ -2,8 +2,9 @@
 import type { ActivityWaitClass } from "./ActivityWaitClass";
 import type { ClientWait } from "./ClientWait";
 import type { ObservedWaitResource } from "./ObservedWaitResource";
+import type { UnknownWaitOwner } from "./UnknownWaitOwner";
 
 /**
  * What several requests wait for at the same time.
  */
-export type Contended = { "kind": "resource", "data": ObservedWaitResource } | { "kind": "shortage", "data": ActivityWaitClass } | { "kind": "client", "data": ClientWait };
+export type Contended = { "kind": "resource", "data": ObservedWaitResource } | { "kind": "shortage", "data": ActivityWaitClass } | { "kind": "client", "data": ClientWait } | { "kind": "unnamed", "data": UnknownWaitOwner };

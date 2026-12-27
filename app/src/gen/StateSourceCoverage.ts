@@ -6,6 +6,7 @@ import type { ErrorCode } from "./ErrorCode";
 import type { FailureKindsPart } from "./FailureKindsPart";
 import type { ListedTables } from "./ListedTables";
 import type { MissingRight } from "./MissingRight";
+import type { OtherMembers } from "./OtherMembers";
 import type { QueryMemoryGap } from "./QueryMemoryGap";
 import type { RefusedAnswer } from "./RefusedAnswer";
 import type { SourceState } from "./SourceState";
@@ -54,9 +55,10 @@ unread_lock_waits?: UnreadLockWaits,
  */
 unplaced?: UnplacedAnswer, 
 /**
- * Set when sessions wait for a lock and the read that asks for whom ended early. The other rows are complete.
+ * Why nobody knows for whom some of the sessions wait that wait for a lock: one reason for each question without an
+ * answer. The other rows are complete.
  */
-unread_blockers?: UnreadAnswer, 
+unread_blockers?: Array<UnreadAnswer>, 
 /**
  * Set when the server doesn't show which transactions the sessions have open. The other rows are complete.
  */
@@ -70,6 +72,11 @@ query_memory?: QueryMemoryGap,
  * Set when the read that asks for the SQL of statements ended early. The other rows are complete.
  */
 unread_texts?: UnreadAnswer, 
+/**
+ * Set when the server leaves out rows for a login without this right and says nothing, and nobody knows whether this
+ * login has it.
+ */
+unproven_right?: string, 
 /**
  * Set when the statement that read this source and others ended early, and nobody knows whether this one has more.
  */
@@ -91,4 +98,8 @@ only_writer?: boolean,
 /**
  * Set when a list that was read in several parts lacks tables, or has some that were gone at its end.
  */
-tables?: ListedTables, };
+tables?: ListedTables, 
+/**
+ * Set when the rows have counts that each member of the cluster keeps for itself.
+ */
+other_members?: OtherMembers, };

@@ -32,7 +32,8 @@ dropped_context: { [key in string]: number },
  */
 failed_work: Array<FailedStage>,
 /**
- * The databases that the collector hadn't read for a while when it looked last, the longest first.
+ * The databases that the collector hadn't read for a while when it looked last, or only in part. The worst come first,
+ * and among those the longest.
  */
 unread: Array<UnreadDatabase>,
 /**

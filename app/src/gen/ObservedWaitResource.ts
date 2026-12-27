@@ -5,5 +5,10 @@ import type { WaitResourceKind } from "./WaitResourceKind";
 /**
  * Native identities are local to their source and observation, not global warehouse resource IDs.
  * This identifies what the request waited on; it does not identify a resource owner or prove a root cause.
+ *
+ * A server can name a locked row by a hash of its key, or an application's lock by a hash of what the application chose. No
+ * secret is in it, so whoever tries values finds the right one. Such a name is a [`NativeIdentity::withheld`]: a reader
+ * without the originals gets the kind of the lock and the numbers of its database and object, and can still tell two rows
+ * of one answer apart.
  */
 export type ObservedWaitResource = { kind: WaitResourceKind, native: NativeIdentity, };

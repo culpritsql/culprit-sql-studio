@@ -5,4 +5,4 @@ import type { MssqlCaptureAnalysis } from "./MssqlCaptureAnalysis";
 /**
  * A closed analysis choice; selecting an analysis starts no native collection or source discovery.
  */
-export type LocalCaptureAnalysisKind = "incident_history" | "source_overhead" | "query_wait_fragments" | "runtime_fragments" | "connection_outcomes" | "jobs" | "replication" | "current_request_work" | "statement_work" | "maintenance_progress" | "storage" | "catalog_objects" | "catalog_measurements" | "blocking" | "session_census" | MssqlCaptureAnalysis | EngineReportKind;
+export type LocalCaptureAnalysisKind = "incident_history" | "source_overhead" | "query_wait_fragments" | "runtime_fragments" | "connection_outcomes" | "jobs" | "replication" | "current_request_work" | "statement_work" | "maintenance_progress" | "catalog_objects" | "catalog_measurements" | "blocking" | "session_census" | "wait_counters" | MssqlCaptureAnalysis | EngineReportKind;

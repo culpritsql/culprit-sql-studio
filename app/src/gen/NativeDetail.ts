@@ -2,22 +2,12 @@
 import type { ActivityWaitOwner } from "./ActivityWaitOwner";
 import type { CapturedReadRef } from "./CapturedReadRef";
 import type { CapturedRecordReference } from "./CapturedRecordReference";
-import type { CollectionTarget } from "./CollectionTarget";
 import type { CompilationReport } from "./CompilationReport";
-import type { CompilerAdmissionReport } from "./CompilerAdmissionReport";
 import type { CompletedSpillReport } from "./CompletedSpillReport";
-import type { DiagnosticCaptureRef } from "./DiagnosticCaptureRef";
 import type { DiagnosticEvidenceRef } from "./DiagnosticEvidenceRef";
-import type { DiagnosticSourceKind } from "./DiagnosticSourceKind";
-import type { InstanceResourceReport } from "./InstanceResourceReport";
-import type { ManagedInstanceResourceReport } from "./ManagedInstanceResourceReport";
-import type { MemoryParticipantsReport } from "./MemoryParticipantsReport";
 import type { NativeReadContext } from "./NativeReadContext";
-import type { ObservationReadContext } from "./ObservationReadContext";
 import type { PageServerReadReport } from "./PageServerReadReport";
 import type { PageWaitReport } from "./PageWaitReport";
 import type { ReferenceCoverage } from "./ReferenceCoverage";
-import type { RetainedFailureReport } from "./RetainedFailureReport";
-import type { StorageReport } from "./StorageReport";
 
-export type NativeDetail = { "kind": "numa_nodes", "body": Array<InstanceResourceReport<DiagnosticCaptureRef, NativeReadContext, ObservationReadContext>> } | { "kind": "instance_resources", "body": InstanceResourceReport<DiagnosticCaptureRef, NativeReadContext, ObservationReadContext> } | { "kind": "storage", "body": StorageReport<CollectionTarget, ObservationReadContext> } | { "kind": "managed_instance_resources", "body": ManagedInstanceResourceReport } | { "kind": "completed_spills", "body": CompletedSpillReport<DiagnosticEvidenceRef, NativeReadContext> } | { "kind": "page_server_reads", "body": PageServerReadReport<CapturedRecordReference, CapturedReadRef, DiagnosticEvidenceRef, ReferenceCoverage> } | { "kind": "memory_failures", "body": RetainedFailureReport<DiagnosticSourceKind> } | { "kind": "request_memory", "body": MemoryParticipantsReport } | { "kind": "page_waits", "body": PageWaitReport<DiagnosticEvidenceRef, NativeReadContext, ActivityWaitOwner> } | { "kind": "query_compilation", "body": CompilationReport<DiagnosticEvidenceRef> } | { "kind": "compiler_admission", "body": CompilerAdmissionReport };
+export type NativeDetail = { "kind": "completed_spills", "body": CompletedSpillReport<DiagnosticEvidenceRef, NativeReadContext> } | { "kind": "page_server_reads", "body": PageServerReadReport<CapturedRecordReference, CapturedReadRef, DiagnosticEvidenceRef, ReferenceCoverage> } | { "kind": "page_waits", "body": PageWaitReport<DiagnosticEvidenceRef, NativeReadContext, ActivityWaitOwner> } | { "kind": "query_compilation", "body": CompilationReport<DiagnosticEvidenceRef> };

@@ -8,7 +8,7 @@ import type { Engine } from "./Engine";
 
 export type Deadlock = { 
 /**
- * Stable for the same event: time plus participants.
+ * The same for the same deadlock, wherever somebody reads it: see [`DeadlockIdentity`].
  */
 id: string, 
 /**

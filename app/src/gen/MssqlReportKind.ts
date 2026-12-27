@@ -3,4 +3,4 @@
 /**
  * Which report it is, without what it says.
  */
-export type MssqlReportKind = "backup_history" | "cdc" | "change_feed" | "columnstore_rowgroups" | "counter_ratios" | "database_properties" | "full_text_populations" | "index_configuration" | "indexed_views" | "performance_counters" | "table_full_text" | "table_memory" | "table_temporal" | "task_space";
+export type MssqlReportKind = "backup_history" | "cdc" | "change_feed" | "columnstore_rowgroups" | "compiler_admission" | "counter_ratios" | "database_properties" | "full_text_populations" | "index_configuration" | "indexed_views" | "instance_resources" | "managed_instance_resources" | "memory_failures" | "numa_nodes" | "performance_counters" | "request_memory" | "storage" | "table_full_text" | "table_memory" | "table_temporal" | "task_space" | "tuning" | "configured_log_rates" | "hyperscale_log_components" | "memory_clerks" | "pool_settings" | "suspect_pages" | "tempdb_metadata_memory";

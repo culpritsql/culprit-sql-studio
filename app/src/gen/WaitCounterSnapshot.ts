@@ -3,7 +3,11 @@ import type { ObservationReadContext } from "./ObservationReadContext";
 import type { StateSourceCoverage } from "./StateSourceCoverage";
 import type { WaitCounterObservation } from "./WaitCounterObservation";
 
-export type WaitCounterSnapshot<Authority> = { pool_current: Authority | null, 
+export type WaitCounterSnapshot<Scope> = { 
+/**
+ * What the read recorded about whose counters these are, if its engine needs a proof of that.
+ */
+scope: Scope | null, 
 /**
  * A client acquisition window is not a native counter clock, reset or physical-member proof.
  */

@@ -14,6 +14,7 @@ import type { KeptAnswer } from "./KeptAnswer";
 import type { Moments } from "./Moments";
 import type { NotFollowed } from "./NotFollowed";
 import type { Recurrence } from "./Recurrence";
+import type { SeenQueue } from "./SeenQueue";
 import type { Told } from "./Told";
 import type { UnseenEnd } from "./UnseenEnd";
 import type { UtcInstant } from "./UtcInstant";
@@ -72,6 +73,10 @@ can_be_named_later?: boolean,
  * The same wait has another incident, which follows the lock and names whoever takes part.
  */
 goes_on_in?: CaseLink, 
+/**
+ * Only of an incident about a lock that began when nobody knew for whom they waited.
+ */
+queue?: SeenQueue, 
 /**
  * When it happened. Only of a trouble that was a single moment.
  */
