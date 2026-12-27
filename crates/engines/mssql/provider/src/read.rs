@@ -173,6 +173,7 @@ pub(crate) struct ReadSession {
     /// Whether somebody waits for that connection, or stopped waiting before it was there.
     acquiring: bool,
     cancellation_confirmed: bool,
+    admission_closed: bool,
     after_stop: AfterStop,
     metrics: crate::read_metrics::Metrics,
     streaming: Option<StreamingCursor<Rec>>,
@@ -288,6 +289,7 @@ impl ReadSession {
             active: None,
             acquiring: false,
             cancellation_confirmed: true,
+            admission_closed: false,
             after_stop: AfterStop::default(),
             metrics: crate::read_metrics::Metrics::with_grammar(grammar),
             streaming: None,
@@ -535,6 +537,9 @@ impl ReadSession {
         if !self.cancellation_confirmed {
             return Err(ReadError::Stopped(CollectionStop::CancellationUnconfirmed));
         }
+        if self.admission_closed {
+            return Err(ReadError::Stopped(CollectionStop::InvalidPage));
+        }
         if self.after_stop == AfterStop::Ended {
             return Err(ReadError::Stopped(CollectionStop::TimedOut));
         }
@@ -643,6 +648,8 @@ impl ReadSession {
     }
 
     pub(crate) async fn close(&mut self) -> culprit_protocol::SourceShutdown {
+        // Settlement can be interrupted and resumed. The session stops accepting work before the first await.
+        self.admission_closed = true;
         #[cfg(all(feature = "native-test-support", debug_assertions))]
         if self.script.is_some() && self.streaming.is_some() {
             self.cancellation_confirmed = false;
@@ -1168,6 +1175,21 @@ mod tests {
             CollectionBudget { max_queries: 1, ..CollectionBudget::default() },
         )
     }
+    #[tokio::test]
+    async fn a_closed_reader_with_spare_budget_cannot_take_another_connection() {
+        let mut reader = session();
+        assert_eq!(reader.close().await, culprit_protocol::SourceShutdown::Quiescent);
+        let sql = "SELECT /* culprit */ 1";
+        assert!(matches!(reader.query(sql, vec![], 1).await, Err(ReadError::Stopped(CollectionStop::InvalidPage))));
+        assert!(matches!(
+            reader.begin_stream(sql, vec![], 1).await,
+            Err(ReadError::Stopped(CollectionStop::InvalidPage))
+        ));
+        assert_eq!(reader.queries(), 0);
+        assert!(reader.owned_connection_generation().is_none());
+        assert_eq!(reader.close().await, culprit_protocol::SourceShutdown::Quiescent);
+    }
+
     #[tokio::test]
     async fn interrupted_close_keeps_the_owned_task_until_its_shutdown_outcome_is_recorded() {
         for (stop, expected) in [
