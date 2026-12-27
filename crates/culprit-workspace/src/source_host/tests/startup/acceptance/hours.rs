@@ -155,7 +155,12 @@ async fn late_numbers_a_correction_and_a_late_plan_improve_the_same_case_once_ea
 
     let pages = collector.told_about(SHOP, 12).await;
     Shown::RESPONSIBLE.is_what_a_person_reads(&pages, "after all of it");
-    let (_, case) = only_case(&pages);
+    // Each statement took half of the hour's work, so each has a finding beside the incident, and only one.
+    let mut findings = answers(&pages);
+    findings.retain(|answer| answer.kind == DerivedAnswerKind::Finding);
+    let about = findings.iter().map(|answer| sql(answer).unwrap()).collect::<BTreeSet<_>>();
+    assert_eq!((findings.len(), about.len()), (2, 2), "{findings:#?}");
+    let (_, case) = only_incident(&pages);
     let shares = case.case.impact.shares.iter().map(|share| (share.own, share.whole)).collect::<Vec<_>>();
     assert_eq!(shares, [(4_849.0, 4_955.0)], "once, with the last numbers");
     let statement = case.answer().statement.unwrap();
