@@ -268,7 +268,7 @@ fn known(entry: &DerivedParticipant) -> Vec<Known<'_>> {
                 shown_for: statement.proof().shown_for(),
                 counts_for: roles(&|role| proves(statement.proof(), role)),
             }),
-            Statement::InRing { relations, .. } => all.push(Known {
+            Statement::InRing { relations, .. } | Statement::InLine { relations, .. } => all.push(Known {
                 owner,
                 relations: relations.iter().collect(),
                 shown_for: ShownFor::ThatTime,
@@ -344,7 +344,9 @@ fn keep_waits(entry: &mut DerivedParticipant, needed: &[Vec<DerivedRelation>]) {
                     *statement = fewer;
                 }
             }
-            Statement::InRing { relations, .. } => relations.retain(|relation| needed.contains(relation)),
+            Statement::InRing { relations, .. } | Statement::InLine { relations, .. } => {
+                relations.retain(|relation| needed.contains(relation));
+            }
             Statement::Supported { support, .. } => {
                 for reason in support.iter_mut() {
                     reason.relations.retain(|relation| needed.contains(relation));

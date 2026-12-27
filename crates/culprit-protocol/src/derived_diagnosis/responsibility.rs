@@ -29,7 +29,6 @@ pub enum Suspect {
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum StatementEvidence {
     MeasuredWork,
-    QueuedRequest,
     RunningTask,
     StatementReservation,
     StatementTransaction,
@@ -48,7 +47,6 @@ impl DerivedStatementProof {
     pub fn kind(&self) -> StatementEvidence {
         match self {
             Self::MeasuredWork => StatementEvidence::MeasuredWork,
-            Self::QueuedRequest => StatementEvidence::QueuedRequest,
             Self::RunningTask => StatementEvidence::RunningTask,
             Self::StatementReservation => StatementEvidence::StatementReservation,
             Self::StatementTransaction { .. } => StatementEvidence::StatementTransaction,

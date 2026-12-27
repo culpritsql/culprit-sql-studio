@@ -599,9 +599,13 @@ fn assert_stats_blocking_prose(blocking: &Value) {
     let mode = cascade["requested_mode"].as_str().expect("the mode that the gatekeeper waits for");
     assert_eq!(
         explanation["mechanism"],
-        t!("view.metadata_queue.mechanism", gate = gate, mode = mode, resource = resource, holders = 1)
+        format!(
+            "Session 44 has a lock on {resource}. Session {gate} asks for {mode} there and waits for it, and the others stand \
+             in line behind that request."
+        )
     );
-    assert_eq!(explanation["investigation"], t!("view.metadata_queue.investigation"));
+    let action = explanation["investigation"].as_str().unwrap();
+    assert!(action.starts_with("Two things help. Session 44 can end its transaction: then session 43 gets its lock"));
     assert_eq!(explanation["verify"], t!("view.metadata_queue.verify"));
     assert!(!queue.to_string().contains("pending-lock-request"), "{queue}");
 }

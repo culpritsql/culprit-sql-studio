@@ -454,6 +454,8 @@ pub enum AnsweredStatementKind {
     InRing,
     /// The same about a whole batch. Nobody knows which of its statements waited.
     InRingBatch,
+    /// It waited itself, and others stood in line behind its request. Without somebody in front of it, nobody would have.
+    InLine,
     /// It waited or failed.
     Suffered,
     /// The session of a participant ran it at that moment. It isn't blamed for anything.
@@ -466,7 +468,7 @@ impl AnsweredStatementKind {
     pub fn blames(self) -> bool {
         match self {
             Self::Responsible | Self::Supported | Self::SupportedBatch | Self::Possible => true,
-            Self::InRing | Self::InRingBatch | Self::Suffered | Self::Current | Self::Previous => false,
+            Self::InRing | Self::InRingBatch | Self::InLine | Self::Suffered | Self::Current | Self::Previous => false,
         }
     }
 
@@ -779,7 +781,7 @@ mod tests {
     fn no_statement_is_blamed_in_a_case_that_is_a_ring() {
         use super::AnsweredStatementKind::*;
         let blamed = [Responsible, Supported, SupportedBatch, Possible];
-        let others = [InRing, InRingBatch, Suffered, Current, Previous];
+        let others = [InRing, InRingBatch, InLine, Suffered, Current, Previous];
         for kind in blamed {
             assert!(kind.blames() && !kind.in_case(Ring).blames(), "{kind:?}");
             assert!(kind.in_case(CandidatesOnly).blames(), "{kind:?}");

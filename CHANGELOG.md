@@ -27,6 +27,7 @@ This version is about one question: something is wrong with a database, so who i
 - **Answers get better.** If a later read names the query behind an incident, the incident says it. If one part of an answer is missing, the rest stays, and the incident names the part and the reason.
 - **Only news.** An incident gets a new revision in the archive only if it says something new. That Culprit asks a busy server again, or that a question has begun to run, isn't one. The numbers of the revisions can have gaps, and each revision names the one before it.
 - **A question that isn't asked says why.** For example, it names the right that the login lacks on this platform. If the server is too busy, it names what was measured, the value and Culprit's limit, and it says that Culprit asks again. Nothing stays "queued" for good.
+- **Whoever stands in line isn't blamed.** A change of a table waits for a transaction that somebody forgot, and everybody who comes later stands in line behind the change. On PostgreSQL and SQL Server, the answer named the right session and still called the statement of the change responsible, in the case, in the list and in alerts. Now it says that this statement waited itself and that the others stood in line behind it. The answer names whoever has the lock first, and says what helps for both: end that transaction, or cancel the change so that the others go on at once.
 
 ### Early warnings
 

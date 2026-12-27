@@ -225,7 +225,6 @@ fn a_statement_says_what_its_sql_may_be_used_for() {
         |proof: DerivedStatementProof| said(&statement(&Statement::Responsible { statement: proven(proof) }, &of));
     let proofs = [
         DerivedStatementProof::MeasuredWork,
-        DerivedStatementProof::QueuedRequest,
         DerivedStatementProof::RunningTask,
         DerivedStatementProof::StatementReservation,
         DerivedStatementProof::StatementTransaction { basis: DerivedLockBasis::ServerListed },
@@ -243,16 +242,20 @@ fn a_statement_says_what_its_sql_may_be_used_for() {
         Statement::Suffered { statement: ran.clone() },
         Statement::Current { statement: ran.clone() },
         Statement::Previous { statement: ran.clone() },
+        Statement::InLine { statement: ran.clone(), relations: relations() },
         Statement::InRing { statement: ran, relations: relations() },
         Statement::InRing { statement: batch, relations: relations() },
     ];
     let context = all_differ(context.iter().map(|known| Message::from(said(&statement(known, &of)))));
     assert!(context[..3].iter().all(|text| !text.contains("is responsible")), "{context:#?}");
+    let in_line =
+        "This statement waited itself, and the others stood in line behind it. That doesn't make it responsible.";
+    assert!(context[3].starts_with(in_line) && context[3].ends_with(&when), "{}", context[3]);
     let (what, how) = ("waited for something that another one had", "None of them alone is responsible.");
     let ends = |text: &String| {
         text.contains(what) && text.to_lowercase().contains(&how.to_lowercase()) && text.ends_with(&when)
     };
-    assert!(context[3..].iter().all(ends), "{context:#?}");
+    assert!(context[4..].iter().all(ends), "{context:#?}");
 }
 
 #[test]

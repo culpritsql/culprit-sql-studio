@@ -18,7 +18,7 @@ use culprit_protocol::{
         participants::{
             DerivedActor, DerivedPartProof, DerivedParticipant, DerivedParticipantStatement as Statement,
             DerivedParticipants, DerivedRelation, DerivedRolesAt, DerivedSharedWait, DerivedStatementProof,
-            DerivedWaitEdge, DerivedWhen, ResponsiblePart,
+            DerivedWaitEdge, DerivedWhen, ResponsiblePart, ShownFor,
         },
         responsibility::{Responsibility, StatementEvidence, Suspect},
     },
@@ -38,6 +38,7 @@ mod history;
 mod holders;
 mod hour;
 mod limits;
+mod line;
 pub mod live;
 mod looks;
 pub mod machines;
@@ -59,6 +60,7 @@ pub use held_up::of_failed_runs;
 pub use history::{FoundStatement, find_in_history, with_later_history};
 pub use hour::{is_news, waits_of_its_hour};
 pub(crate) use limits::shorten_texts;
+pub(crate) use line::stood_in_line;
 pub(crate) use ring::may_be_responsible;
 pub(crate) use verdict::of_waiting;
 
@@ -201,23 +203,26 @@ impl Case {
             .iter()
             .map(|entry| {
                 let in_ring = |when: &DerivedWhen| case.waits_in_ring(entry.id(), when);
-                let blames = |relations: &[DerivedRelation], shown_for, fits: &dyn Fn(Role) -> bool| {
+                let counts = |relations: &[DerivedRelation], shown_for, fits: &dyn Fn(Role) -> bool| {
                     let at = |at: &DerivedRolesAt| at.roles.iter().any(|role| fits(*role)) && !in_ring(&at.when);
                     case.counts_in(entry, relations, shown_for, at)
                 };
                 let statements = entry.statements.iter().map(|known| match known {
                     Statement::Suffered { .. } | Statement::Current { .. } | Statement::Previous { .. } => true,
                     Statement::InRing { relations, .. } => relations.iter().any(|ring| in_ring(&ring.when)),
+                    Statement::InLine { relations, .. } => {
+                        counts(relations, ShownFor::ThatTime, &|role| role == Role::IntermediateBlocker)
+                    }
                     // Whoever doubts a proof has to see both.
                     Statement::Disputed { statement, .. } => {
                         !statement.relations().iter().all(|relation| in_ring(&relation.when))
                     }
                     Statement::Supported { support, .. } => {
-                        support.iter().any(|reason| blames(&reason.relations, reason.why.shown_for(), &Role::had_part))
+                        support.iter().any(|reason| counts(&reason.relations, reason.why.shown_for(), &Role::had_part))
                     }
                     Statement::Responsible { statement } => {
                         let proof = statement.proof();
-                        blames(statement.relations(), proof.shown_for(), &|role| proves(proof, role))
+                        counts(statement.relations(), proof.shown_for(), &|role| proves(proof, role))
                     }
                 });
                 let holds_at = |at: &DerivedRolesAt| at.roles.iter().any(|role| holds(*role));
@@ -245,7 +250,7 @@ fn fits_its_roles(entry: &DerivedParticipant) -> bool {
     let had = |fits: &dyn Fn(Role) -> bool| entry.all_roles().into_iter().any(fits);
     let statements = entry.statements.iter().all(|known| match known {
         Statement::Suffered { .. } | Statement::Current { .. } | Statement::Previous { .. } => true,
-        Statement::InRing { .. } => had(&|role| role == Role::IntermediateBlocker),
+        Statement::InRing { .. } | Statement::InLine { .. } => had(&|role| role == Role::IntermediateBlocker),
         Statement::Supported { .. } => had(&Role::had_part),
         Statement::Responsible { statement } | Statement::Disputed { statement, .. } => {
             had(&|role| proves(statement.proof(), role))
@@ -264,7 +269,6 @@ fn proves(proof: &DerivedStatementProof, role: Role) -> bool {
     match proof {
         DerivedStatementProof::MeasuredWork => role == Role::Contributor,
         DerivedStatementProof::StatementReservation => matches!(role, Role::Contributor | Role::Holder),
-        DerivedStatementProof::QueuedRequest => role == Role::IntermediateBlocker,
         DerivedStatementProof::RunningTask | DerivedStatementProof::StatementTransaction { .. } => holds(role),
     }
 }

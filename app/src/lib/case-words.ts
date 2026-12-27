@@ -98,6 +98,7 @@ const STATEMENT: Record<DerivedParticipantStatement["kind"], string> = {
   current: key("view.case.statement.current"),
   previous: key("view.case.statement.previous"),
   "in-ring": key("view.case.statement.in_ring"),
+  "in-line": key("view.case.statement.in_line"),
   supported: key("view.case.statement.supported"),
   disputed: key("view.case.statement.disputed"),
   responsible: key("view.case.statement.responsible"),
@@ -109,6 +110,7 @@ const ANSWERED: Record<AnsweredStatementKind, string> = {
   possible: key("view.case.statement.possible"),
   "in-ring": STATEMENT["in-ring"],
   "in-ring-batch": IN_RING_BATCH,
+  "in-line": STATEMENT["in-line"],
   suffered: STATEMENT.suffered,
   current: STATEMENT.current,
   previous: STATEMENT.previous,
@@ -128,7 +130,6 @@ const SUPPORT: Record<Exclude<DerivedStatementSupport["kind"], "in-last-request"
 };
 const PROOF: Record<Exclude<DerivedStatementProof["kind"], "statement-transaction">, string> = {
   "measured-work": key("view.case.proof.measured_work"),
-  "queued-request": key("view.case.proof.queued_request"),
   "running-task": key("view.case.proof.running_task"),
   "statement-reservation": key("view.case.proof.statement_reservation"),
 };
@@ -423,7 +424,7 @@ export function statementWords(known: DerivedParticipantStatement, participant: 
   if (known.kind === "supported") {
     words.push(...known.support.map(({ why }) => supportWords(why)));
     words.push(seenAt(known.support.flatMap((reason) => timesOf(reason.relations))));
-  } else if (known.kind === "in-ring") {
+  } else if (known.kind === "in-ring" || known.kind === "in-line") {
     words.push(seenAt(timesOf(known.relations)));
   } else if (known.kind === "responsible" || known.kind === "disputed") {
     const { proof, relations } = known.statement;

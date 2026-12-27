@@ -16,8 +16,9 @@ use culprit_model::{
     wait_resources::{ObservedWaitResource, WaitResourceKind},
 };
 use culprit_protocol::derived_diagnosis::participants::{
-    DerivedNarrowing, DerivedParticipant, DerivedParticipants, DerivedReason, DerivedRelation, DerivedStatementProof,
-    DerivedStatementSupport, DerivedTransaction, DerivedWaitEdge, DerivedWaitResource, DerivedWhen,
+    DerivedNarrowing, DerivedParticipant, DerivedParticipants, DerivedReason, DerivedRelation, DerivedStatement,
+    DerivedStatementProof, DerivedStatementSupport, DerivedTransaction, DerivedWaitEdge, DerivedWaitResource,
+    DerivedWhen,
 };
 
 const RUNNING: DerivedStatementProof = DerivedStatementProof::RunningTask;
@@ -159,13 +160,11 @@ fn a_lock_counts_for_another_look_only_in_the_same_transaction_and_on_the_same_t
 }
 
 #[test]
-fn a_running_task_or_a_place_in_a_queue_counts_for_its_own_look_only() {
+fn a_running_task_counts_for_its_own_look_only() {
     let first = first_look(Some("900"), identified("7"));
-    for proof in [RUNNING, DerivedStatementProof::QueuedRequest] {
-        let relation = DerivedRelation { request: row("61").key.request, ..held(Some("900"), Some("7")) };
-        let later = case([with(in_transaction(middle(LATER), Some("900")), proven_for(relation, native("s"), proof))]);
-        assert_eq!(statuses(&first, &later), [Status::ActorOnly; 3]);
-    }
+    let relation = DerivedRelation { request: row("61").key.request, ..held(Some("900"), Some("7")) };
+    let later = case([with(in_transaction(middle(LATER), Some("900")), proven_for(relation, native("s"), RUNNING))]);
+    assert_eq!(statuses(&first, &later), [Status::ActorOnly; 3]);
 }
 
 #[test]
@@ -243,9 +242,13 @@ fn no_proof_confirms_one_member_of_a_ring_against_the_others() {
         ring.connect(edge("62", "61", 5)).unwrap();
         ring
     };
-    let queued = |at| proven_for(look(at), native("s"), DerivedStatementProof::QueuedRequest);
+    let in_line = |at| {
+        let sql = DefinitionPayload::from_redacted_text("ALTER TABLE orders ADD COLUMN late INT".into());
+        let statement = DerivedStatement { identity: Some(native("s")), ..DerivedStatement::new(sql) };
+        Statement::InLine { statement, relations: vec![look(at)] }
+    };
     for at in [LATER, FIRST] {
-        for judged in both(&ring(), &case([with(middle(at), queued(at))])) {
+        for judged in both(&ring(), &case([with(middle(at), in_line(at))])) {
             assert_eq!(judged.verdict.status, Status::Ring);
             // Which statement each of them waited with is known for the ring, whatever was read first.
             for entry in &judged.participants.entries {

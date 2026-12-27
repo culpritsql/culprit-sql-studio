@@ -1,4 +1,5 @@
 //! Shared wording of typed native queue evidence; no lock or SQL classification occurs in a consumer.
+use super::few::first_of;
 use crate::lock_advice::{MetadataTicket, OwnLockResource, QueueSubject};
 use culprit_model::blocking::{MetadataQueueIssue, MetadataQueueStatus};
 use culprit_model::reports::blocking_explanations::BlockingExplanation;
@@ -11,6 +12,7 @@ use culprit_protocol::{
     blocking::queue::{MetadataQueueCascade, MetadataQueueEvidence},
     reports::blocking::MetadataQueueReport,
 };
+use std::collections::BTreeSet;
 
 /// What the requests of a proven queue wait for. A lock that only has tickets never proves one.
 fn named<Resource: OwnLockResource>(case: &MetadataQueueCascade<Resource>) -> Option<MessageValue> {
@@ -30,22 +32,29 @@ fn ticket<Resource: OwnLockResource>(candidate: &Resource) -> Option<&dyn Metada
     }
 }
 
+/// Whoever has the lock comes first: the request in line only made the others wait because it had to wait itself.
 fn explanation<Resource>(case: &MetadataQueueCascade<Resource>, resource: MessageValue) -> BlockingExplanation {
+    let gate = &case.gatekeeper.session.id;
+    let holders: BTreeSet<_> = case.holders.iter().map(|holder| &holder.actor.session.id).collect();
+    let n = holders.len();
+    let holders = holders.into_iter().map(|id| message!("view.case.who.session", id = MessageValue::name(id)));
+    let who = first_of(holders.collect(), n, false);
     BlockingExplanation {
         key: case.key.clone(),
         victim_summary: ReportText::from(message!(
             "view.metadata_queue.victim",
             count = case.affected.len() as u32,
-            gate = &case.gatekeeper.session.id
+            gate = gate
         )),
         mechanism: ReportText::from(message!(
             "view.metadata_queue.mechanism",
-            gate = &case.gatekeeper.session.id,
+            who = who.clone(),
+            n = n,
+            gate = gate,
             mode = &case.requested_mode,
-            resource = resource,
-            holders = case.holders.len() as u32
+            resource = resource
         )),
-        investigation: ReportText::from(message!("view.metadata_queue.investigation")),
+        investigation: ReportText::from(message!("view.metadata_queue.investigation", who = who, n = n, gate = gate)),
         verify: ReportText::from(message!("view.metadata_queue.verify")),
     }
 }
@@ -183,8 +192,36 @@ mod tests {
             assert_eq!(told.summary.as_str(), "This observation establishes one queue in front of a lock.");
             told.explanations[0].mechanism.as_str().to_owned()
         };
-        assert!(mechanism(None).starts_with("Session 52 requests exclusive on table no. 7."));
-        assert!(mechanism(Some("shop.orders")).starts_with("Session 52 requests exclusive on shop.orders."));
+        assert!(mechanism(None).starts_with("Session 51 has a lock on table no. 7."));
+        assert!(mechanism(Some("shop.orders")).starts_with("Session 51 has a lock on shop.orders."));
+    }
+
+    #[test]
+    fn whoever_has_the_lock_comes_first_and_the_advice_is_for_both() {
+        let mut queue = cascade(Locked::Named("shop.orders"), None);
+        let words = |queue| {
+            let told = told(vec![queue], vec![]).explanations.remove(0);
+            [told.mechanism, told.investigation].map(|text| text.as_str().to_owned())
+        };
+        let holder = |id| MetadataQueueHolder { actor: session(id), granted_modes: vec!["shared".into()] };
+        let [mechanism, action] = words(cascade(Locked::Named("shop.orders"), None));
+        assert_eq!(
+            mechanism,
+            "Session 51 has a lock on shop.orders. Session 52 asks for exclusive there and waits for it, and the others \
+             stand in line behind that request."
+        );
+        assert_eq!(
+            action,
+            "Two things help. Session 51 can end its transaction: then session 52 gets its lock, and the others follow. \
+             Or cancel the request of session 52: then the others go on at once, and it can run again when nobody has the \
+             lock. Check first that they still stand there."
+        );
+
+        // One session can have the lock in several ways.
+        queue.holders.extend([holder("51"), holder("41"), holder("42"), holder("43")]);
+        let [mechanism, action] = words(queue);
+        assert!(mechanism.starts_with("Session 41, Session 42, Session 43, and 1 more have a lock on"), "{mechanism}");
+        assert!(action.contains(" 1 more can end their transactions: "), "{action}");
     }
 
     #[test]

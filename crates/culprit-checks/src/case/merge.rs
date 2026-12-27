@@ -383,7 +383,7 @@ fn absorb_sighting(known: &mut DerivedSighting, later: DerivedSighting) {
 fn strength(statement: &Statement) -> u8 {
     match statement {
         Statement::Suffered { .. } | Statement::Previous { .. } | Statement::Current { .. } => 0,
-        Statement::InRing { .. } => 1,
+        Statement::InRing { .. } | Statement::InLine { .. } => 1,
         Statement::Supported { .. } => 2,
         Statement::Disputed { .. } | Statement::Responsible { .. } => 3,
     }
@@ -411,19 +411,22 @@ fn is_same_statement(known: &Statement, later: &Statement) -> bool {
             Statement::Suffered { .. } | Statement::Current { .. },
         )
         | (Statement::Previous { .. }, Statement::Previous { .. }) => true,
-        // Whoever takes part in a ring waits as well.
-        (Statement::InRing { .. }, Statement::Suffered { .. })
-        | (Statement::Suffered { .. }, Statement::InRing { .. }) => true,
+        // Whoever takes part in a ring waits as well, and so does whoever stands in line.
+        (Statement::InRing { .. } | Statement::InLine { .. }, Statement::Suffered { .. })
+        | (Statement::Suffered { .. }, Statement::InRing { .. } | Statement::InLine { .. }) => true,
         (Statement::Suffered { .. }, _) | (_, Statement::Suffered { .. }) => false,
-        // The part in a ring and the blame for another wait are two answers about the same statement, and both stay.
+        // The part in a ring or in a line and the blame for another wait are two answers about the same statement, and both
+        // stay. So do the ring and the line.
         (
-            Statement::InRing { .. },
+            Statement::InRing { .. } | Statement::InLine { .. },
             Statement::Supported { .. } | Statement::Responsible { .. } | Statement::Disputed { .. },
         )
         | (
             Statement::Supported { .. } | Statement::Responsible { .. } | Statement::Disputed { .. },
-            Statement::InRing { .. },
-        ) => false,
+            Statement::InRing { .. } | Statement::InLine { .. },
+        )
+        | (Statement::InRing { .. }, Statement::InLine { .. })
+        | (Statement::InLine { .. }, Statement::InRing { .. }) => false,
         // A reason for one time and a proof for another are two answers about the same statement, and both stay.
         (
             Statement::Supported { support, .. },
@@ -511,6 +514,12 @@ fn joined(known: Statement, later: Statement) -> Option<Statement> {
                 add_new(&mut relations, rings);
             }
             Statement::InRing { statement: with_details(statement, more), relations }
+        }
+        Statement::InLine { statement, mut relations } => {
+            if let Statement::InLine { relations: lines, .. } = &weaker {
+                add_new(&mut relations, lines);
+            }
+            Statement::InLine { statement: with_details(statement, more), relations }
         }
         Statement::Supported { statement, mut support } => {
             if let Statement::Supported { support: reasons, .. } = weaker {

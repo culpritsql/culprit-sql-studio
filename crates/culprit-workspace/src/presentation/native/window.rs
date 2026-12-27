@@ -217,6 +217,7 @@ mod tests {
             (Kind::Possible, t!("view.case.statement.possible")),
             (Kind::InRing, t!("view.case.statement.in_ring")),
             (Kind::InRingBatch, t!("view.case.statement.in_ring_batch")),
+            (Kind::InLine, t!("view.case.statement.in_line")),
             (Kind::Suffered, t!("view.case.statement.suffered")),
             (Kind::Current, t!("view.case.statement.current")),
             (Kind::Previous, t!("view.case.statement.previous")),

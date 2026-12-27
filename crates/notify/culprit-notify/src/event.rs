@@ -73,6 +73,7 @@ impl AlertedStatement {
                 AnsweredStatementKind::Possible => t!("notify.event.statement.possible"),
                 AnsweredStatementKind::InRing => t!("notify.event.statement.in_ring"),
                 AnsweredStatementKind::InRingBatch => t!("notify.event.statement.in_ring_batch"),
+                AnsweredStatementKind::InLine => t!("notify.event.statement.in_line"),
                 AnsweredStatementKind::Suffered => t!("notify.event.statement.suffered"),
                 AnsweredStatementKind::Current => t!("notify.event.statement.current"),
                 AnsweredStatementKind::Previous => t!("notify.event.statement.previous"),

@@ -1,6 +1,7 @@
 //! Who took part in the wait of one request: everybody whom the waits of its reading connect, and for a queue behind a
 //! pending lock also who stood in front and who held the lock.
 use super::taking_part::{SeenAt, taking_part};
+use crate::case::stood_in_line;
 use culprit_model::{
     ActivityKey, Result,
     blocking::MetadataQueueHolder,
@@ -18,7 +19,7 @@ use culprit_protocol::{
         queue::{MetadataQueueCascade, MetadataQueueEvidence},
     },
     derived_diagnosis::participants::{
-        DerivedParticipant, DerivedParticipants, DerivedStatementProof, DerivedWaitBlocker, DerivedWaitEdge,
+        DerivedParticipant, DerivedParticipants, DerivedWaitBlocker, DerivedWaitEdge, DerivedWhen,
     },
 };
 
@@ -61,7 +62,7 @@ fn named<N: NativeSessionDetails + Clone, L: ActivityLock + Clone, Resource>(
     }
     let mut taken = taking_part(seen, waiter, None, classifier)?;
     for cascade in queue.affecting(waiter) {
-        Queue { seen, cascade }.add_to(&mut taken, waiter)?;
+        Queue { seen, cascade }.add_to(&mut taken)?;
     }
     Ok(taken)
 }
@@ -73,14 +74,11 @@ struct Queue<'q, 'f, 'a, N, L, Resource> {
 }
 
 impl<'a, N: NativeSessionDetails + Clone, L: ActivityLock, Resource> Queue<'_, '_, 'a, N, L, Resource> {
-    fn add_to(&self, taken: &mut DerivedParticipants, waiter: &ActivityKey) -> Result<()> {
+    fn add_to(&self, taken: &mut DerivedParticipants) -> Result<()> {
         let (first, receipt) = self.cited(&self.cascade.gatekeeper)?;
-        let proof = [receipt.clone(), self.cited(waiter)?.1.clone()];
-        let mut gate = self.participant(first, Role::IntermediateBlocker, Some(true), receipt);
         // It waited itself, and its own request is also what the others stood behind.
-        let own = gate.own_look();
-        gate = gate.responsible(&own, &DerivedStatementProof::QueuedRequest, &proof)?;
-        let gate = taken.add(gate)?;
+        let gate = taken.add(self.participant(first, Role::IntermediateBlocker, Some(true), receipt))?;
+        stood_in_line(taken, &first.key, &DerivedWhen::look(self.seen.at));
         for holder in &self.cascade.holders {
             let (row, held) = self.cited(&holder.actor)?;
             let id = taken.add(self.participant(row, Role::Holder, None, held))?;
@@ -153,7 +151,7 @@ mod tests {
         activity::{ActivityIndex, BlockingClosureStatus},
         blocking::queue::{MetadataQueueCascade, MetadataQueueEvidence},
         derived_diagnosis::participants::{
-            DerivedParticipant, DerivedParticipantStatement as Statement, DerivedParticipants,
+            DerivedParticipant, DerivedParticipantStatement as Statement, DerivedParticipants, DerivedWhen,
         },
     };
     use std::collections::BTreeMap;
@@ -300,22 +298,18 @@ mod tests {
     }
 
     #[test]
-    fn the_request_in_front_is_responsible_for_the_queue_and_the_holder_for_nothing_it_runs() {
+    fn the_request_in_line_made_the_others_wait_and_is_not_responsible() {
         let (rows, queue) = rows_of_a_queue();
         let [waiter, gate, holder] = &rows;
         let (taken, status) = judged(around(&rows, waiter, &queue, true).unwrap());
         assert_eq!(taken.entries.len(), 3, "nobody is listed twice");
         let front = session(&taken, "44");
         assert!(front.is(Role::IntermediateBlocker));
-        let proofs: Vec<_> = front
-            .statements
-            .iter()
-            .filter_map(|statement| match statement {
-                Statement::Responsible { statement } => Some(statement.evidence().to_vec()),
-                _ => None,
-            })
-            .collect();
-        assert_eq!(proofs, [vec![receipt(gate), receipt(waiter)]]);
+        let [Statement::InLine { relations, .. }] = front.statements.as_slice() else {
+            panic!("{:?}", front.statements)
+        };
+        assert_eq!(relations.iter().map(|relation| &relation.when).collect::<Vec<_>>(), [&DerivedWhen::look(AT)]);
+        assert_eq!(front.sightings.iter().map(|seen| &seen.evidence).collect::<Vec<_>>(), [&receipt(gate)]);
         let held = session(&taken, "43");
         assert!(held.is(Role::Holder) && held.is(Role::HeadBlocker));
         assert!(matches!(held.statements.as_slice(), [Statement::Current { .. }]));
@@ -337,13 +331,12 @@ mod tests {
     }
 
     #[test]
-    fn a_statement_that_the_server_did_not_name_is_not_responsible_for_the_queue() {
+    fn a_statement_in_line_does_not_need_a_name() {
         let (mut rows, queue) = rows_of_a_queue();
         rows[1].statement_identity = None;
         let (taken, _) = judged(around(&rows, &rows[0], &queue, true).unwrap());
         let statements = &session(&taken, "44").statements;
-        assert!(!statements.is_empty());
-        assert!(!statements.iter().any(|statement| matches!(statement, Statement::Responsible { .. })));
+        assert!(matches!(statements.as_slice(), [Statement::InLine { .. }]), "it stands there once: {statements:?}");
     }
 
     #[test]

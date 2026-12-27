@@ -110,6 +110,56 @@ fn a_chain_names_everybody_with_what_each_of_them_did() {
     assert_eq!((taken.omitted_entries, taken.omitted_edges), (0, 0));
 }
 
+fn verdict(taken: DerivedParticipants) -> (Status, String) {
+    let mut case = WholeCase::default();
+    case.merge(taken).unwrap();
+    let verdict = case.judge(ANYBODY).verdict;
+    (verdict.status, verdict.headline.unwrap().render())
+}
+
+/// The statement in between isn't to blame, but it is why everybody waits who came later.
+#[test]
+fn a_change_that_waits_for_a_forgotten_transaction_is_said_beside_it() {
+    let mut rows = vec![behind("52", session("51"), 0), in_transaction(idle_session("51"), "9001")];
+    rows[0].wait.as_mut().unwrap().elapsed_ms = None;
+    rows.extend((60..63).map(|id| behind(&id.to_string(), session("52"), 9_000)));
+    let (status, headline) = verdict(read(&rows, true, &rows[2].key, None));
+    assert_eq!(status, Status::ActorOnly);
+    assert_eq!(
+        headline,
+        "Session 51 kept 4 requests waiting. The longest had waited 9.0 s. 3 of them waited behind Session 52, which was \
+         waiting itself."
+    );
+
+    // The list has only some of a long queue.
+    rows.extend((100..220).map(|id| behind(&id.to_string(), session("52"), 9_000)));
+    let (_, headline) = verdict(read(&rows, true, &rows[2].key, None));
+    assert!(headline.contains(" At least ") && headline.contains(" of them waited behind Session 52,"), "{headline}");
+
+    // In a short queue for a row, whoever is second waits for the first one.
+    let (_, headline) = verdict(read(&chain()[1..], true, &chain()[1].key, None));
+    assert!(!headline.contains("behind"), "{headline}");
+}
+
+/// Nobody saw who had the lock. Whoever stands in line isn't responsible then either.
+#[test]
+fn whoever_stands_in_line_is_not_responsible_if_nobody_saw_who_had_the_lock() {
+    let mut change = behind("52", session("51"), 9_000);
+    change.wait.as_mut().unwrap().owners.clear();
+    let rows = [change, behind("60", session("52"), 9_000), behind("61", session("52"), 9_000)];
+    let taken = read(&rows, true, &rows[1].key, None);
+    assert!(roles(&taken, Role::HeadBlocker).is_empty());
+    let mut case = WholeCase::default();
+    case.merge(taken).unwrap();
+    let judged = case.judge(ANYBODY);
+    assert_eq!(judged.verdict.status, Status::Unestablished);
+    let blamed = judged.participants.entries.iter().flat_map(|entry| &entry.statements);
+    assert_eq!(blamed.filter(|known| matches!(known, DerivedParticipantStatement::Responsible { .. })).count(), 0);
+    assert_eq!(judged.verdict.headline, None, "nobody is named");
+    let reasons: Vec<_> = judged.verdict.confidence.reasons.iter().map(ToString::to_string).collect();
+    assert!(reasons.iter().any(|reason| reason.starts_with("No reading shows who had the lock.")), "{reasons:?}");
+}
+
 #[test]
 fn a_running_head_shows_its_statement_as_what_it_ran_then_and_not_as_the_cause() {
     let rows = [behind("60", session("51"), 900), request("51")];

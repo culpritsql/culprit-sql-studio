@@ -208,14 +208,16 @@ mod tests {
 
         let source = ReportText::from(culprit_model::message!(
             "view.metadata_queue.mechanism",
+            who =
+                culprit_model::message!("view.case.who.session", id = culprit_model::i18n::MessageValue::name("91722")),
+            n = 1,
             gate = "91721",
             mode = "805877",
             resource = culprit_model::message!(
                 "core.engines.postgres.locked_relation",
                 database = "60587",
                 relation = "78616"
-            ),
-            holders = 2
+            )
         ));
         let share = |text: &ReportText| project_report_text(text, redacted_pg());
         // A session, the mode of a lock and the object that it is on are names.

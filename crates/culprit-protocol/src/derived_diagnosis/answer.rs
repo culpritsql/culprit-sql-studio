@@ -163,6 +163,7 @@ fn kind_of(known: &DerivedParticipantStatement) -> AnsweredStatementKind {
             AnsweredStatementKind::InRingBatch
         }
         DerivedParticipantStatement::InRing { .. } => AnsweredStatementKind::InRing,
+        DerivedParticipantStatement::InLine { .. } => AnsweredStatementKind::InLine,
         DerivedParticipantStatement::Supported { statement, .. } if statement.is_only_a_batch() => {
             AnsweredStatementKind::SupportedBatch
         }

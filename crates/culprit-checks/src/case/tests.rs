@@ -257,14 +257,48 @@ fn only_the_end_of_a_chain_confirms_a_statement() {
     assert_eq!(case([middle.clone()]).attribution(), Status::Unestablished);
     assert_eq!(case([middle.clone(), head("61")]).attribution(), Status::ActorOnly);
     assert_eq!(case([middle, with(head("61"), ran("head"))]).attribution(), Status::StatementConfirmed);
-    let queued = responsible(native("queued"), DerivedStatementProof::QueuedRequest);
-    assert!(Case::default().add(with(head("61"), queued.clone())).is_err());
-    case([with(seen("70", Role::IntermediateBlocker, FIRST, Some(true)), queued)]);
     // Nobody saw whether the last known one waited too, so not even a proof of its own would end the chain.
     let last = seen("61", Role::LastKnownBlocker, FIRST, None);
     assert!(Case::default().add(with(last.clone(), ran("last"))).is_err());
     assert_eq!(case([with(last, supported("last"))]).attribution(), Status::CandidatesOnly);
     assert_eq!(case([with(head("61"), supported("s"))]).attribution(), Status::CandidatesOnly);
+}
+
+/// Whoever waits itself can only be responsible through something that it had, never through its place in a line. A new kind
+/// of proof has to say here which of them it is.
+#[test]
+fn whoever_waited_is_only_responsible_for_something_that_it_had() {
+    let shows_that_it_had_something = |proof: &DerivedStatementProof| match proof {
+        DerivedStatementProof::MeasuredWork => false,
+        DerivedStatementProof::RunningTask
+        | DerivedStatementProof::StatementReservation
+        | DerivedStatementProof::StatementTransaction { .. } => true,
+    };
+    for proof in [
+        DerivedStatementProof::MeasuredWork,
+        DerivedStatementProof::RunningTask,
+        DerivedStatementProof::StatementReservation,
+        OWN_TRANSACTION,
+    ] {
+        let is_proof = super::proves(&proof, Role::IntermediateBlocker);
+        assert!(!is_proof || shows_that_it_had_something(&proof), "{proof:?}");
+    }
+
+    let in_line = |at| {
+        let statement = DerivedStatement::new(sql("ALTER TABLE orders ADD COLUMN late INT"));
+        let statement = DerivedStatement { identity: Some(native("in line")), ..statement };
+        Statement::InLine { statement, relations: vec![look(at)] }
+    };
+    let middle = |known| with(seen("70", Role::IntermediateBlocker, FIRST, Some(true)), known);
+    assert_eq!(case([middle(in_line(FIRST))]).attribution(), Status::Unestablished);
+    assert_eq!(case([middle(in_line(FIRST)), head("61")]).attribution(), Status::ActorOnly);
+    // It has a meaning only for a session that waited, and only for the time at which it did.
+    assert!(Case::default().add(with(head("61"), in_line(FIRST))).is_err());
+    let stands = |at| {
+        let judged = case([middle(in_line(at))]).judge(ANYBODY);
+        judged.participants.entries[0].statements.iter().any(|known| matches!(known, Statement::InLine { .. }))
+    };
+    assert!(stands(FIRST) && !stands(LATER));
 }
 
 #[test]

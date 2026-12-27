@@ -406,7 +406,7 @@ fn waited_for(waiters: CountedWaiters) -> Message {
 pub fn statement(known: &Statement, of: &DerivedParticipant) -> Vec<Message> {
     let relations: Vec<&DerivedRelation> = match known {
         Statement::Suffered { .. } | Statement::Current { .. } | Statement::Previous { .. } => Vec::new(),
-        Statement::InRing { relations, .. } => relations.iter().collect(),
+        Statement::InRing { relations, .. } | Statement::InLine { relations, .. } => relations.iter().collect(),
         Statement::Supported { support, .. } => support.iter().flat_map(|reason| &reason.relations).collect(),
         Statement::Disputed { statement, .. } | Statement::Responsible { statement } => {
             statement.relations().iter().collect()
@@ -438,6 +438,7 @@ pub(super) fn why(known: &Statement, of: &DerivedParticipant) -> Vec<Message> {
             vec![answered(AnsweredStatementKind::InRingBatch)]
         }
         Statement::InRing { .. } => vec![answered(AnsweredStatementKind::InRing)],
+        Statement::InLine { .. } => vec![answered(AnsweredStatementKind::InLine)],
         Statement::Supported { support, .. } => std::iter::once(message!("view.case.statement.supported"))
             .chain(support.iter().map(|reason| support_message(&reason.why)))
             .collect(),
@@ -466,6 +467,7 @@ pub fn answered(kind: AnsweredStatementKind) -> Message {
         AnsweredStatementKind::SupportedBatch => message!("view.case.statement.supported_batch"),
         AnsweredStatementKind::Possible => message!("view.case.statement.possible"),
         AnsweredStatementKind::InRing => message!("view.case.statement.in_ring"),
+        AnsweredStatementKind::InLine => message!("view.case.statement.in_line"),
         AnsweredStatementKind::InRingBatch => message!("view.case.statement.in_ring_batch"),
         AnsweredStatementKind::Suffered => message!("view.case.statement.suffered"),
         AnsweredStatementKind::Current => message!("view.case.statement.current"),
@@ -532,7 +534,6 @@ fn support_message(support: &DerivedStatementSupport) -> Message {
 fn proof_message(proof: &DerivedStatementProof) -> Message {
     match proof {
         DerivedStatementProof::MeasuredWork => message!("view.case.proof.measured_work"),
-        DerivedStatementProof::QueuedRequest => message!("view.case.proof.queued_request"),
         DerivedStatementProof::RunningTask => message!("view.case.proof.running_task"),
         DerivedStatementProof::StatementReservation => message!("view.case.proof.statement_reservation"),
         DerivedStatementProof::StatementTransaction { basis: DerivedLockBasis::ServerListed } => {

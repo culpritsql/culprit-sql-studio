@@ -87,6 +87,7 @@ impl Case {
                     | Statement::Disputed { .. }
                     | Statement::Supported { .. }
                     | Statement::InRing { .. }
+                    | Statement::InLine { .. }
             )
         }) || !entry.narrowed.is_empty();
         let is_end = [Role::HeadBlocker, Role::LastKnownBlocker, Role::Holder].iter().any(|role| entry.is(*role));

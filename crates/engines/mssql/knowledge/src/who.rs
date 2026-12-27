@@ -61,7 +61,7 @@ pub const OUT_OF_MEMORY: Responsibility = Responsibility::OneOf {
 
 /// An event session recorded a failure. If the statement didn't get a lock, whoever held that lock is responsible.
 pub const RECORDED_EVENT: Responsibility = Responsibility::OneOf {
-    who: &or_had_the_lock::<3, 10>([
+    who: &or_had_the_lock::<3, 9>([
         Suspect::Part(DerivedPartKind::ServiceLimit, PartEvidence::EngineReported),
         Suspect::Session(Role::IntermediateBlocker),
         Suspect::Session(Role::Contributor),

@@ -265,6 +265,8 @@ struct Statement<'a> {
     proven_for: &'a [DerivedRelation],
     /// The rings in which it waited, such as a deadlock. Nobody in one is the only one to blame.
     in_rings: &'a [DerivedRelation],
+    /// When others stood in line behind it. It waited itself, so it isn't the one to blame.
+    in_lines: &'a [DerivedRelation],
     identity: &'a Option<DerivedStatementIdentity>,
     query_hash: &'a Option<String>,
     object: &'a Option<String>,
@@ -284,6 +286,9 @@ impl<'a> Statement<'a> {
             DerivedParticipantStatement::InRing { relations, .. } => {
                 Self { in_rings: relations, ..statement("in-ring") }
             }
+            DerivedParticipantStatement::InLine { relations, .. } => {
+                Self { in_lines: relations, ..statement("in-line") }
+            }
             DerivedParticipantStatement::Supported { support, .. } => Self { support, ..statement("supported") },
             DerivedParticipantStatement::Disputed { statement: known, .. } => {
                 Self { proof: Some(known.proof()), proven_for: known.relations(), ..statement("disputed") }
@@ -300,6 +305,7 @@ impl<'a> Statement<'a> {
             proof: None,
             proven_for: &[],
             in_rings: &[],
+            in_lines: &[],
             identity: &row.identity,
             query_hash: &row.query_hash,
             object: &row.object,

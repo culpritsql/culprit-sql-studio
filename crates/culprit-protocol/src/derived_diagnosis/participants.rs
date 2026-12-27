@@ -776,9 +776,11 @@ impl DerivedParticipants {
                     Known::Responsible { statement } | Known::Disputed { statement, .. } => {
                         self.counts_in(entry, statement.relations(), statement.proof().shown_for(), had_part)
                     }
-                    Known::Suffered { .. } | Known::Current { .. } | Known::Previous { .. } | Known::InRing { .. } => {
-                        false
-                    }
+                    Known::Suffered { .. }
+                    | Known::Current { .. }
+                    | Known::Previous { .. }
+                    | Known::InRing { .. }
+                    | Known::InLine { .. } => false,
                 })
             }),
             Status::Narrowed => self.entries.iter().any(|entry| {

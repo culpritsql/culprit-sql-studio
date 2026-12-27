@@ -390,6 +390,7 @@ fn headline(judged: &Case, status: Status, waits: &Waits) -> Option<Message> {
         ends.iter().filter(is_named).filter_map(|end| waits.at(end.when)?.longest_ms).max()
     };
     let mut said = vec![waited_for(who, is_part, waiting.or(overall), longest)];
+    said.extend(in_between(judged, first.when));
     let held = match counted {
         Some(counted) => counted.together.clone(),
         None => held_together(&named, first.when),
@@ -406,6 +407,25 @@ fn headline(judged: &Case, status: Status, waits: &Waits) -> Option<Message> {
         said.push(message!("view.case.headline.may_go_on"));
     }
     Some(Message::paragraph(said))
+}
+
+/// Whoever most of them waited behind, if that one waited itself. A change of a table does that to everybody who comes later:
+/// it isn't to blame, but without it they would have gone on.
+fn in_between(judged: &Case, when: &DerivedWhen) -> Option<Message> {
+    let case = &judged.participants;
+    let everybody: BTreeSet<_> =
+        case.edges.iter().filter(|edge| when.is_look_at(&edge.observed_at)).map(|edge| &edge.waiter).collect();
+    let is_in_between = |entry: &&DerivedParticipant| {
+        entry.roles.iter().any(|at| at.when.is_same(when) && at.roles.contains(&Role::IntermediateBlocker))
+    };
+    let behind = |entry| judged.edges_to(entry, when).map(|edge| &edge.waiter).collect::<BTreeSet<_>>().len();
+    let of_each = case.entries.iter().filter(is_in_between).map(|entry| (behind(entry), entry));
+    let (waited, entry) = of_each.rev().max_by_key(|(waited, _)| *waited)?;
+    let is_most = waited > 1 && waited * 2 > everybody.len();
+    let least = words::at_least(case.omitted_edges > 0 || case.omitted_entries > 0);
+    is_most.then(|| {
+        message!("view.case.headline.in_between", who = words::who(entry), least = least, n = waited, count = waited)
+    })
 }
 
 /// Two reads can find different sessions with a part of what ran short. The headline is about one of the moments, so

@@ -7,9 +7,8 @@ use culprit_model::{
 use culprit_protocol::derived_diagnosis::responsibility::{PartEvidence, Responsibility, StatementEvidence, Suspect};
 
 /// Whoever can hold a lock for which others wait.
-const HAD_THE_LOCK: [Suspect; 7] = [
+const HAD_THE_LOCK: [Suspect; 6] = [
     Suspect::Statement(StatementEvidence::StatementTransaction),
-    Suspect::Statement(StatementEvidence::QueuedRequest),
     Suspect::Session(Role::HeadBlocker),
     Suspect::Session(Role::LastKnownBlocker),
     Suspect::Session(Role::Holder),
@@ -39,7 +38,7 @@ pub const LOCK_TIME: Responsibility =
 
 /// A statement needed a large part of the recorded time. It did that work itself, or it waited for somebody else's lock.
 pub const HEAVY_STATEMENT: Responsibility = Responsibility::OneOf {
-    who: &or_had_the_lock::<1, 8>([Suspect::Statement(StatementEvidence::MeasuredWork)]),
+    who: &or_had_the_lock::<1, 7>([Suspect::Statement(StatementEvidence::MeasuredWork)]),
     unknown: || message!("view.case.who.heavy_statement"),
 };
 
@@ -119,7 +118,7 @@ pub const SAMPLED_STATEMENT: Responsibility = Responsibility::OneOf {
 
 /// A statement failed. If its error says that it didn't get a lock, whoever held the lock is responsible.
 pub const FAILED_STATEMENT: Responsibility = Responsibility::OneOf {
-    who: &or_had_the_lock::<3, 10>([
+    who: &or_had_the_lock::<3, 9>([
         Suspect::Statement(StatementEvidence::MeasuredWork),
         Suspect::Part(DerivedPartKind::ServiceLimit, PartEvidence::EngineReported),
         Suspect::Session(Role::Contributor),

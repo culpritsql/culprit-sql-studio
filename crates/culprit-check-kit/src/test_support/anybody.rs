@@ -6,7 +6,6 @@ use culprit_protocol::derived_diagnosis::responsibility::{PartEvidence, Responsi
 pub const ANYBODY: Responsibility = Responsibility::OneOf {
     who: &[
         Suspect::Statement(StatementEvidence::MeasuredWork),
-        Suspect::Statement(StatementEvidence::QueuedRequest),
         Suspect::Statement(StatementEvidence::RunningTask),
         Suspect::Statement(StatementEvidence::StatementReservation),
         Suspect::Statement(StatementEvidence::StatementTransaction),

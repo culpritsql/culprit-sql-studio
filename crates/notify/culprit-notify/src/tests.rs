@@ -1310,7 +1310,7 @@ fn statement(kind: Kind, sql: &str) -> CaseStatement {
         Kind::Supported | Kind::SupportedBatch => DerivedAttributionStatus::CandidatesOnly,
         Kind::Possible => DerivedAttributionStatus::Narrowed,
         Kind::InRing | Kind::InRingBatch => DerivedAttributionStatus::Ring,
-        Kind::Suffered | Kind::Current | Kind::Previous => DerivedAttributionStatus::Unestablished,
+        Kind::InLine | Kind::Suffered | Kind::Current | Kind::Previous => DerivedAttributionStatus::Unestablished,
     };
     CaseStatement { sql: sql.into(), kind, status }
 }
@@ -1347,6 +1347,10 @@ fn an_alert_calls_a_statement_responsible_only_if_its_case_has_proven_it() {
         (
             Kind::InRingBatch,
             "This batch and at least one more waited for each other, so none could go on. Which of its statements waited isn't known",
+        ),
+        (
+            Kind::InLine,
+            "The others stood in line behind this statement, which waited itself. That doesn't make it responsible",
         ),
         (Kind::Suffered, "This statement waited or failed"),
         (Kind::Current, "A session that took part was running this statement"),

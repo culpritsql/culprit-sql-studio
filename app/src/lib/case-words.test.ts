@@ -62,6 +62,15 @@ test("a statement whose own work was measured is responsible for this work and n
   expect(proven("running-task")).toStartWith("This statement is responsible. ");
 });
 
+test("a statement that stood in line made the others wait and isn't responsible", () => {
+  const session = participant();
+  const known = session.statements[0]!;
+  if (known.kind !== "suffered") throw new Error("Expected the statement that waited");
+  const relations = [{ when: { kind: "look" as const, at: "2026-11-22T10:00:00Z" }, request: null, transaction: null, held: null }];
+  const words = statementWords({ kind: "in-line", statement: known.statement, relations }, session);
+  expect(words).toStartWith("This statement waited itself, and the others stood in line behind it. That doesn't make it responsible.");
+});
+
 test("a share of all rows with a usable number says how many have none", () => {
   const known: RecordedShare = {
     measure: { kind: "elapsed" }, own: 600, own_extent: "exact", of: "recorded-statements", whole: 800, whole_extent: "exact",

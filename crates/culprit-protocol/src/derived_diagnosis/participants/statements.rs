@@ -47,6 +47,13 @@ pub enum DerivedParticipantStatement {
         /// The rings. It counts for nothing else.
         relations: Vec<DerivedRelation>,
     },
+    /// Its own request waited, and others stood in line behind that request. It made them wait, and it isn't to blame: that
+    /// is whoever stood in front of it.
+    InLine {
+        statement: DerivedStatement,
+        /// When they stood there. It counts for nothing else.
+        relations: Vec<DerivedRelation>,
+    },
     /// It may be responsible, for the reasons given. None of them is a proof.
     Supported {
         statement: DerivedStatement,
@@ -80,6 +87,7 @@ impl DerivedParticipantStatement {
             | Self::Current { statement }
             | Self::Previous { statement }
             | Self::InRing { statement, .. }
+            | Self::InLine { statement, .. }
             | Self::Supported { statement, .. } => statement,
             Self::Disputed { statement, .. } | Self::Responsible { statement } => &statement.statement,
         }
@@ -89,7 +97,7 @@ impl DerivedParticipantStatement {
     pub fn relations(&self) -> impl Iterator<Item = &DerivedRelation> {
         let (reasons, proven): (&[DerivedReason], &[DerivedRelation]) = match self {
             Self::Suffered { .. } | Self::Current { .. } | Self::Previous { .. } => (&[], &[]),
-            Self::InRing { relations, .. } => (&[], relations),
+            Self::InRing { relations, .. } | Self::InLine { relations, .. } => (&[], relations),
             Self::Supported { support, .. } => (support, &[]),
             Self::Disputed { statement, .. } | Self::Responsible { statement } => (&[], &statement.relations),
         };
@@ -99,7 +107,7 @@ impl DerivedParticipantStatement {
     pub(super) fn relations_mut(&mut self) -> impl Iterator<Item = &mut DerivedRelation> {
         let (reasons, proven): (&mut [DerivedReason], &mut [DerivedRelation]) = match self {
             Self::Suffered { .. } | Self::Current { .. } | Self::Previous { .. } => (&mut [], &mut []),
-            Self::InRing { relations, .. } => (&mut [], relations),
+            Self::InRing { relations, .. } | Self::InLine { relations, .. } => (&mut [], relations),
             Self::Supported { support, .. } => (support, &mut []),
             Self::Disputed { statement, .. } | Self::Responsible { statement } => (&mut [], &mut statement.relations),
         };
@@ -111,7 +119,7 @@ impl DerivedParticipantStatement {
             Self::Suffered { statement } | Self::Current { statement } | Self::Previous { statement } => {
                 statement.redact(grammar);
             }
-            Self::InRing { statement, relations } => {
+            Self::InRing { statement, relations } | Self::InLine { statement, relations } => {
                 statement.redact(grammar);
                 relations.iter_mut().for_each(DerivedRelation::redact);
             }
@@ -161,6 +169,7 @@ impl DerivedParticipantStatement {
             | Self::Current { statement }
             | Self::Previous { statement }
             | Self::InRing { statement, .. }
+            | Self::InLine { statement, .. }
             | Self::Supported { statement, .. } => statement,
             Self::Disputed { statement, .. } | Self::Responsible { statement } => &mut statement.statement,
         }
@@ -188,7 +197,9 @@ impl DerivedParticipantStatement {
             Self::Suffered { statement } | Self::Current { statement } | Self::Previous { statement } => {
                 statement.is_valid()
             }
-            Self::InRing { statement, relations } => statement.is_valid() && are_named(relations),
+            Self::InRing { statement, relations } | Self::InLine { statement, relations } => {
+                statement.is_valid() && are_named(relations)
+            }
             Self::Supported { statement, support } => {
                 statement.is_valid()
                     && !support.is_empty()
@@ -584,8 +595,6 @@ impl DerivedStatementSupport {
 pub enum DerivedStatementProof {
     /// The server measured this statement's own work.
     MeasuredWork,
-    /// Its own request stood in the queue ahead of the others.
-    QueuedRequest,
     /// The task that the server names as the holder was running it.
     RunningTask,
     /// The memory or the workers were reserved for it.
@@ -597,7 +606,7 @@ pub enum DerivedStatementProof {
 impl DerivedStatementProof {
     fn redact(&mut self) {
         match self {
-            Self::MeasuredWork | Self::QueuedRequest | Self::RunningTask | Self::StatementReservation => {}
+            Self::MeasuredWork | Self::RunningTask | Self::StatementReservation => {}
             Self::StatementTransaction { basis } => public(basis),
         }
     }

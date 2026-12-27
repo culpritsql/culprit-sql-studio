@@ -11,7 +11,7 @@ use culprit_model::{
 use culprit_protocol::{
     TelemetryStream,
     derived_diagnosis::participants::{
-        DerivedParticipantStatement as Statement, DerivedStatementProof, DerivedWaitBlocker,
+        DerivedParticipant, DerivedParticipantStatement as Statement, DerivedWaitBlocker,
     },
 };
 
@@ -51,8 +51,8 @@ async fn canonical_pending_gate_and_granted_holder_have_distinct_roles_sql_calle
         assert_eq!(fixture.recovery_object_reads(), opened);
     }
 }
-/// Session 43 stands in line and is proven by its own request. Session 44 holds the lock, and nothing says which of its
-/// statements took it.
+/// Session 43 stands in line with its own request, so it made the others wait and isn't responsible. Session 44 holds the
+/// lock, and nothing says which of its statements took it.
 fn gate_and_holder(explanation: &explanations::Explanation, gate_has_text: bool) {
     let judged = judged(explanation);
     let taken = &judged.explanation.participants;
@@ -66,17 +66,63 @@ fn gate_and_holder(explanation: &explanations::Explanation, gate_has_text: bool)
     );
     assert!(gate.client.is_some() && holder.client.is_some());
     assert!(gate.is(Role::IntermediateBlocker));
-    let responsible = |known: &Statement| match known {
-        Statement::Responsible { statement } => Some(statement.clone()),
-        _ => None,
+    let [Statement::InLine { statement, relations }] = gate.statements.as_slice() else {
+        panic!("{:?}", gate.statements)
     };
-    let proven = gate.statements.iter().find_map(responsible).expect("the server said which statement stands in line");
-    assert_eq!(proven.statement().sql.is_available(), gate_has_text);
-    assert_eq!(proven.proof(), &DerivedStatementProof::QueuedRequest);
-    assert_eq!(proven.evidence().len(), 2, "its own row and the row of the one that waited behind it");
+    assert_eq!((statement.sql.is_available(), relations.len()), (gate_has_text, 1));
+    assert_eq!(judged.verdict.status, DerivedAttributionStatus::ActorOnly);
+    let headline = judged.verdict.headline.as_ref().unwrap().render();
+    assert!(headline.starts_with("Session 44 kept "), "whoever has the lock comes first: {headline}");
     let held = taken.edges.iter().find(|edge| edge.waiter == gate.id() && edge.held_mode.is_some()).unwrap();
     assert_eq!(held.blocker, DerivedWaitBlocker::Participant { id: holder.id().into() });
     assert_eq!(held.evidence, [holder.sightings[0].evidence.clone()], "its own row stands with itself");
+}
+
+/// Whoever waited can only be responsible for something else that it had. An engine that is new here has to say whether its
+/// server lists who stands behind whose request.
+#[tokio::test]
+async fn nobody_who_only_stood_in_line_is_responsible_on_any_engine() {
+    use crate::capture_fixtures::mssql_metadata_queue::{MssqlMetadataQueueCase, mssql_metadata_queue_evidence};
+    use culprit_portable_roster::engine_ids::{CLICKHOUSE, MSSQL, MYSQL, POSTGRES, SQLITE, YUGABYTE};
+    let postgres = [MetadataQueueCase::Observed, MetadataQueueCase::MissingSql, MetadataQueueCase::IdleHolder];
+    let mssql = [
+        MssqlMetadataQueueCase::Observed,
+        MssqlMetadataQueueCase::RunningHolder,
+        MssqlMetadataQueueCase::MissingSql,
+        MssqlMetadataQueueCase::NoLabel,
+        MssqlMetadataQueueCase::CoexistingOwnerPoint,
+    ];
+    for engine in culprit_portable_roster::builtin_roster().engines() {
+        let queues: Vec<_> = match engine.id() {
+            id if id == POSTGRES => {
+                postgres.map(crate::capture_fixtures::metadata_queue::metadata_queue_evidence).into()
+            }
+            id if id == MSSQL => mssql.map(mssql_metadata_queue_evidence).into(),
+            // These servers name whoever is in front of a request, or list the locks alone.
+            id if [MYSQL, YUGABYTE, CLICKHOUSE, SQLITE].contains(&id) => Vec::new(),
+            id => panic!("does {id} say who stands behind whose request?"),
+        };
+        for (source, records) in queues {
+            let fixture = Fixture::new(source, records).await;
+            let capture = fixture.read_families(&[EvidenceFamily::ActivityObservations]).await;
+            let original = capture.verified_original().unwrap();
+            let explanation = explanations::blocking_in(&original, crate::fixture_admission::fixture_roster()).unwrap();
+            let judged = judged(&explanation);
+            let taken = &judged.explanation.participants;
+            let stood_in_line = |one: &&DerivedParticipant| {
+                one.statements.iter().any(|known| matches!(known, Statement::InLine { .. }))
+            };
+            let in_line: Vec<_> = taken.entries.iter().filter(stood_in_line).filter_map(Ran::session_id).collect();
+            assert_eq!(in_line, ["43"], "{}", engine.id());
+            let waited = taken.entries.iter().filter(|one| one.sightings.iter().any(|seen| seen.waited == Some(true)));
+            for one in waited {
+                assert!(!one.is_responsible() && !one.is_supported(), "{}: {one:?}", engine.id());
+            }
+            let action = explanation.action.as_ref().unwrap().render();
+            assert!(action.contains("Session 44 can end its transaction"), "{}: {action}", engine.id());
+            assert!(action.contains("Or cancel the request of session 43"), "{}: {action}", engine.id());
+        }
+    }
 }
 
 #[tokio::test]
