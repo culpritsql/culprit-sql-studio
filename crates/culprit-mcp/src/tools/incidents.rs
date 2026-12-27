@@ -2,6 +2,7 @@
 
 use super::warehouse::{arguments, check};
 use super::*;
+use culprit_evidence::reader_contract::IncidentTime;
 use culprit_model::error::Error;
 use culprit_model::{error_detail::DeliveryProblem, time::ObservationBounds};
 use culprit_protocol::PublishedResourceSelector;
@@ -46,10 +47,8 @@ impl CulpritMcp {
         let delegation = self.warehouse_delegation(INCIDENT_TOOL)?;
         let cancellation = cancellation.ok_or_else(|| DeliveryProblem::InvalidContract.error())?;
         check(&cancellation)?;
-        let report = delegation
-            .reader()?
-            .incident(&args.resource, culprit_workspace::IncidentTime::Around(&args.around), &cancellation)
-            .await?;
+        let report =
+            delegation.reader()?.incident(&args.resource, IncidentTime::Around(&args.around), &cancellation).await?;
         check(&cancellation)?;
         delegation.check()?;
         if report.database != args.resource.database {
