@@ -33,6 +33,11 @@ pub enum MssqlDiagnosticFocus<Row> {
     PageTaskHolders {
         focus: Box<PageTaskHolderFocus<Row>>,
     },
+    /// The original participants. This question cannot say whether the wait continues.
+    BlockingStatements {
+        focus: Box<ActivityRequestFocus<Row>>,
+        chain: AskedChain,
+    },
     RequestMemory {
         focus: Box<ActivityRequestFocus<Row>>,
         /// The others who have or await query memory. `None` if the texts of all of them are known.
@@ -64,6 +69,7 @@ impl<Row> MssqlDiagnosticFocus<Row> {
             Self::PageWait { .. }
             | Self::PageWaitWriters { .. }
             | Self::PageTaskHolders { .. }
+            | Self::BlockingStatements { .. }
             | Self::RequestMemory { .. }
             | Self::CompilationAdmission { .. } => None,
         }
@@ -116,6 +122,9 @@ impl<N: RequestSession, L: ActivityLock> MssqlDiagnosticFocus<RequestPoint<N, L>
 impl<Row: Clone> From<FocusedSelection<'_, Row>> for MssqlDiagnosticFocus<Row> {
     fn from(selection: FocusedSelection<'_, Row>) -> Self {
         match selection {
+            FocusedSelection::BlockingStatements { focus, chain } => {
+                Self::BlockingStatements { focus: Box::new(focus.clone()), chain: chain.clone() }
+            }
             FocusedSelection::RequestMemory { focus, others } => {
                 Self::RequestMemory { focus: Box::new(focus.clone()), others: others.cloned() }
             }

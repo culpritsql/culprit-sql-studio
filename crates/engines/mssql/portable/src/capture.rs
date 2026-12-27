@@ -30,6 +30,7 @@ pub enum MssqlDataset {
     CacheEntryMemory,
     Tuning,
     StatementGrants,
+    BlockingStatements,
     CurrentRequestMemory,
     PageWaitTargets,
     PageWaitWriters,
@@ -66,6 +67,7 @@ impl LabelledSection {
 #[engine_owners(api = culprit_model)]
 #[ts(export)]
 pub enum MssqlFocusedRecipeKind {
+    BlockingStatements,
     PageWait,
     PageWaitWriters,
     PageTaskHolders,

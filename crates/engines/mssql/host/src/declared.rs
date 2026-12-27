@@ -36,6 +36,7 @@ impl MssqlBinding {
         match read.reader() {
             Reader::AgentJobs => self.frozen_source::<AgentJobsRequest>(read, request, approval),
             Reader::BackupHistory => self.frozen_source::<BackupHistoryRequest>(read, request, approval),
+            Reader::BlockingStatements => self.held_source::<culprit_mssql::activity::reads::held::telemetry::blocking_statements::StatementRequest>(read, request, approval),
             Reader::Blocking => self.held_source::<BlockingRequest>(read, request, approval),
             Reader::CacheEntryMemory => self.frozen_source::<CacheEntryMemoryFocus>(read, request, approval),
             Reader::Census => self.held_source::<Census>(read, request, approval),

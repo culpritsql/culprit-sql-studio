@@ -24,7 +24,7 @@ use culprit_protocol::{
         ActivityFocusSource, ActivityFrameEvidence, ActivityFrameSource, ActivityLock, ActivityRequestFocus,
         NativeSessionDetails, RequestPoint,
     },
-    diagnostic_revision::{FocusResult, NativeAnswer},
+    diagnostic_revision::{FocusResult, NativeAnswer, NewAnswer},
     own_focus::{AnswerOf, AnswerRead, LaterRow, ReadsAnswer},
 };
 use serde::Serialize;
@@ -43,6 +43,17 @@ where
         read: &Read<'a, Source>,
     ) -> Result<AnswerOf<'a, RequestIn<Source::Row>, MssqlDiagnosticReport>> {
         Ok(match scope {
+            MssqlFact::BlockingStatementsScope { result } => {
+                if !read.rows.is_empty() || !read.poll.is_some_and(|poll| result.matches_poll(poll)) {
+                    return Err(locate_error!(invalid()));
+                }
+                let chain = result.read(read.capture);
+                let found = match result.issue() {
+                    Some(issue) => FocusResult::partial(None, issue),
+                    None => FocusResult::awaiting_context(NewAnswer::of(&chain)),
+                };
+                AnswerOf { found, texts: None }
+            }
             MssqlFact::FocusedPageWaitScope { result } => {
                 AnswerOf { found: page(scope, result, read)?, texts: result.read(read.capture) }
             }

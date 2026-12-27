@@ -11,6 +11,7 @@ use culprit_mssql::read_sources::STATE_RECORD_ENVELOPE_BYTES;
 mod agent;
 mod backup_history;
 mod blocking;
+mod blocking_statements;
 mod cache;
 mod cache_entry;
 mod capture_binding;

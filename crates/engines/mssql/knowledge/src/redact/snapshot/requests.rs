@@ -103,6 +103,7 @@ where
             Self::Cleanup(_) => FactShareDisposition::Keep,
             // They left the report before (`snapshot_disposition`).
             Self::SourceQuestion(_)
+            | Self::BlockingStatementsScope { .. }
             | Self::FocusedRequestMemoryScope { .. }
             | Self::ReadableSecondaryRecoveryScope
             | Self::MssqlDatabaseFile(_)

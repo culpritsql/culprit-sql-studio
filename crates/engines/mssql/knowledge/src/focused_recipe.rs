@@ -69,6 +69,11 @@ pub const fn rules(kind: MssqlFocusedRecipeKind) -> FocusedRules {
             recipe: RecipeRules { cost_receipt: true, shared_execution: false, whole_poll: None },
             missing_right: Some(|| message!("view.page_holders.missing_right")),
         },
+        MssqlFocusedRecipeKind::BlockingStatements => FocusedRules {
+            dataset: MssqlDataset::BlockingStatements,
+            recipe: RecipeRules { cost_receipt: true, shared_execution: false, whole_poll: Some(WholePoll::Latest) },
+            missing_right: None,
+        },
         MssqlFocusedRecipeKind::RequestMemory => FocusedRules {
             dataset: MssqlDataset::CurrentRequestMemory,
             recipe: RecipeRules { cost_receipt: true, shared_execution: false, whole_poll: Some(WholePoll::Latest) },

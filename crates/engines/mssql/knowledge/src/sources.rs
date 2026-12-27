@@ -363,6 +363,7 @@ pub const SCAN_SOURCES: ScanSources = ScanSources {
     archive: &ARCHIVE.names::<{ ARCHIVE.count() }>(),
     others: &[
         crate::activity::blocking::SOURCE,
+        crate::activity::blocking::statements::SOURCE,
         crate::plan_capture::cache::CACHED_RUNTIME_READ_SOURCE,
         crate::replication::MSSQL_REPLICATION_STATE_SOURCE,
         crate::replication::hyperscale::MSSQL_HYPERSCALE_REPLICAS_SOURCE,

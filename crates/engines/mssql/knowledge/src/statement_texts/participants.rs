@@ -46,6 +46,14 @@ fn verified_detail(first: &StatementText, detail: StatementText) -> StatementTex
     StatementText { text: Err(reason), module: None, code: first.code.clone() }
 }
 
+/// A single request for exactly what the original wait named. No catalog names or module retries.
+pub(crate) async fn client_texts<R: SqlServerSession>(reader: &mut R, wanted: &[WantedText]) -> Result<StatementTexts> {
+    let asked = distinct(wanted);
+    let mut remaining = 1;
+    let read = ask(reader, &asked, &client_query(), &mut remaining).await?;
+    Ok(restore_order(wanted, &asked, read))
+}
+
 pub(crate) async fn participant_texts<R: SqlServerSession>(
     reader: &mut R,
     wanted: &[WantedText],

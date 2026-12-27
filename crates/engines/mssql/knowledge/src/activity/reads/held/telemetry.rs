@@ -1,4 +1,5 @@
 //! A frozen slice of activity and its final proof share one held reader.
+pub mod blocking_statements;
 pub mod pages;
 pub mod participants;
 pub mod recovery;

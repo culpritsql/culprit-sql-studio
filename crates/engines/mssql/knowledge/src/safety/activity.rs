@@ -63,6 +63,14 @@ pub(crate) fn blocking(admission: Admission) -> Vec<String> {
     statements
 }
 
+pub(crate) fn blocking_statements() -> Vec<String> {
+    vec![
+        crate::resources::reads::sql::DATABASE.latest(),
+        crate::resources::instance::pressure::instance_pressure_sql(),
+        statement_texts::client_query(),
+    ]
+}
+
 pub(crate) fn current_work() -> Vec<String> {
     vec![
         held::current_request_work::point_sql(),

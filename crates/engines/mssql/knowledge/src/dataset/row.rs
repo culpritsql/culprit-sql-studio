@@ -62,7 +62,10 @@ pub(super) fn row(dataset: MssqlDataset) -> Row {
             incident: None,
             scan: ScanUse::EvidenceOnly(EvidenceUse::Report),
         },
-        MssqlDataset::CacheEntryMemory | MssqlDataset::PageWaitWriters | MssqlDataset::PageTaskHolders => Row {
+        MssqlDataset::BlockingStatements
+        | MssqlDataset::CacheEntryMemory
+        | MssqlDataset::PageWaitWriters
+        | MssqlDataset::PageTaskHolders => Row {
             streams: SAMPLES,
             plain_subject: PlainSubject::Nobody,
             plain_capture: false,

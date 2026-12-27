@@ -31,6 +31,7 @@ pub use takers::ChainEnd;
 pub use crate::activity::blocking::SOURCE;
 use crate::activity::blocking::{BlockingLookup, BlockingRead};
 use culprit_protocol::request_work::FocusedRequestOutcome;
+pub(super) use recall::LARGEST_TEXT;
 
 impl<R: SqlServerSession> ActivityReader<R> {
     pub async fn capture_focused_blocking_with_profile(

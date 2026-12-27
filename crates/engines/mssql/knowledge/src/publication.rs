@@ -116,6 +116,10 @@ pub(crate) enum PublishedSnapshot<'a, D> {
         snapshot: &'a StateSnapshotDescription<D>,
         focus_key: String,
     },
+    BlockingStatementsContext {
+        snapshot: &'a StateSnapshotDescription<D>,
+        focus_key: String,
+    },
     FocusedRequestMemoryContext {
         snapshot: &'a StateSnapshotDescription<D>,
         focus_key: String,

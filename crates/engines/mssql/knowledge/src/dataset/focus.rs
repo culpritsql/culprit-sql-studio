@@ -12,6 +12,10 @@ use culprit_protocol::{
 };
 
 pub enum FocusedSelection<'a, Row> {
+    BlockingStatements {
+        focus: &'a ActivityRequestFocus<Row>,
+        chain: &'a AskedChain,
+    },
     RequestMemory {
         focus: &'a ActivityRequestFocus<Row>,
         others: Option<&'a AskedChain>,
@@ -35,6 +39,9 @@ impl<'a, Row> FocusedSelection<'a, Row> {
         partition: Option<&'a SourcePartition>,
     ) -> Option<Self> {
         match (dataset, focus, partition) {
+            (MssqlDataset::BlockingStatements, SnapshotSelectionFocus::RequestAmongOthers { focus, others }, None) => {
+                Some(Self::BlockingStatements { focus, chain: others })
+            }
             (MssqlDataset::CurrentRequestMemory, SnapshotSelectionFocus::Request(focus), None) => {
                 Some(Self::RequestMemory { focus, others: None })
             }
@@ -60,6 +67,7 @@ impl<'a, Row> FocusedSelection<'a, Row> {
 
     pub fn recipe(&self) -> MssqlFocusedRecipeKind {
         match self {
+            Self::BlockingStatements { .. } => MssqlFocusedRecipeKind::BlockingStatements,
             Self::RequestMemory { .. } => MssqlFocusedRecipeKind::RequestMemory,
             Self::CompilationAdmission { .. } => MssqlFocusedRecipeKind::CompilationAdmission,
             Self::PageWait { .. } => MssqlFocusedRecipeKind::PageWait,
@@ -70,6 +78,10 @@ impl<'a, Row> FocusedSelection<'a, Row> {
 impl<N: RequestSession, L: ActivityLock> FocusedSelection<'_, RequestPoint<N, L>> {
     pub fn validate(&self, subject: &CollectionSubject) -> Result<()> {
         let valid = match *self {
+            Self::BlockingStatements { focus, chain } => {
+                subject.require_database()?;
+                crate::activity::blocking::accepts(focus, chain)
+            }
             Self::RequestMemory { focus, others } => {
                 subject.require_database()?;
                 focus.is_request_memory_focus() && others.is_none_or(|others| focus.accepts_chain(others))

@@ -39,6 +39,9 @@ impl BlockingLookup {
             focus.database_writable,
             &focus.partition,
         )?;
+        if !focus.accepts_chain(chain) {
+            return Err(culprit_protocol::CollectionStop::InvalidPage.error());
+        }
         let owners = focus
             .original
             .wait
@@ -48,7 +51,7 @@ impl BlockingLookup {
         let own = std::iter::once(ChainMember::of(&focus.original));
         let asked = own.chain(chain.members.iter().cloned()).collect::<Vec<_>>();
         Ok(Self {
-            recorded: asked.iter().filter_map(RecordedWork::of).collect(),
+            recorded: asked.iter().filter_map(|member| RecordedWork::in_chain(member, chain)).collect(),
             ends: ChainEnd::all_in(&asked),
             locks: asked.iter().filter_map(WantedName::of).collect(),
             origin: focus.request_origin().into_owned(),

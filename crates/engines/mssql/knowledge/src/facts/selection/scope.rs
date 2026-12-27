@@ -31,6 +31,12 @@ impl<N: RequestSession, L: ActivityLock, Source, Row> MssqlFact<RequestPoint<N, 
                 )
         };
         match self {
+            Self::BlockingStatementsScope { result } => {
+                target.database().is_some()
+                    && qualified()
+                    && result.focus.matches_target_partition(source)
+                    && self.snapshot_scope_covers_request(snapshot)
+            }
             Self::FocusedRequestMemoryScope { result } => {
                 target.database().is_some()
                     && qualified()
@@ -74,6 +80,17 @@ impl<N: RequestSession, L: ActivityLock, Source, Row> MssqlFact<RequestPoint<N, 
         }
         match (self, focus) {
             (
+                Self::BlockingStatementsScope { result },
+                SnapshotSelectionFocus::RequestAmongOthers { focus: original, others },
+            ) => {
+                partition.is_none()
+                    && *subject == CollectionSubject::Database
+                    && &result.focus == original.as_ref()
+                    && crate::activity::blocking::accepts(original, others)
+                    && original.is_answered_by(others, &result.statements)
+                    && original.matches_target_partition(source)
+            }
+            (
                 Self::FocusedRequestMemoryScope { result },
                 SnapshotSelectionFocus::Request(original)
                 | SnapshotSelectionFocus::RequestAmongOthers { focus: original, .. },
@@ -108,6 +125,7 @@ impl<N: RequestSession, L: ActivityLock, Source, Row> MssqlFact<RequestPoint<N, 
         match self {
             Self::FocusedPageWaitScope { result } => result.read(capture),
             Self::FocusedCompilationAdmissionScope { result } => result.read(capture),
+            Self::BlockingStatementsScope { result } => Some(result.read(capture)),
             Self::FocusedRequestMemoryScope { result } => result.read(capture),
             _ => None,
         }

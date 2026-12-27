@@ -354,17 +354,21 @@ impl<R: SqlServerSession> ActivityReader<R> {
         let details = sql::chosen_sessions(self.options.identity, self.request_fields());
         self.observe_sessions(None, &details, None).await
     }
+    async fn admit_blocking(&mut self, scope: &blocking::BlockingScope) -> Result<()> {
+        match scope {
+            blocking::BlockingScope::AzureDatabase => admit_resources(&mut self.io).await,
+            blocking::BlockingScope::Instance => admit_instance_resources(&mut self.io).await,
+        }
+        .map_err(ReadError::into_error)
+    }
+
     async fn observe_blocking_baseline(
         &mut self,
         focus: &crate::activity::blocking::BlockingLookup,
         owner: &crate::local_source::Context,
     ) -> Result<ActivityBaseline> {
         let scope = blocking::BlockingScope::resolve(owner, focus)?;
-        match scope {
-            blocking::BlockingScope::AzureDatabase => admit_resources(&mut self.io).await,
-            blocking::BlockingScope::Instance => admit_instance_resources(&mut self.io).await,
-        }
-        .map_err(ReadError::into_error)?;
+        self.admit_blocking(&scope).await?;
         if !focus.waits_for_lock {
             return Ok(ActivityBaseline::of_nobody(owner));
         }

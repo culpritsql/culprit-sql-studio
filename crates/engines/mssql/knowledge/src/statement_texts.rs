@@ -17,7 +17,7 @@ use culprit_protocol::activity::{CodeIdentity, MissingReason};
 use std::collections::BTreeMap;
 
 mod participants;
-pub(crate) use participants::{client_query, participant_texts};
+pub(crate) use participants::{client_query, client_texts, participant_texts};
 
 #[cfg(test)]
 mod tests;
@@ -49,6 +49,10 @@ enum Source {
 }
 
 impl WantedText {
+    pub(crate) fn limit_bytes(&mut self, maximum: u32) {
+        self.largest = self.largest.min(maximum);
+    }
+
     pub fn statement(statement: &NativeIdentity, largest: u32) -> Option<Self> {
         let locator = decode_statement_identity(statement)?;
         let source = Source::Handle(locator.handle.for_the_server()?.to_owned());

@@ -41,6 +41,7 @@ where
             Self::PageWait { .. } => MssqlFocusedRecipeKind::PageWait,
             Self::PageWaitWriters { .. } => MssqlFocusedRecipeKind::PageWaitWriters,
             Self::PageTaskHolders { .. } => MssqlFocusedRecipeKind::PageTaskHolders,
+            Self::BlockingStatements { .. } => MssqlFocusedRecipeKind::BlockingStatements,
             Self::RequestMemory { .. } => MssqlFocusedRecipeKind::RequestMemory,
             Self::CompilationAdmission { .. } => MssqlFocusedRecipeKind::CompilationAdmission,
             Self::PageWaitTasks { .. } => MssqlFocusedRecipeKind::PageWaitTasks,
@@ -57,6 +58,7 @@ where
             }
             Self::PageWaitWriters { focus } => focus.is_valid(),
             Self::PageTaskHolders { focus } => focus.is_valid(),
+            Self::BlockingStatements { focus, chain } => crate::activity::blocking::accepts(focus, chain),
             Self::RequestMemory { focus, others } => {
                 focus.is_request_memory_focus() && others.as_ref().is_none_or(|others| focus.accepts_chain(others))
             }
@@ -80,7 +82,8 @@ where
             Self::PageWait { focus, .. } => &focus.participant,
             Self::PageWaitWriters { focus } => &focus.waiter.participant,
             Self::PageTaskHolders { focus } => &focus.participant,
-            Self::RequestMemory { focus, .. }
+            Self::BlockingStatements { focus, .. }
+            | Self::RequestMemory { focus, .. }
             | Self::CompilationAdmission { focus, .. }
             | Self::PageWaitTasks { focus, .. } => focus,
         }
@@ -91,7 +94,8 @@ where
             Self::PageWait { focus, .. } => &mut focus.participant,
             Self::PageWaitWriters { focus } => &mut focus.waiter.participant,
             Self::PageTaskHolders { focus } => &mut focus.participant,
-            Self::RequestMemory { focus, .. }
+            Self::BlockingStatements { focus, .. }
+            | Self::RequestMemory { focus, .. }
             | Self::CompilationAdmission { focus, .. }
             | Self::PageWaitTasks { focus, .. } => focus,
         }
@@ -111,7 +115,9 @@ where
 
     /// Only a question of the whole poll has room for what the others ran.
     fn ask_about(&mut self, others: AskedChain) {
-        if let Self::PageWait { waiters: named, .. }
+        if let Self::BlockingStatements { chain, .. } = self {
+            *chain = others;
+        } else if let Self::PageWait { waiters: named, .. }
         | Self::CompilationAdmission { waiters: named, .. }
         | Self::RequestMemory { others: named, .. } = self
         {
@@ -128,6 +134,9 @@ where
     }
 
     fn next(incident: &impl AskingIncident<Self::Request, Self::Signal, Self::Answer>) -> Vec<MssqlFocusedRecipeKind> {
+        if incident.is_lock_wait() {
+            return vec![MssqlFocusedRecipeKind::BlockingStatements];
+        }
         if incident.is_slow_request() {
             return vec![BEFORE_CURRENT_WORK];
         }
@@ -140,6 +149,23 @@ where
         seen: &Self::Request,
         poll: Option<&ActivityFrameEvidence<'_, Self::Request, Source>>,
     ) -> Result<FocusPlan<Self>> {
+        if incident.is_lock_wait() {
+            let focus = match request {
+                Ok(focus) => focus,
+                Err(part) => return Ok(part.into()),
+            };
+            let Some(frame) = poll else { return Ok(FocusPlan::NotRequired) };
+            let observed = frame
+                .established_row(&seen.key)
+                .is_some_and(|(_, parent)| focus.matches_original_capture(parent, frame.context()));
+            if !observed || !incident.has_seen(&focus) || !crate::activity::blocking::accepts_focus(&focus) {
+                return Ok(FocusPlan::Unavailable(DiagnosticAnalysisIssue::EvidenceUnavailable));
+            }
+            return Ok(FocusPlan::Ready(Box::new(Self::BlockingStatements {
+                focus: Box::new(focus),
+                chain: AskedChain::none(),
+            })));
+        }
         if incident.is_slow_request() {
             return poll.map_or(Ok(FocusPlan::NotRequired), |poll| about_tasks(request, seen, poll));
         }
@@ -170,6 +196,9 @@ where
             Self::PageWait { focus, .. } => asks_about_page(incident, focus),
             Self::PageWaitWriters { focus } => asks_about_writers(incident, focus),
             Self::PageTaskHolders { focus } => asks_about_holders(incident, focus),
+            Self::BlockingStatements { focus, chain } => {
+                incident.is_lock_wait() && incident.has_seen(focus) && crate::activity::blocking::accepts(focus, chain)
+            }
             Self::RequestMemory { focus, .. } => asks_about_memory(incident, focus),
             Self::CompilationAdmission { focus, .. } => asks_about_compiling(incident, focus),
             Self::PageWaitTasks { focus, original_context, .. } => asks_about_tasks(incident, focus, original_context),
@@ -229,7 +258,8 @@ where
             Self::PageWait { focus, waiters } => {
                 about(SnapshotSelectionFocus::Wait { focus: focus.clone(), waiters: waiters.clone() })
             }
-            Self::CompilationAdmission { focus, waiters: Some(others) }
+            Self::BlockingStatements { focus, chain: others }
+            | Self::CompilationAdmission { focus, waiters: Some(others) }
             | Self::RequestMemory { focus, others: Some(others) } => {
                 about(SnapshotSelectionFocus::RequestAmongOthers { focus: focus.clone(), others: others.clone() })
             }
@@ -263,6 +293,9 @@ where
 
     fn of_answer(scope: &MssqlFact<RequestPoint<N, L>, Source, Row>) -> Option<Self> {
         Some(match scope {
+            MssqlFact::BlockingStatementsScope { result } => {
+                Self::BlockingStatements { focus: Box::new(result.focus.clone()), chain: AskedChain::none() }
+            }
             MssqlFact::FocusedRequestMemoryScope { result } => {
                 Self::RequestMemory { focus: Box::new(result.focus.clone()), others: None }
             }

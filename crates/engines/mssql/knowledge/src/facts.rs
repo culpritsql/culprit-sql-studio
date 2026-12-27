@@ -108,6 +108,9 @@ use ts_rs::TS;
 #[engine_owners(api = culprit_model, id = culprit_model::EngineId, fixed = crate::ID)]
 pub enum MssqlFact<Request, Source, Row> {
     SourceQuestion(MssqlQuestion),
+    BlockingStatementsScope {
+        result: Box<crate::activity::blocking::statements::BlockingStatements<Request>>,
+    },
     FocusedRequestMemoryScope {
         result: Box<ActivityRequestMemoryFocusResult<Request>>,
     },
@@ -310,6 +313,7 @@ impl<NativeSession: RequestSession, Lock: ActivityLock, Source, Row>
         use culprit_protocol::DatasetFields;
         let native = |dataset| DatasetFields::Native(D::from(dataset));
         Some(match self {
+            Self::BlockingStatementsScope { .. } => native(MssqlDataset::BlockingStatements),
             Self::FocusedRequestMemoryScope { .. } => native(MssqlDataset::CurrentRequestMemory),
             Self::CacheEntryMemoryScope { .. } => native(MssqlDataset::CacheEntryMemory),
             Self::BackupHistoryScope { .. } => native(MssqlDataset::BackupHistory),
@@ -348,6 +352,7 @@ impl<NativeSession: RequestSession, Lock: ActivityLock, Source, Row>
             return false;
         }
         match self {
+            Self::BlockingStatementsScope { result } => result.matches_snapshot(snapshot),
             Self::FocusedRequestMemoryScope { result } => result.matches_snapshot(snapshot),
             Self::BackupHistoryScope { .. } => {
                 matches!(snapshot.sources.as_slice(), [source] if crate::backup_history::valid_coverage(source, snapshot.records))
@@ -588,6 +593,7 @@ impl<NativeSession: RequestSession, Lock: ActivityLock, Source, Row>
             | Self::CompilerAdmission(_) => {}
             // What a read was asked. A request in it comes from a row that is already in the archive.
             Self::SourceQuestion(_)
+            | Self::BlockingStatementsScope { .. }
             | Self::FocusedRequestMemoryScope { .. }
             | Self::ReadableSecondaryRecoveryScope
             | Self::MssqlReadableResources(_)
@@ -662,6 +668,7 @@ impl<NativeSession: RequestSession, Lock: ActivityLock, Source, Row>
             Self::CurrentRequestWork(point) => point.key(),
             // A definition has its `definition_key`. The others aren't one row of a read.
             Self::SourceQuestion(_)
+            | Self::BlockingStatementsScope { .. }
             | Self::FocusedRequestMemoryScope { .. }
             | Self::ReadableSecondaryRecoveryScope
             | Self::IndexedViews(_)
@@ -773,6 +780,7 @@ impl<NativeSession: RequestSession, Lock: ActivityLock, Source, Row>
             | Self::CompilerAdmission(_) => FactShareDisposition::Keep,
             // Bare samples, questions and selections are private to the read that interprets them.
             Self::SourceQuestion(_)
+            | Self::BlockingStatementsScope { .. }
             | Self::FocusedRequestMemoryScope { .. }
             | Self::ReadableSecondaryRecoveryScope
             | Self::MssqlDatabaseFile(_)
@@ -947,6 +955,7 @@ impl<NativeSession: RequestSession, Lock: ActivityLock, Source, Row>
             | Self::CompilerAdmission(_) => {}
             // What a read was asked. A request in it comes from a row that is already in the archive.
             Self::SourceQuestion(_)
+            | Self::BlockingStatementsScope { .. }
             | Self::FocusedRequestMemoryScope { .. }
             | Self::ReadableSecondaryRecoveryScope
             | Self::MssqlReadableResources(_)
@@ -1074,6 +1083,9 @@ impl<NativeSession: RequestSession, Lock: ActivityLock, Source, Row>
         use crate::operations::full_text_populations::FullTextSelection;
         use crate::publication::{LocalPointKind, PublishedSnapshot};
         Ok(Some(match self {
+            Self::BlockingStatementsScope { result } => {
+                PublishedSnapshot::BlockingStatementsContext { snapshot, focus_key: result.focus.key()? }
+            }
             Self::FocusedRequestMemoryScope { result } => PublishedSnapshot::FocusedRequestMemoryContext {
                 snapshot,
                 focus_key: result.focus.key()?,
@@ -1313,6 +1325,7 @@ impl<NativeSession: RequestSession, Lock: ActivityLock, Source, Row> culprit_pro
             Self::CurrentRequestWork(point) => point.is_valid(),
             // A definition answers `is_valid_definition`. The others aren't one row of a read.
             Self::SourceQuestion(_)
+            | Self::BlockingStatementsScope { .. }
             | Self::FocusedRequestMemoryScope { .. }
             | Self::ReadableSecondaryRecoveryScope
             | Self::IndexedViews(_)

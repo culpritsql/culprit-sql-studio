@@ -140,6 +140,7 @@ where
 impl<Request> MssqlDiagnosticFocus<Request> {
     fn basis(&self) -> Option<Basis<'_, Request>> {
         Some(match self {
+            Self::BlockingStatements { focus, .. } => Basis::Request(focus),
             Self::PageWaitWriters { focus } => Basis::Writers(focus),
             Self::PageTaskHolders { focus } => Basis::Holders(focus),
             Self::PageWaitTasks { focus, original_context, original_requests } => Basis::Tasks(TasksOfPoll {
@@ -155,6 +156,7 @@ impl<Request> MssqlDiagnosticFocus<Request> {
 impl<Request, Source, Row> MssqlFact<Request, Source, Row> {
     fn basis(&self) -> Option<Basis<'_, Request>> {
         Some(match self {
+            Self::BlockingStatementsScope { result } => Basis::Request(&result.focus),
             Self::FocusedPageWaitScope { result } => Basis::Request(&result.focus.participant),
             Self::PageWaitWritersSelection(focus) | Self::PageWaitWritersScope { focus, .. } => Basis::Writers(focus),
             Self::PageTaskHoldersSelection(focus) | Self::PageTaskHoldersScope { focus, .. } => Basis::Holders(focus),
@@ -195,7 +197,17 @@ where
 {
     fn is_shown_by_poll(&self, poll: &ActivityFrameEvidence<'_, RequestPoint<N, L>, Source>) -> Result<bool> {
         match self.basis() {
-            Some(basis) if self.is_valid() => basis.is_shown_by_poll(poll),
+            Some(basis) if self.is_valid() => {
+                if let Self::BlockingStatements { chain, .. } = self
+                    && !chain.members.iter().all(|member| {
+                        poll.established_row(&member.key)
+                            .is_some_and(|(row, _)| culprit_protocol::activity::ChainMember::of(row) == *member)
+                    })
+                {
+                    return Ok(false);
+                }
+                basis.is_shown_by_poll(poll)
+            }
             _ => Ok(false),
         }
     }
@@ -213,6 +225,9 @@ where
     Source: PageCapture<RequestPoint<N, L>>,
 {
     fn is_shown_by_poll(&self, poll: &ActivityFrameEvidence<'_, RequestPoint<N, L>, Source>) -> Result<bool> {
+        if let Self::BlockingStatementsScope { result } = self {
+            return Ok(result.matches_poll(poll));
+        }
         self.basis().map_or(Ok(false), |basis| basis.is_shown_by_poll(poll))
     }
 

@@ -13,13 +13,14 @@ use culprit_protocol::activity::{
 use std::collections::BTreeSet;
 
 /// Enough for 4,096 characters of a statement. An incident shows no more.
-const LARGEST_TEXT: u32 = 8 * 1024;
+pub(in crate::activity::reads::held) const LARGEST_TEXT: u32 = 8 * 1024;
 
 /// What the poll had recorded of one session of the chain.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct RecordedWork {
     asked: ChainMember,
     work: Work,
+    known: bool,
 }
 
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -45,7 +46,21 @@ impl RecordedWork {
                 Work::LastBatch { began: began.into(), ended: ended.into() }
             }
         };
-        Some(Self { asked: asked.clone(), work })
+        Some(Self { asked: asked.clone(), work, known: false })
+    }
+
+    /// A retained answer may save a lookup. It never proves who waited for whom.
+    pub(crate) fn in_chain(asked: &ChainMember, chain: &culprit_protocol::activity::AskedChain) -> Option<Self> {
+        let known = chain.already_has_text(asked);
+        Some(Self { known, ..Self::of(asked)? })
+    }
+
+    fn already_known(&self, row: &ActivityRecord) -> bool {
+        if !self.known || self.asked.key != row.facts.key {
+            return false;
+        }
+        let current = ChainMember::of(&row.facts);
+        current.query_hash == self.asked.query_hash && current.work_name() == self.asked.work_name()
     }
 
     pub(crate) fn key(&self) -> &ActivityKey {
@@ -169,9 +184,30 @@ impl<R: SqlServerSession> ActivityReader<R> {
         shown: &BTreeSet<ActivityKey>,
         recorded: &'r [RecordedWork],
     ) -> Result<ChainTexts<'r>> {
-        let mut rows = self.wanted_texts(frame, shown, false, self.options.budget.max_sql_bytes)?;
+        let mut wanted = shown.clone();
+        for row in &frame.records {
+            if recorded.iter().any(|work| work.already_known(row)) {
+                wanted.remove(&row.facts.key);
+            }
+        }
+        let mut rows = self.wanted_texts(frame, &wanted, false, self.options.budget.max_sql_bytes)?;
         let asked = ask_for(recorded, &mut rows.wanted);
         Ok(ChainTexts { rows, asked })
+    }
+
+    /// Read volatile client text only. No schema lock, catalog names or plan cache lookup belongs to this question.
+    pub(in crate::activity::reads::held) async fn read_client_texts(
+        &mut self,
+        recorded: &[RecordedWork],
+    ) -> Result<AskedTexts> {
+        let mut wanted = Vec::new();
+        let asked = ask_for(recorded, &mut wanted);
+        for text in &mut wanted {
+            text.limit_bytes(self.options.budget.max_sql_bytes);
+        }
+        let read = crate::statement_texts::client_texts(&mut self.io, &wanted).await?;
+        let answers = asked.into_iter().map(|(work, at)| work.answered(read.texts[at].clone()));
+        Ok(AskedTexts::new(answers.collect(), read.failed))
     }
 
     /// The same for a question that has no rows of its own. It is the last thing that the question asks, so whatever goes
@@ -208,7 +244,7 @@ impl<'r> ChainTexts<'r> {
 fn ask_for<'r>(recorded: &'r [RecordedWork], wanted: &mut Vec<WantedText>) -> Vec<(&'r RecordedWork, usize)> {
     let of_rows = wanted.len();
     let mut asked = Vec::new();
-    for work in recorded {
+    for work in recorded.iter().filter(|work| !work.known) {
         let Some(text) = work.wanted() else { continue };
         let known = wanted[..of_rows].iter().position(|of_row| of_row.covers(&text));
         asked.push((work, known.unwrap_or(wanted.len())));

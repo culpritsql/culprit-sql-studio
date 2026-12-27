@@ -38,6 +38,7 @@ impl<Request, Source, Row> MssqlFact<Request, Source, Row> {
 
     pub fn scope_activity_focus(&self) -> Option<&ActivityRequestFocus<Request>> {
         match self {
+            Self::BlockingStatementsScope { result } => Some(&result.focus),
             Self::FocusedRequestMemoryScope { result } => Some(&result.focus),
             Self::FocusedPageWaitScope { result } => Some(&result.focus.participant),
             Self::PageWaitWritersScope { focus, .. } => Some(&focus.waiter.participant),
@@ -54,6 +55,7 @@ impl<N: RequestSession, L: ActivityLock, Source, Row> MssqlFact<RequestPoint<N, 
         RequestPoint<N, L>: Serialize,
     {
         match self {
+            Self::BlockingStatementsScope { result } => result.focus.key().map(Some),
             Self::FocusedRequestMemoryScope { result } => result.focus.key().map(Some),
             Self::CacheEntryMemoryScope { focus } => focus.key().map(Some),
             Self::TableMemoryScope { target, .. } => target.key().map(Some),
@@ -72,6 +74,7 @@ impl<N: RequestSession, L: ActivityLock, Source, Row> MssqlFact<RequestPoint<N, 
 
     pub fn investigation_database_writable(&self, is_shared_target: bool) -> Option<Option<bool>> {
         match self {
+            Self::BlockingStatementsScope { result } => Some(result.focus.database_writable),
             Self::FocusedRequestMemoryScope { result } => Some(result.focus.database_writable),
             Self::FocusedPageWaitScope { result } => crate::request_work::page_waits::investigation_database_writable(
                 is_shared_target,

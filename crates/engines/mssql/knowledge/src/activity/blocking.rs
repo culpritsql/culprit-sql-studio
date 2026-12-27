@@ -4,7 +4,9 @@ use culprit_model::Result;
 use culprit_protocol::{CollectionStop, CollectionTarget, SourcePartition, activity::ACTIVITY_SESSIONS_SOURCE};
 
 mod lookup;
+pub mod statements;
 pub use lookup::BlockingLookup;
+pub(crate) use statements::{accepts, accepts_focus};
 
 pub const SOURCE: &str = "mssql-blocking";
 
