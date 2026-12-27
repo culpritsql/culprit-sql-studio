@@ -12,7 +12,6 @@ use culprit_mssql_provider::native_test_support::{LATE_TEXT_HEAD, LateTextFixtur
 use culprit_native_collector::collector::analytical::test_support::native_capture::{Captured, OwnedCaptures};
 use culprit_native_collector::collector::synthesis::{SynthesisCapture, SynthesisInput};
 use culprit_protocol::activity::{AnswerPart, MissingPart, MissingReason};
-use culprit_protocol::collector_diagnostics::WholePoll;
 use culprit_protocol::collector_fleet::ActivityPolicy;
 use culprit_protocol::derived_diagnosis::participants::DerivedParticipant;
 use tokio_util::sync::CancellationToken;
@@ -76,7 +75,13 @@ fn chain_question(poll: &Captured, case: &DiagnosticEpisode) -> culprit_model::R
         ActivityFrameRow { observation, reference: Some(reference) }
     });
     let frame = ActivityFrameEvidence::new(poll.source()?, &rows.collect::<Vec<_>>(), true)?;
-    let DiagnosticFocusPlan::Ready(question) = case.plan_from_poll(WholePoll::Latest, &frame)? else { panic!() };
+    let DiagnosticFocusPlan::Ready(question) = case.plan_from_poll(
+        &culprit_core::telemetry::RecipeSelector::Focused(culprit_core::telemetry::FocusedRecipeKind::Blocking),
+        &frame,
+    )?
+    else {
+        panic!()
+    };
     let DiagnosticFocus::Blocking { chain, .. } = question.as_ref() else { panic!() };
     assert_eq!(chain.members.len(), 1, "the question has to name the session with the lock: {chain:#?}");
     Ok(question.activity_selection().unwrap())

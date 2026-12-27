@@ -113,6 +113,9 @@ struct SelectedRoute {
 
 #[derive(Clone, Debug, PartialEq)]
 enum EpisodeQuestion<'a> {
+    /// The engine can preserve volatile evidence before the main read. Failure of this
+    /// stage must not settle or exclude the independent question about the lock.
+    Preliminary(RecipeSelector),
     Primary(RecipeSelector),
     Followup(&'a SourceReadStage),
 }
@@ -141,6 +144,7 @@ impl<'a> EpisodeQuestion<'a> {
     /// What its incident says about it.
     fn issue<'b>(&'b self, episode: &'b DiagnosticEpisode) -> Option<&'b DiagnosticAnalysisIssue> {
         match self {
+            Self::Preliminary(_) => None,
             Self::Primary(_) => episode.issue.as_ref(),
             Self::Followup(stage) => stage.state.issue(),
         }
@@ -150,6 +154,7 @@ impl<'a> EpisodeQuestion<'a> {
     /// without them.
     fn reason_for(&self) -> Option<ReasonFor<'a>> {
         match self {
+            Self::Preliminary(_) => None,
             Self::Primary(selector) if selector.requires_original_population() => None,
             Self::Primary(_) => Some(ReasonFor::Incident),
             Self::Followup(stage) => Some(ReasonFor::Followup(&stage.focus)),
@@ -163,14 +168,14 @@ impl<'a> EpisodeQuestion<'a> {
 
     fn selector(&self) -> RecipeSelector {
         match self {
-            Self::Primary(selector) => selector.clone(),
+            Self::Preliminary(selector) | Self::Primary(selector) => selector.clone(),
             Self::Followup(stage) => stage.focus.question.selector(),
         }
     }
 
     fn piece(&self, target: &str, episode: &DiagnosticEpisode) -> Result<String> {
         match self {
-            Self::Primary(selector) => piece_of(target, &episode.id, None, selector),
+            Self::Preliminary(selector) | Self::Primary(selector) => piece_of(target, &episode.id, None, selector),
             Self::Followup(stage) => piece_of(target, &episode.id, Some(&stage.focus), &self.selector()),
         }
     }
@@ -722,7 +727,15 @@ fn possible_questions(episode: &DiagnosticEpisode, primary: Vec<RecipeSelector>)
         .source_read_admission_order()
         .into_iter()
         .partition(|stage| stage.focus.question.is_urgent(engine.clone()));
-    let primary = primary.into_iter().map(EpisodeQuestion::Primary);
+    let primary = primary.into_iter().map(|selector| {
+        if matches!(episode.signal, DiagnosticSignal::LockWait { .. })
+            && !matches!(selector, RecipeSelector::Focused(FocusedRecipeKind::Blocking))
+        {
+            EpisodeQuestion::Preliminary(selector)
+        } else {
+            EpisodeQuestion::Primary(selector)
+        }
+    });
     urgent
         .into_iter()
         .map(EpisodeQuestion::Followup)

@@ -16,7 +16,6 @@ use culprit_protocol::activity::{
     AnswerPart, AskedChain, BlockingClosureDescription, BlockingClosureStatus, ChainAnswer, ChainAnswers, ChainMember,
     MAX_BLOCKING_DEPTH, MissingPart, MissingReason,
 };
-use culprit_protocol::collector_diagnostics::WholePoll;
 use culprit_protocol::{ActivityWaitClass, DiagnosticAnalysisStatus, MAX_BLOCKING_LOOKUPS, MAX_BLOCKING_PARTICIPANTS};
 
 /// Three requests that wait for the same.
@@ -35,7 +34,8 @@ fn asked(rows: Vec<ActivityObservation>) -> (DiagnosticCheckpoint, ActivityReque
     let [episode] = opened.episodes.as_slice() else { panic!("one shortage, one incident") };
     let rows = poll.2.iter().map(|(reference, row)| (reference, row));
     let all = ActivityFrameEvidence::from_capture(&poll.0, &poll.1, rows).unwrap();
-    let DiagnosticFocusPlan::Ready(question) = episode.plan_from_poll(WholePoll::Latest, &all).unwrap() else {
+    let DiagnosticFocusPlan::Ready(question) = episode.plan_from_poll(&episode.primary_questions()[0], &all).unwrap()
+    else {
         panic!("somebody has to ask what they run")
     };
     assert!(question.is_valid());

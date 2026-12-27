@@ -28,7 +28,6 @@ use culprit_mssql_portable::reports::admission::GrantStatementRelationship;
 use culprit_mssql_portable::reports::focus::{FocusSourceState, RequestMemoryMembership};
 use culprit_protocol::ActivityWaitClass;
 use culprit_protocol::activity::{ChainAnswer, ChainMember, MemoryQueue, QueryMemory};
-use culprit_protocol::collector_diagnostics::WholePoll;
 use culprit_protocol::collector_fleet::MissingIdentity;
 
 fn memory_actor() -> ActivityObservation {
@@ -763,7 +762,9 @@ fn an_incident_about_memory_knows_what_those_ran_who_had_it_and_who_awaited_it()
         let [episode] = checkpoint.episodes.as_slice() else { panic!("one shortage, one incident") };
         let rows = poll.2.iter().map(|(reference, row)| (reference, row));
         let all = ActivityFrameEvidence::from_capture(&poll.0, &poll.1, rows).unwrap();
-        let DiagnosticFocusPlan::Ready(question) = episode.plan_from_poll(WholePoll::Latest, &all).unwrap() else {
+        let DiagnosticFocusPlan::Ready(question) =
+            episode.plan_from_poll(&episode.primary_questions()[0], &all).unwrap()
+        else {
             panic!("it still asks about the memory")
         };
         assert!(question.is_valid());

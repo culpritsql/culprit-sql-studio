@@ -33,9 +33,9 @@ impl EvidencePlanner<'_> {
                 };
                 episode.plan_focus(&source, original, reference)
             }
-            QuestionStart::WholePoll(whole, reference) => {
+            QuestionStart::WholePoll(reference) => {
                 let poll = self.poll(outbox, target, &reference.capture_ref()).await?;
-                episode.plan_from_poll(whole, &poll.activity_frame().map_err(Rejected::Rule)?)
+                episode.plan_from_poll(&selector, &poll.activity_frame().map_err(Rejected::Rule)?)
             }
             QuestionStart::LaterRow(reference) => {
                 let (source, row) = self.original(outbox, target, reference).await?;

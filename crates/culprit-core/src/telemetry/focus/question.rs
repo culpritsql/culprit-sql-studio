@@ -101,6 +101,9 @@ impl DiagnosticFocus {
         match self.origin() {
             Origin::Execution(_) => false,
             Origin::Source(focus) => focus.cannot_wait(),
+            Origin::Request(_) if matches!(episode.signal, crate::telemetry::DiagnosticSignal::LockWait { .. }) => {
+                episode.needs_blocking_statements()
+            }
             Origin::Request(_) => !episode.has_answer(),
         }
     }

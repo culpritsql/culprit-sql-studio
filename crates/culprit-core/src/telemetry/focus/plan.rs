@@ -27,7 +27,7 @@ pub enum QuestionStart<'a> {
     /// The row alone, as a poll saw it.
     OneRow(&'a DiagnosticEvidenceRef),
     /// Every row of the poll that has this one.
-    WholePoll(WholePoll, &'a DiagnosticEvidenceRef),
+    WholePoll(&'a DiagnosticEvidenceRef),
     /// The row of a later read, and the whole poll that this read was for. The read names that poll.
     LaterRow(&'a DiagnosticEvidenceRef),
 }
@@ -56,11 +56,15 @@ impl DiagnosticEpisode {
         if let Some(selector) = self.signal.recorded_execution_selector() {
             return vec![selector];
         }
-        if self.signal.asks_about_those_involved() {
-            return vec![RecipeSelector::Focused(FocusedRecipeKind::Blocking)];
-        }
+        let shared = if self.signal.asks_about_those_involved() {
+            if !self.needs_blocking_statements() {
+                return vec![RecipeSelector::Focused(FocusedRecipeKind::Blocking)];
+            }
+            Some(FocusedRecipeKind::Blocking)
+        } else {
+            self.signal.is_only_slow().then_some(FocusedRecipeKind::CurrentRequestWork)
+        };
         let own = EngineFocus::next(&self.scope.target.engine(), self);
-        let shared = self.signal.is_only_slow().then_some(FocusedRecipeKind::CurrentRequestWork);
         own.into_iter().chain(shared).map(RecipeSelector::Focused).collect()
     }
 
@@ -71,7 +75,7 @@ impl DiagnosticEpisode {
             return QuestionStart::LaterRow(row);
         }
         match selector.whole_poll() {
-            Some(whole) => QuestionStart::WholePoll(whole, self.row_in(whole)),
+            Some(whole) => QuestionStart::WholePoll(self.row_in(whole)),
             None => QuestionStart::OneRow(&self.latest),
         }
     }
@@ -102,14 +106,26 @@ impl DiagnosticEpisode {
         if !self.owes_first_question()? {
             return Ok(DiagnosticFocusPlan::NotRequired);
         }
-        self.plan_about_request(source, original, reference, None)
+        if self.signal.asks_about_those_involved() {
+            return self.plan_blocking_focus(source, original, reference);
+        }
+        if matches!(self.signal, DiagnosticSignal::Activity { .. }) {
+            return self.plan_current_request_work_focus(source, original, reference);
+        }
+        self.plan_engine_question(source, original, reference, None)
     }
 
-    /// Plan a question that needs every row of the poll that opened the incident, or saw it last.
-    pub fn plan_from_poll(&self, whole: WholePoll, poll: &ActivityFrameEvidence<'_>) -> Result<DiagnosticFocusPlan> {
+    /// Two questions can start from the very same poll. The selected recipe decides which one
+    /// the provider may answer, even when both need the same request and all of its blockers.
+    pub fn plan_from_poll(
+        &self,
+        selector: &RecipeSelector,
+        poll: &ActivityFrameEvidence<'_>,
+    ) -> Result<DiagnosticFocusPlan> {
         if !self.owes_first_question()? {
             return Ok(DiagnosticFocusPlan::NotRequired);
         }
+        let whole = selector.whole_poll().ok_or_else(|| culprit_model::locate_error!(invalid()))?;
         let reference = self.row_in(whole);
         let NativeRecordIdentity::Activity(key) = &reference.native_key else {
             return Err(culprit_model::locate_error!(invalid()));
@@ -120,27 +136,29 @@ impl DiagnosticEpisode {
         if seen.reference != Some(reference) {
             return Err(culprit_model::locate_error!(invalid()));
         }
-        let mut plan = self.plan_about_request(poll.source(), seen.observation, reference, Some(poll))?;
-        if let (WholePoll::Latest, DiagnosticFocusPlan::Ready(question)) = (whole, &mut plan) {
-            self.name_the_others(question, key, poll);
+        let mut plan = if matches!(selector, RecipeSelector::Focused(FocusedRecipeKind::Blocking)) {
+            self.plan_blocking_focus(poll.source(), seen.observation, reference)?
+        } else {
+            self.plan_engine_question(poll.source(), seen.observation, reference, Some(poll))?
+        };
+        if let DiagnosticFocusPlan::Ready(question) = &mut plan {
+            if question.selector() != *selector {
+                return Err(culprit_model::locate_error!(invalid()));
+            }
+            if whole == WholePoll::Latest {
+                self.name_the_others(question, key, poll);
+            }
         }
         Ok(plan)
     }
 
-    fn plan_about_request(
+    fn plan_engine_question(
         &self,
         source: &CollectionDescription,
         original: &ActivityObservation,
         reference: &DiagnosticEvidenceRef,
         poll: Option<&ActivityFrameEvidence<'_>>,
     ) -> Result<DiagnosticFocusPlan> {
-        if self.signal.asks_about_those_involved() {
-            return self.plan_blocking_focus(source, original, reference);
-        }
-        // Every engine can say what a slow request does now. Its engine's own question needs the whole poll.
-        if poll.is_none() && matches!(self.signal, DiagnosticSignal::Activity { .. }) {
-            return self.plan_current_request_work_focus(source, original, reference);
-        }
         let request = self.original_request_focus(source, original, reference)?;
         let engine = self.scope.target.engine();
         let plan = EngineFocus::about_request(&engine, self, request, original, poll)?;

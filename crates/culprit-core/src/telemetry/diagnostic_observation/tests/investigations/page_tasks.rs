@@ -19,9 +19,7 @@ use culprit_model::{DatabaseIdentity, ErrorCode};
 use culprit_mssql::request_work::mssql_request_statement_identity;
 use culprit_mssql::request_work::page_waits::capture::{AskedRequests, can_be_asked};
 use culprit_mssql_portable::capture::MssqlDataset;
-use culprit_protocol::{
-    DiagnosticCaptureRef, SourceWorkState, collector_diagnostics::WholePoll, collector_fleet::MissingIdentity,
-};
+use culprit_protocol::{DiagnosticCaptureRef, SourceWorkState, collector_fleet::MissingIdentity};
 
 struct PopulationCase {
     source: CollectionDescription,
@@ -104,7 +102,7 @@ impl PopulationCase {
         let (reference, _) = &self.rows[index];
         let episode = self.episodes.iter().find(|episode| episode.first == *reference).unwrap();
         let DiagnosticFocusPlan::Ready(focus) =
-            episode.plan_from_poll(WholePoll::First, &population_evidence(&self.source, &self.rows)).unwrap()
+            episode.plan_from_poll(&self.recipe.selector, &population_evidence(&self.source, &self.rows)).unwrap()
         else {
             panic!("one native incident and its exact frame")
         };
@@ -339,7 +337,7 @@ fn only_the_first_receipt_can_authorize_the_population_even_when_a_later_point_h
         let updated = observe(&later, Some(&previous));
         let episode = updated.checkpoint.episodes.iter().find(|episode| episode.first == case.rows[0].0).unwrap();
         assert_ne!(episode.first, episode.latest);
-        let later_plan = episode.plan_from_poll(WholePoll::First, &population_evidence(&later.0, &later.2));
+        let later_plan = episode.plan_from_poll(&case.recipe.selector, &population_evidence(&later.0, &later.2));
         if first_token {
             assert!(later_plan.is_err());
         } else {
@@ -351,7 +349,7 @@ fn only_the_first_receipt_can_authorize_the_population_even_when_a_later_point_h
             assert_eq!(later_plan.unwrap(), DiagnosticFocusPlan::NotRequired);
         }
         let original_plan =
-            episode.plan_from_poll(WholePoll::First, &population_evidence(&case.source, &case.rows)).unwrap();
+            episode.plan_from_poll(&case.recipe.selector, &population_evidence(&case.source, &case.rows)).unwrap();
         match original_plan {
             DiagnosticFocusPlan::Ready(question) if first_token => {
                 assert!(episode.matches_focus(&question));
@@ -387,7 +385,8 @@ fn a_request_that_waits_for_something_else_has_no_question_about_its_tasks() {
     for (wait, asked) in [(Some("CXPACKET"), true), (Some("PAGEIOLATCH_SH"), false), (None, false)] {
         let case = PopulationCase::with_first_poll(true, wait);
         let episode = case.episodes.iter().find(|episode| episode.first == case.rows[0].0).unwrap();
-        let plan = episode.plan_from_poll(WholePoll::First, &population_evidence(&case.source, &case.rows)).unwrap();
+        let plan =
+            episode.plan_from_poll(&case.recipe.selector, &population_evidence(&case.source, &case.rows)).unwrap();
         assert_eq!(matches!(plan, DiagnosticFocusPlan::Ready(_)), asked, "{wait:?}: {plan:?}");
         assert!(asked || plan == DiagnosticFocusPlan::NotRequired);
     }

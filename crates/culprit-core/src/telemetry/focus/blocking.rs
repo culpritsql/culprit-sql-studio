@@ -6,9 +6,21 @@ use super::{
 use crate::telemetry::{ActivityFrameEvidence, DiagnosticEpisode, DiagnosticSignal};
 use culprit_check_kit::incident_limit::Trouble;
 use culprit_model::ActivityKey;
-use culprit_protocol::{activity::AskedChain, collector_fleet::MissingIdentity};
+use culprit_protocol::{
+    activity::{AskedChain, ChainMember},
+    collector_fleet::MissingIdentity,
+};
 
 impl DiagnosticEpisode {
+    /// One fast question per case. A retained answer keeps its SQL while the more
+    /// expensive question can still ask about missing statements, locks and names.
+    pub(super) fn needs_blocking_statements(&self) -> bool {
+        matches!(self.signal, DiagnosticSignal::LockWait { .. })
+            && !self.has_every_text
+            && self.answers.is_empty()
+            && !self.has_answer()
+    }
+
     pub fn matches_blocking_focus(&self, focus: &ActivityRequestFocus) -> bool {
         self.matches_request_origin(focus) && self.signal.asks_about_those_involved() && self.waits_like(focus)
     }
@@ -33,7 +45,19 @@ impl DiagnosticEpisode {
         let brings_more = matches!(self.signal, DiagnosticSignal::LockWait { .. });
         if brings_more || !self.has_every_text && self.answers.is_empty() {
             let contended = self.signal.contended();
-            question.ask_about(culprit_checks::blocking::rest_of_the_chain(&poll.into(), asked, contended.as_ref()));
+            let mut chain = culprit_checks::blocking::rest_of_the_chain(&poll.into(), asked, contended.as_ref());
+            if let DiagnosticFocus::Blocking { focus, .. } = question
+                && !self.answers.is_empty()
+            {
+                let known = self
+                    .answers
+                    .iter()
+                    .flat_map(|answer| &answer.adds)
+                    .filter_map(|one| one.text_key.clone())
+                    .collect();
+                chain.skip_saved_texts(&ChainMember::of(&focus.original), &known);
+            }
+            question.ask_about(chain);
         }
     }
 

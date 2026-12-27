@@ -12,8 +12,7 @@ use culprit_core::evidence::RangeManifest;
 use culprit_model::plan::digest;
 use culprit_mssql_portable::capture::MssqlDataset;
 use culprit_protocol::{
-    ActivityCondition, CollectionBudget, CollectionSubject, DiagnosticEvidenceRef, collector_diagnostics::WholePoll,
-    collector_fleet::ActivityPolicy,
+    ActivityCondition, CollectionBudget, CollectionSubject, DiagnosticEvidenceRef, collector_fleet::ActivityPolicy,
 };
 
 struct ManualArchive {
@@ -290,7 +289,8 @@ async fn cold_paired_question_authenticates_the_full_original_frame_and_rejects_
         })
         .unwrap();
     let frame = ActivityFrameEvidence::new(source, &activity, true).unwrap();
-    let DiagnosticFocusPlan::Ready(question) = episode.plan_from_poll(WholePoll::First, &frame).unwrap() else {
+    let DiagnosticFocusPlan::Ready(question) = episode.plan_from_poll(&episode.primary_questions()[0], &frame).unwrap()
+    else {
         panic!("actual sealed long-running participant")
     };
     // The independent cost fields are structural fixture data only. This read-only test authenticates original

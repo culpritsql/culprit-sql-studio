@@ -19,7 +19,6 @@ use culprit_mssql_portable::capture::MssqlDataset;
 use culprit_mssql_portable::reports::focus::{CompilationAdmissionMembership, FocusSourceState};
 use culprit_protocol::ActivityWaitClass;
 use culprit_protocol::activity::{ChainAnswer, ChainMember};
-use culprit_protocol::collector_diagnostics::WholePoll;
 
 fn baseline() -> (CollectionDescription, DiagnosticCaptureRef, Vec<(DiagnosticEvidenceRef, ActivityObservation)>) {
     let mut row = actor();
@@ -379,7 +378,9 @@ fn an_incident_about_compiling_knows_what_everybody_ran_also_if_nobody_waits_any
         let [episode] = checkpoint.episodes.as_slice() else { panic!("one shortage, one incident") };
         let rows = poll.2.iter().map(|(reference, row)| (reference, row));
         let all = ActivityFrameEvidence::from_capture(&poll.0, &poll.1, rows).unwrap();
-        let DiagnosticFocusPlan::Ready(question) = episode.plan_from_poll(WholePoll::Latest, &all).unwrap() else {
+        let DiagnosticFocusPlan::Ready(question) =
+            episode.plan_from_poll(&episode.primary_questions()[0], &all).unwrap()
+        else {
             panic!("it still asks about the gateways")
         };
         assert!(question.is_valid());
