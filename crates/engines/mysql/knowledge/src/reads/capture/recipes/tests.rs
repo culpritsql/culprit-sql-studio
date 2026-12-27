@@ -303,7 +303,9 @@ impl Session {
                 vec![actor::text(2, 3, "SELECT GET_LOCK('order 4711', 30)")]
             }
             _ if sql.contains("e.THREAD_ID IN (") => vec![actor::text(2, 3, "UPDATE shop.items SET price = 2")],
-            _ if asks_for_queues(sql) => vec![behind_the_second()],
+            _ if lock_capture::queues::test_support::is_the_question(sql, parameters.len()) => {
+                vec![behind_the_second()]
+            }
             _ if sql == gaps::waiting_threads_query(1) => {
                 vec![named("thread_id", 101u64).with_fields(&[("waits", 1u64.into())])]
             }
@@ -432,17 +434,6 @@ fn contested((session, mode, status): (u64, &str, &str)) -> Rec {
         ("mode", mode.into()),
         ("status", status.into()),
     ])
-}
-
-/// Whether the poll asks for whom everybody waits.
-fn asks_for_queues(sql: &str) -> bool {
-    [
-        (RowLockList::PerformanceSchema, Flavor::Mysql),
-        (RowLockList::InnoDb, Flavor::Mysql),
-        (RowLockList::InnoDb, Flavor::Mariadb),
-    ]
-    .into_iter()
-    .any(|(list, flavor)| shape(&list.queues_sql(flavor, 1)) == shape(sql))
 }
 
 fn behind_the_second() -> Rec {

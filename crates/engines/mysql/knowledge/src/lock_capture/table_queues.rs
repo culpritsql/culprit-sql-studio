@@ -207,5 +207,20 @@ impl TableWait {
     }
 }
 
+#[cfg(any(test, feature = "native-test-support"))]
+pub(crate) mod test_support {
+    use crate::reads::session::{Rec, Value};
+
+    pub(crate) fn is_the_question(sql: &str) -> bool {
+        sql.contains(&format!("'{}'", super::UNLISTED))
+    }
+
+    /// The server lists these locks, and nobody in its list can be in the way.
+    pub(crate) fn nobody() -> Vec<Rec> {
+        let nothing = ["session", "thread", "resource", "object", "mode", "status"].map(|name| (name, Value::Null));
+        vec![Rec::from_values([("listed", "YES".into())].into_iter().chain(nothing).collect())]
+    }
+}
+
 #[cfg(test)]
 mod tests;

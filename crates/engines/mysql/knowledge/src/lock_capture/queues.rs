@@ -182,6 +182,22 @@ pub(crate) fn decode(rows: &[impl NativeEvidenceRow]) -> Result<BTreeMap<u64, Ve
     if ahead.contains_key(&0) { Err(invalid()) } else { Ok(ahead) }
 }
 
+#[cfg(any(test, feature = "native-test-support"))]
+pub(crate) mod test_support {
+    use super::{Flavor, RowLockList};
+
+    /// Whether this asks for whom so many wait, on any server.
+    pub(crate) fn is_the_question(sql: &str, asked: usize) -> bool {
+        [
+            (RowLockList::PerformanceSchema, Flavor::Mysql),
+            (RowLockList::InnoDb, Flavor::Mysql),
+            (RowLockList::InnoDb, Flavor::Mariadb),
+        ]
+        .into_iter()
+        .any(|(list, flavor)| list.queues_sql(flavor, asked) == sql)
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;

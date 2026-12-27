@@ -90,6 +90,7 @@ pub(in crate::reads::native::activity) fn poll(
 ) -> Polled {
     complete(async {
         let mut reader = Read::with([Ok(consumers(true)), Ok(rows)].into_iter().chain(answers).collect());
+        reader.names_queues = true;
         let mut frame = observe(&mut reader, meta, &CollectionBudget::default(), earlier).await.unwrap();
         let sessions = frame.native_rows;
         let unread = frame.open_questions.ask(&mut reader, meta, earlier, &mut frame.observations, sessions).await;
