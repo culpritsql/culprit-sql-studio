@@ -115,3 +115,50 @@ fn a_finding_has_the_text_of_the_costliest_query_that_was_read() {
     assert_eq!([named(&["1", "2", "3"]), named(&["3", "2", "1"])], ["2", "3"]);
     assert_eq!(named(&["1", "4"]), "9", "it keeps the text that it had");
 }
+
+#[test]
+fn the_query_and_its_native_identity_select_their_own_text_and_receipts() {
+    use super::{OperationalEvidence, QueryRef, StatementEvidence, StatementRow};
+    use crate::original_projection::tests::{captured, fixture};
+
+    let native = |partition: &str| NativeQueryIdentity {
+        query_id: "42".into(),
+        qualifiers: BTreeMap::from([("schema".into(), partition.into())]),
+    };
+    let named = |id: &str| QueryRef { id: id.into(), plan_node: None, note: None };
+    let select = DefinitionPayload::from_redacted_text("select price from orders".into());
+    let store = fixture(1);
+    let primary = captured(&store, 0);
+    let mut origin = OperationalEvidence::bind(&primary);
+    origin.record_statements(vec![StatementRow {
+        id: "active".into(),
+        identity: native("shop"),
+        sql: select.clone(),
+        row: 0,
+    }]);
+    let definition = origin.text_of(&primary, &[named("active")]).unwrap().unwrap();
+    assert_eq!(definition.sql, select);
+    assert_eq!(definition.reference, primary.reference(0).unwrap());
+    assert!(origin.text_of(&primary, &[named("different")]).unwrap().is_none());
+    assert!(origin.text_of(&primary, &[named("active"), named("different")]).unwrap().is_none());
+    let mut statements = StatementEvidence::default();
+    statements.record("active".into(), definition.clone(), link(9), None).unwrap();
+    assert_eq!(statements.definition(&native("shop")), Some(&definition.reference));
+    assert!(statements.definition(&native("other")).is_none());
+}
+
+#[test]
+fn a_finding_links_only_rows_about_its_subject_or_judged_by_its_check() {
+    use crate::original_projection::tests::{captured, fixture};
+    let store = fixture(1);
+    let original = captured(&store, 0);
+    let mut evidence = super::OperationalEvidence::bind(&original);
+    for (name, check, position) in [("orders", "scan", 1), ("customers", "scan", 2), ("orders", "lock", 3)] {
+        evidence.record_subject(name.into(), position);
+        evidence.record_check(check, position);
+    }
+    assert!(evidence.rows_about("orders").eq([1, 3]));
+    assert!(evidence.rows_judged_by("scan").eq([1, 2]));
+    assert_eq!(evidence.rows_about("unknown").count(), 0);
+    assert_eq!(evidence.rows_judged_by("unknown").count(), 0);
+}

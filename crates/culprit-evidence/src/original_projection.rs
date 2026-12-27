@@ -359,6 +359,32 @@ mod tests {
     }
 
     #[test]
+    fn reopening_a_capture_cannot_borrow_a_row_from_a_sibling_in_the_same_report() {
+        let fixtures = [fixture(1), fixture(2)];
+        let rows = fixtures.each_ref().map(|one| captured(one, 0));
+        let inputs = rows.each_ref();
+        let index = references::ReferenceIndex::new(&inputs);
+        let here = index.reopen(&rows[0]);
+        assert!(index.holds(rows[0].original()));
+        let mut changed = rows[0].original().clone();
+        changed.manifest_sha256 = "f".repeat(64).into();
+        assert!(!index.holds(&changed));
+        assert_eq!(here.position(&rows[0].reference(0).unwrap()).unwrap(), Some(0));
+        assert!(here.position(&rows[1].reference(0).unwrap()).is_err());
+    }
+
+    #[test]
+    fn an_imported_revision_must_prove_its_row_identity_before_unpacking() {
+        let mut row = fixture(1).row;
+        row.batch_id =
+            culprit_protocol::batch_id(&row.capture.observation_id, TelemetryStream::OperationalSamples).unwrap();
+        for id in [None, Some("bad".into())] {
+            row.record_id = id;
+            assert!(revisions::imported_revision(row.clone(), |_| Some(Box::new(()))).is_err());
+        }
+    }
+
+    #[test]
     fn comparison_inputs_keep_their_original_positions_and_exclude_the_judged_capture() {
         let fixtures = [fixture(1), fixture(2), fixture(3)];
         let rows = fixtures.each_ref().map(|one| captured(one, 0));

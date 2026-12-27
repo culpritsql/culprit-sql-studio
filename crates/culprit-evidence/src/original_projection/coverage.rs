@@ -156,25 +156,57 @@ mod tests {
     use culprit_model::{coverage::sources::TABLES, posture::AUDIT_TRAIL_SOURCE};
     use culprit_protocol::scan_sources::OptionalSources;
 
+    const DECLARED: ScanSources = ScanSources {
+        described: &[],
+        archive: &[TABLES, AUDIT_TRAIL_SOURCE],
+        others: &[],
+        retained_plans: None,
+        query_history: None,
+        optional: OptionalSources {
+            request_memory: &[],
+            session_memory: &[],
+            page_wait_targets: &[],
+            task_space: &[],
+            memory_failures: &[],
+            native_failures: &[],
+            shared_resources: &[],
+        },
+        in_app: &[],
+    };
+
+    #[test]
+    fn one_saved_plan_makes_plans_available_and_a_partial_history_stays_partial() {
+        let mut history: Workload<u8, (), (), ()> = serde_json::from_value(serde_json::json!({
+            "source":"history","windowed":true,"total_time_ms":8.0,"total_executions":2.0,"query_count":1.0,
+            "history_inputs":[],
+            "queries":[{"id":"one","text":"SELECT 1","text_is_cut":false,
+                        "executions":2.0,"total_time_ms":8.0,"mean_time_ms":4.0,"plans":[],"waits":[]}]
+        }))
+        .unwrap();
+        let read = |history: &Workload<u8, (), (), ()>, gap| {
+            RetainedCoverage::for_analysis(
+                EngineId::from_static("example"),
+                "shop",
+                Some(history),
+                gap,
+                &[WORKLOAD],
+                &DECLARED,
+                [(Capability::QueryPlans, None)],
+            )
+            .unwrap()
+        };
+        let incomplete = read(&history, Some(not_captured().into()));
+        assert!(!incomplete.server.capabilities.contains(&Capability::QueryPlans));
+        assert_eq!(incomplete.sources[0].state, SourceState::Partial);
+        assert!(RetainedCoverage::read(&incomplete.sources).map(SourceId::as_str).eq([WORKLOAD]));
+        history.queries[0].plan = Some(1);
+        let listed = read(&history, None);
+        assert!(listed.server.capabilities.contains(&Capability::QueryPlans));
+        assert_eq!(listed.sources[0].state, SourceState::Collected);
+    }
+
     #[test]
     fn a_source_that_only_a_scan_reads_says_so_and_is_never_taken_for_read() {
-        const DECLARED: ScanSources = ScanSources {
-            described: &[],
-            archive: &[TABLES, AUDIT_TRAIL_SOURCE],
-            others: &[],
-            retained_plans: None,
-            query_history: None,
-            optional: OptionalSources {
-                request_memory: &[],
-                session_memory: &[],
-                page_wait_targets: &[],
-                task_space: &[],
-                memory_failures: &[],
-                native_failures: &[],
-                shared_resources: &[],
-            },
-            in_app: &[],
-        };
         let engine = EngineId::from_static("example");
         let none = None::<&Workload<(), (), (), ()>>;
         let RetainedCoverage { mut sources, .. } =
