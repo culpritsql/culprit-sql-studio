@@ -24,7 +24,9 @@ async fn told(fixture: &mut BlockingFixture, is_over_first: bool) -> Vec<Warehou
         }
     };
     let read = Box::pin(watch.read_everything(meanwhile)).await;
-    assert_prompt_question(read.iter().map(String::as_str));
+    let schedules = read.iter().map(String::as_str);
+    assert_prompt_question(schedules.clone());
+    assert_baselines(schedules, Completion::RowLock);
     if !is_over_first {
         Box::pin(fixture.release_and_complete()).await;
     }

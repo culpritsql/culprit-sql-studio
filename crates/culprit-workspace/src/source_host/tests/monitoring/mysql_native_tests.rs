@@ -39,15 +39,20 @@ enum Completion {
     RowLock,
     DefaultCadenceRecovery,
 }
-/// Activity, deadlock history, settings, tables, indexes and the question about the lock.
-const FIRST_CAPTURES: usize = 6;
+const FIRST_CAPTURES: usize = BASELINES.len() + 1;
 impl Completion {
+    /// InnoDB dates a row wait. ALTER TABLE may work before waiting, so it takes a second sighting.
+    fn trigger_poll(self) -> usize {
+        match self {
+            Self::RowLock => 1,
+            Self::Focused | Self::DefaultCadenceRecovery => 2,
+        }
+    }
+
     /// Activity and deadlock history are both due again after a minute, in either order.
     fn most_captures(self) -> usize {
-        match self {
-            Self::Focused | Self::RowLock => FIRST_CAPTURES,
-            Self::DefaultCadenceRecovery => FIRST_CAPTURES + 2,
-        }
+        let recovery = usize::from(self == Self::DefaultCadenceRecovery);
+        FIRST_CAPTURES + 2 * (self.trigger_poll() - 1 + recovery)
     }
 }
 const BASELINES: [&str; 5] =
@@ -64,6 +69,23 @@ fn assert_prompt_question<'a>(schedules: impl Iterator<Item = &'a str>) {
         "{read:?}"
     );
     assert_eq!(read.iter().filter(|&&id| id == "mysql.blocking").count(), 1, "{read:?}");
+}
+/// Every background source gets one turn. Only the two one-minute polls may repeat.
+fn assert_baselines<'a>(schedules: impl Iterator<Item = &'a str>, completion: Completion) {
+    let mut baselines = schedules.filter(|id| *id != "mysql.blocking");
+    let mut initial: Vec<_> = baselines.by_ref().take(BASELINES.len()).collect();
+    initial.sort_unstable();
+    assert_eq!(initial, BASELINES);
+    let mut repeated: Vec<_> = baselines.collect();
+    repeated.sort_unstable();
+    if completion == Completion::RowLock {
+        assert!(repeated.is_empty(), "{repeated:?}");
+    } else {
+        assert!(
+            matches!(repeated.as_slice(), ["mysql.activity"] | ["mysql.activity", "mysql.deadlock-history"]),
+            "{repeated:?}"
+        );
+    }
 }
 /// The most queries a scheduled read may send, with its setup.
 fn query_limit(schedule: &str) -> u32 {
@@ -200,9 +222,11 @@ async fn prove(fixture: &mut BlockingFixture, completion: Completion) {
             Box::pin(step(&mut runner, &fixture.cancellation, &mut events, completion)).await;
         }
     }
-    let original_capture = events[0].capture.clone().unwrap();
-    let focused_capture =
-        events.iter().find(|event| event.schedule == "mysql.blocking").unwrap().capture.clone().unwrap();
+    assert_eq!(events.iter().filter(|event| event.schedule == "mysql.activity").count(), completion.trigger_poll());
+    let trigger = events.iter().rposition(|event| event.schedule == "mysql.activity").unwrap();
+    assert_prompt_question(events[trigger..].iter().map(|event| event.schedule.as_str()));
+    let original_capture = events[trigger].capture.as_ref().unwrap();
+    let focused_capture = events.last().unwrap().capture.clone().unwrap();
     let baseline = Box::new(
         Box::pin(outbox.diagnostic_input(&original_capture.observation_id, DIAGNOSTIC_CONTROLLER_VERSION))
             .await
@@ -220,6 +244,14 @@ async fn prove(fixture: &mut BlockingFixture, completion: Completion) {
         verify_row_lock(&victim, &holder);
         assert!(last.contains("UPDATE") && last.contains("value"), "{last}");
     } else {
+        let initial_id = &events[0].capture.as_ref().unwrap().observation_id;
+        let initial = Box::pin(outbox.diagnostic_input(initial_id, DIAGNOSTIC_CONTROLLER_VERSION)).await.unwrap();
+        let (_, seen) = waiter(fixture, &initial);
+        assert_eq!(seen.key, victim.key, "the same ALTER TABLE waited in both polls");
+        for sample in [seen, &victim] {
+            assert_eq!(sample.waiting_on_lock, Some(true));
+            assert_eq!(sample.wait.as_ref().unwrap().elapsed_ms, None, "statement time is not lock time");
+        }
         assert!(last.contains("SELECT") && last.contains("id"), "{last}");
     }
     let owner = holder.key.session.clone();
@@ -238,18 +270,18 @@ async fn prove(fixture: &mut BlockingFixture, completion: Completion) {
             Box::pin(step(&mut runner, &fixture.cancellation, &mut events, completion)).await;
         }
     }
-    let mut selected = events.iter().map(|event| event.schedule.as_str()).collect::<Vec<_>>();
-    selected.sort_unstable();
-    selected.retain(|schedule| *schedule != "mysql.blocking");
-    assert_eq!(selected, BASELINES);
+    assert_baselines(events.iter().map(|event| event.schedule.as_str()), completion);
     if completion == Completion::DefaultCadenceRecovery {
         let mut runner = FleetRunner::new(&backend, inventory, &config.shard, &journal, &mut outbox).unwrap();
-        while events.iter().filter(|event| event.schedule == "mysql.activity").count() < 2 {
+        let after_release = events.len();
+        while events.last().unwrap().schedule != "mysql.activity" {
             Box::pin(step(&mut runner, &fixture.cancellation, &mut events, completion)).await;
         }
+        assert!(events[after_release..events.len() - 1].iter().all(|event| event.schedule == "mysql.deadlock-history"));
         assert!(
-            started.elapsed() >= Duration::from_secs(MIN_ACTIVITY_POLL_SECONDS.into()),
-            "the next activity poll owns recovery"
+            started.elapsed()
+                >= Duration::from_secs(u64::from(MIN_ACTIVITY_POLL_SECONDS) * completion.trigger_poll() as u64),
+            "the first activity poll after release owns recovery"
         );
     }
     let last_capture = events.last().unwrap().capture.clone().unwrap();
@@ -265,7 +297,7 @@ async fn prove(fixture: &mut BlockingFixture, completion: Completion) {
             revisions.extend(captured.revisions);
         }
     }
-    // The request waited long enough to need attention for that alone. It is still the same wait, so one incident.
+    // Both the duration and repeated-sighting paths must open exactly one incident.
     let episodes: BTreeSet<_> = revisions.iter().map(|row| row.revision.episode.id.as_str()).collect();
     assert_eq!(episodes, BTreeSet::from([intent.episode_id.as_str()]));
     let history = Box::new(history::for_episode(&revisions, &intent.episode_id, &first).unwrap());
@@ -308,6 +340,7 @@ async fn prove(fixture: &mut BlockingFixture, completion: Completion) {
             incidents: &incidents,
             cancellation: &cancellation,
             strict: &strict,
+            completion,
             elapsed: started.elapsed(),
         },
     ))
@@ -317,6 +350,20 @@ async fn prove(fixture: &mut BlockingFixture, completion: Completion) {
     for event in &events {
         reopened.verify(&event.capture.as_ref().unwrap().observation_id).await.unwrap();
     }
+}
+fn waiter<'a>(
+    fixture: &BlockingFixture,
+    baseline: &'a DiagnosticInput,
+) -> (&'a DiagnosticEvidenceRef, &'a ActivityObservation) {
+    let id = fixture.waiter_id.to_string();
+    baseline
+        .rows
+        .iter()
+        .find_map(|row| match &row.row.record {
+            TelemetryRecord::Activity(actor) if actor.key.session.id == id => Some((&row.reference, actor.as_ref())),
+            _ => None,
+        })
+        .expect("the waiting session")
 }
 fn verify_original(
     fixture: &BlockingFixture,
@@ -334,9 +381,8 @@ fn verify_original(
     assert_eq!(result.request_end, BlockingRequestState::SameStatement);
     assert!(!snapshot.coverage.complete_scope, "one selected hop cannot be a database census");
     assert_eq!(result.closure.max_depth, MAX_NATIVE_DEPTH);
-    let original=baseline.rows.iter().find(|row|matches!(&row.row.record,TelemetryRecord::Activity(actor) if actor.key.session.id==fixture.waiter_id.to_string())).unwrap();
-    let TelemetryRecord::Activity(victim) = &original.row.record else { panic!() };
-    assert_eq!(result.focus.parent, original.reference);
+    let (original, victim) = waiter(fixture, baseline);
+    assert_eq!(&result.focus.parent, original);
     assert_eq!(result.focus.original.key, victim.key);
     let rows = focused
         .rows
@@ -353,7 +399,7 @@ fn verify_original(
         &culprit_portable_roster::builtin_roster(),
     )
     .unwrap();
-    assert_eq!(report.original, original.reference);
+    assert_eq!(&report.original, original);
     assert!(report.context.has_qualified_local_owner());
     let owner =
         rows.iter().find(|row| row.observation.key.session.id == fixture.holder_id.to_string()).unwrap().observation;
@@ -361,8 +407,8 @@ fn verify_original(
     assert!(!owner.statement.is_available(), "previous/idle SQL is not acquiring-query proof");
     assert!(report.relationships.iter().any(|edge|edge.waiter==victim.key&&edge.owner_observed&&matches!(&edge.owner,ActivityWaitOwner::Session{id,generation:Some(generation)} if id==&owner.key.session.id&&generation==&owner.key.session.generation)));
     (
-        original.reference.clone(),
-        victim.clone(),
+        original.clone(),
+        Box::new(victim.clone()),
         Box::new(owner.clone()),
         CollectionRequest {
             subject: CollectionSubject::Database,
@@ -400,6 +446,7 @@ struct ReceiptContext<'a> {
     incidents: &'a [DerivedIncident],
     cancellation: &'a serde_json::Value,
     strict: &'a ReadWorkMetrics,
+    completion: Completion,
     elapsed: Duration,
 }
 async fn write_receipt(outbox: &mut Outbox, ctx: ReceiptContext<'_>) {
@@ -429,7 +476,7 @@ async fn write_receipt(outbox: &mut Outbox, ctx: ReceiptContext<'_>) {
     receipt(ctx, originals);
 }
 fn receipt(ctx: ReceiptContext<'_>, originals: Vec<serde_json::Value>) {
-    let ReceiptContext { plan, events, history, incidents, cancellation, strict, elapsed } = ctx;
+    let ReceiptContext { plan, events, history, incidents, cancellation, strict, completion, elapsed } = ctx;
     owned::write_receipt("automatic-source-incident.json",&serde_json::json!({
         "normal_enrollment":plan.summary,"events":events,"originals":originals,
         "original_incident":history.latest,"retained_revision_references":history.references,
@@ -437,10 +484,10 @@ fn receipt(ctx: ReceiptContext<'_>, originals: Vec<serde_json::Value>) {
         "stored_output_native_queries":0,"controller_elapsed_ms":elapsed.as_millis().to_string(),
         "default_attention_ms":30_000,"activity_period_seconds":MIN_ACTIVITY_POLL_SECONDS,
         "default_cadence_recovery_exercised":history.latest.recovery.is_some(),
-        "source_capture_cap":events.len(),"source_query_cap_including_setup":events.iter().map(|event| query_limit(&event.schedule)).sum::<u32>(),
+        "source_capture_cap":completion.most_captures(),"source_query_cap_including_setup":events.iter().map(|event| query_limit(&event.schedule)).sum::<u32>(),
         "strict_caller_query_limit":TOO_FEW,"strict_caller_metrics":strict,
         "source_cancellation":cancellation,"measured_cpu":null,"measured_cost_qualification":false,
-        "one_hop_only":true,"complete_head_chain":false,"ddl_sandwich_exercised":false,"row_lock_trigger_exercised":false,
+        "one_hop_only":true,"complete_head_chain":false,"ddl_sandwich_exercised":false,"row_lock_trigger_exercised":completion == Completion::RowLock,
     })).unwrap();
 }
 #[test]
