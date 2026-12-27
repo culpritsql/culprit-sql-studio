@@ -2,7 +2,10 @@
 
 use super::*;
 use culprit_model::derived_diagnosis::{DerivedAttributionStatus, DerivedGuidance};
-use culprit_protocol::{CollectionStatus, OutboxLimits, SourcePartition, derived_diagnosis::DerivedFindingScope};
+use culprit_protocol::{
+    CollectionStatus, OutboxLimits, SourcePartition,
+    derived_diagnosis::{DerivedFindingScope, JUDGED_INPUT},
+};
 
 const CONNECTION: &str = "owned-builtin-pg-settings";
 const EXPECTED_VALUE_ENV: &str = "CULPRIT_NATIVE_PG_SETTINGS_EXPECTED_AUTOVACUUM";
@@ -121,7 +124,8 @@ async fn prove(fixture: &mut MaintenanceFixture) {
         let SourceObservation::DerivedDiagnosis(header) = &manifest.description.as_ref().unwrap().observation else {
             panic!()
         };
-        if header.inputs.iter().any(|input| input.capture == original.original) {
+        // A catalog that was read later takes the settings along. Only the first input is what was judged.
+        if header.inputs[usize::from(JUDGED_INPUT)].capture == original.original {
             assert!(header.input_read_complete);
             assert_eq!(header.finding_evaluations.assessment_count, 1);
             assert_eq!(header.finding_evaluations.assessments[0].scope, DerivedFindingScope::Settings);
