@@ -34,8 +34,8 @@ use culprit_plans::{PlanReadError, PlanSource};
 use culprit_portable_roster::BuiltinPlan as Plan;
 use culprit_portable_roster::{AnyNativePlan, ExtendedEventsBatch, PLAN_REGISTRATIONS};
 use culprit_protocol::{
-    PublishedResourceRequest, PublishedResourceSelector, WarehouseArtifactQuery, WarehouseFleetRequest,
-    WarehouseWindowComparisonQuery, WarehouseWindowQuery,
+    PublishedResourceRequest, WarehouseArtifactQuery, WarehouseFleetRequest, WarehouseWindowComparisonQuery,
+    WarehouseWindowQuery,
 };
 use culprit_protocol::{
     WarehouseConnectionInfo, WarehouseConnectionRef, WarehouseConnectionSettings, WarehouseEndpoint, WarehouseRecovery,
