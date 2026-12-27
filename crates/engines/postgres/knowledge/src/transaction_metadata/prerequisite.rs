@@ -68,6 +68,18 @@ impl<N: RequestSession, L: ActivityLock> PostgresPrerequisite<RequestPoint<N, L>
         })
     }
 
+    /// Only an unanswered wait about this participant can justify the question on this episode.
+    pub(super) fn fits_incident(
+        &self,
+        basis: &DiagnosticEvidenceRef,
+        episode_first: &DiagnosticEvidenceRef,
+        unanswered: Option<&PostgresDiagnosticSignal>,
+        matches_origin: impl FnOnce(&ActivityRequestFocus<RequestPoint<N, L>>) -> bool,
+    ) -> bool {
+        self.matches_episode_basis(basis, episode_first, matches_origin)
+            && unanswered.is_some_and(|signal| self.matches_signal(signal))
+    }
+
     pub fn matches_episode_basis(
         &self,
         basis: &DiagnosticEvidenceRef,
@@ -82,6 +94,10 @@ impl<N: RequestSession, L: ActivityLock> PostgresPrerequisite<RequestPoint<N, L>
 
     pub fn question(&self) -> PostgresQuestion {
         PostgresQuestion::TransactionMetadata
+    }
+
+    fn justifies_basis(&self, basis: &DiagnosticEvidenceRef, target: &CollectionTarget) -> bool {
+        self.is_complete() && self.accepts_basis(basis, target)
     }
 
     fn is_complete(&self) -> bool {
@@ -137,7 +153,7 @@ where
     Host: FollowupHost<Activity = RequestPoint<N, L>>,
 {
     fn justifies(&self, basis: &DiagnosticEvidenceRef, target: &CollectionTarget) -> bool {
-        self.is_complete() && self.accepts_basis(basis, target)
+        self.justifies_basis(basis, target)
     }
 
     fn starts_from(&self) -> StartsFrom {
@@ -171,3 +187,6 @@ where
             .collect()
     }
 }
+
+#[cfg(test)]
+mod tests;

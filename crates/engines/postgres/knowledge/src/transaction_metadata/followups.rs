@@ -170,8 +170,9 @@ where
     }
 
     fn fits_incident(proof: &Self::Proof, basis: &DiagnosticEvidenceRef, incident: &Host::Incident) -> bool {
-        proof.matches_episode_basis(basis, incident.first(), |request| incident.is_about(request))
-            && unanswered_wait::<Host>(incident).is_some_and(|signal| proof.matches_signal(signal))
+        proof.fits_incident(basis, incident.first(), unanswered_wait::<Host>(incident), |request| {
+            incident.is_about(request)
+        })
     }
 
     fn matches_scope(_: &Self::Proof, _: &Host::Fact) -> bool {
