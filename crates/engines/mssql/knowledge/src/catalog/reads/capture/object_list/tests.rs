@@ -100,6 +100,26 @@ fn a_scripted_row_has_only_columns_that_its_statement_names() {
     }
 }
 
+/// The server checks the rights of a login for each row of a view. So a view without a limit of its own is read as a whole
+/// for each part: with 2,000 tables, that made a part of the statistics 30 times as expensive.
+#[test]
+fn a_part_limits_each_view_that_has_rows_about_all_tables() {
+    let views: [(CatalogRead, &[&str]); 4] = [
+        (CatalogRead::Tables, &["object_id", "t.object_id"]),
+        (CatalogRead::Indexes, &["object_id", "i.object_id", "o.object_id", "native_table.object_id", "us.object_id"]),
+        (CatalogRead::Statistics, &["t.object_id", "st.object_id"]),
+        (CatalogRead::Columns, &["t.object_id", "c.object_id"]),
+    ];
+    for (read, views) in views {
+        let statements = crate::safety::streams::catalog(read, &CollectionBudget::upper_limits());
+        let [_, between, these] = statements.as_slice() else { panic!("{read:?}: {}", statements.len()) };
+        for view in views {
+            assert!(between.contains(&format!(" {view} BETWEEN CONVERT(int,@P2)")), "{read:?}: {view}");
+            assert!(these.contains(&format!(" {view} IN(CONVERT(int,@P2)")), "{read:?}: {view}");
+        }
+    }
+}
+
 #[test]
 fn many_tables_come_in_parts_and_what_changed_meanwhile_is_read_again_or_named() {
     let read = CatalogRead::Tables;

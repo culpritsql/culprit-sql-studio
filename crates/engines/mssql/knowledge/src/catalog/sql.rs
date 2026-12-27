@@ -96,7 +96,7 @@ ORDER BY fk.parent_object_id,fk.object_id OPTION(MAXDOP 1)
 pub const CATALOG_CHANGED: &str = "culprit_statistics_catalog_changed";
 // Limit the statistics themselves. A table may have no statistics or many of them.
 fn statistics_metadata(window: CatalogWindow) -> String {
-    let predicate = window.objects("AND", "t.object_id");
+    let predicate = window.objects("AND", "t.object_id") + &window.objects("AND", "st.object_id");
     format!(
         r#"
 SELECT TOP (@P1) t.object_id,t.create_date,t.name AS table_name,s.name AS schema_name,t.is_memory_optimized,
@@ -194,7 +194,7 @@ pub fn columns(limit: usize) -> String {
 }
 
 pub(crate) fn column_window(limit: usize, window: CatalogWindow) -> String {
-    let predicate = window.objects("AND", "t.object_id");
+    let predicate = window.objects("AND", "t.object_id") + &window.objects("AND", "c.object_id");
     let default = expression_projection("dc.definition", "default", limit);
     let computed = expression_projection("cc.definition", "computed", limit);
     format!(
