@@ -71,6 +71,7 @@ pub(crate) const BUILTIN_SAFETY_IDS: &[&str] = &[
     "mssql.retained-plans",
     "mssql.settings",
     "mssql.shared-operational",
+    "mssql.statement-definitions",
     "mssql.statistics",
     "mssql.system-health-deadlocks",
     "mssql.tables",

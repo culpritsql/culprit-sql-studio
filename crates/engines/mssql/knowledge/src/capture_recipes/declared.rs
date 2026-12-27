@@ -1554,8 +1554,14 @@ pub const DECLARED: &[CaptureRead] = &[
         sources: &[STATEMENT_DEFINITIONS_SOURCE],
         rights: rights::SERVER_STATE,
         limit: CaptureLimit::Inclusive(statement_plans::budget),
-        uses: Uses::UNMEASURED,
-        builtin_safety: false,
+        uses: Uses {
+            workers: AtMost(1),
+            data_reads: AtMost(21),
+            log_writes: AtMost(0),
+            memory_grants: AtMost(0),
+            at_high_cpu: None,
+        },
+        builtin_safety: true,
         measured_profile: false,
         sql: DeclaredSql {
             admission: Admission::EndpointOrAzure(Detail::Authority),
