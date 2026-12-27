@@ -57,6 +57,7 @@ fn a_restart_ends_what_lived_in_the_process_when_the_server_started() {
     let disk = seen_until(Signal::Listed, 5);
     assert_eq!(ended(&disk, &next, Some(7)), None, "it is still there");
     assert!(disk.is_known_in(&next) && !waits.is_known_in(&next), "only this one can be seen again");
+    assert!(!disk.is_known_in(&run(Some("two"), "next run")), "another server says nothing about it");
     for moment in [Signal::OneCapture, Signal::Moment] {
         assert_eq!(ended(&seen_until(moment, 5), &next, Some(7)), None, "nothing goes on that could end: {moment:?}");
     }
