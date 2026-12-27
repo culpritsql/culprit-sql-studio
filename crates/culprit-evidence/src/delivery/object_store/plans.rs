@@ -33,22 +33,44 @@ pub struct PlanLine {
     pub suffix: String,
 }
 
+/// A replacement of a damaged pack gets a new immutable address. Old observations retain their original reference.
+#[derive(Serialize, Deserialize, Clone, Debug, PartialEq, Eq, PartialOrd, Ord)]
+#[serde(deny_unknown_fields)]
+pub struct PlanPack {
+    pub digest: String,
+    pub generation: u32,
+}
+
+impl PlanPack {
+    pub fn key(&self, scope: &str) -> String {
+        format!("plan-bodies/{scope}/{}-{}.zlib", self.digest, self.generation)
+    }
+
+    pub async fn read(&self, transport: &dyn super::ObjectReadTransport, scope: &str) -> Result<Vec<u8>> {
+        if !valid_digest(&self.digest) {
+            return Err(locate_error!(integrity(), "evidence.plan_body.address"));
+        }
+        let bytes = reader::load(transport, self.key(scope), &self.digest, MAX_PACK_BYTES).await?;
+        expand(&bytes)
+    }
+}
+
 #[derive(Serialize, Deserialize, Clone, Debug, PartialEq, Eq)]
 #[serde(deny_unknown_fields)]
 pub struct BodyLocation {
-    pub pack: String,
+    pub pack: PlanPack,
     pub start: u32,
     pub length: u32,
 }
 
 impl BodyLocation {
     pub fn valid(&self) -> bool {
-        valid_digest(&self.pack)
+        valid_digest(&self.pack.digest)
             && self.length > 0
             && u64::from(self.start) + u64::from(self.length) <= MAX_RECORD_BYTES as u64
     }
 
-    fn text<'a>(&self, bytes: &'a [u8]) -> Result<&'a [u8]> {
+    pub fn text<'a>(&self, bytes: &'a [u8]) -> Result<&'a [u8]> {
         if !self.valid() {
             return Err(locate_error!(integrity(), "evidence.plan_body.bounds"));
         }
@@ -61,10 +83,6 @@ impl BodyLocation {
 
 pub fn page_key(scope: &str, hash: &str) -> String {
     format!("plan-pages/{scope}/{hash}.json")
-}
-
-pub fn pack_key(scope: &str, hash: &str) -> String {
-    format!("plan-bodies/{scope}/{hash}.zlib")
 }
 
 pub fn compress(bytes: &[u8]) -> Result<Vec<u8>> {

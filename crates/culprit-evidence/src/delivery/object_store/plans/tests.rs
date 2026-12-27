@@ -46,7 +46,7 @@ fn the_batch_address_binds_the_original_digest_to_its_stream_and_scope() {
 
 #[test]
 fn a_location_never_borrows_a_prefix_or_overflows_its_pack() {
-    let mut body = BodyLocation { pack: digest(b"pack"), start: 2, length: 3 };
+    let mut body = BodyLocation { pack: PlanPack { digest: digest(b"pack"), generation: 0 }, start: 2, length: 3 };
     assert_eq!(body.text(b"__abc!").unwrap(), b"abc");
     assert!(body.text(b"__ab").is_err());
     body.start = MAX_RECORD_BYTES as u32 - 3;
@@ -58,7 +58,7 @@ fn a_location_never_borrows_a_prefix_or_overflows_its_pack() {
     }
     body.start = 0;
     body.length = 1;
-    body.pack = "..".into();
+    body.pack.digest = "..".into();
     assert!(!body.valid());
 }
 
@@ -112,8 +112,8 @@ impl Objects {
 
     fn store(&mut self, body: &[u8]) -> BodyLocation {
         let data = compress(body).unwrap();
-        let pack = digest(&data);
-        self.contents.insert(pack_key("db", &pack), data);
+        let pack = PlanPack { digest: digest(&data), generation: 0 };
+        self.contents.insert(pack.key("db"), data);
         BodyLocation { pack, start: 0, length: body.len() as u32 }
     }
 
@@ -188,7 +188,11 @@ async fn a_missing_invalid_or_excessive_reference_fails_closed() {
     let page = objects.page(&[PlanLine { prefix: "x".repeat(MAX_RECORD_BYTES), ..line(None) }]);
     assert!(objects.read(vec![page], MAX_RECORD_BYTES as u64 + 1).await.is_err());
     let mut objects = Objects::default();
-    let page = objects.page(&[line(Some(BodyLocation { pack: "..".into(), start: 0, length: 1 }))]);
+    let page = objects.page(&[line(Some(BodyLocation {
+        pack: PlanPack { digest: "..".into(), generation: 0 },
+        start: 0,
+        length: 1,
+    }))]);
     assert!(objects.read(vec![page], 3).await.is_err());
 }
 

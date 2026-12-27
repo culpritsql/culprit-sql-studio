@@ -4,6 +4,7 @@ mod directory;
 mod line;
 use super::*;
 use culprit_evidence::delivery::object_store::plans::*;
+pub(super) use directory::ScopeWriters;
 use line::SealedLine;
 use std::collections::BTreeMap;
 use tokio::io::{AsyncBufReadExt, BufReader};

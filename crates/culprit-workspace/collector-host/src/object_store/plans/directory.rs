@@ -1,10 +1,12 @@
 //! Only a writer needs the directory. Reading a committed plan uses the immutable pack address in the row.
-//! Full buckets stay sealed. Later entries use one more digit of their digest without relocating any old plan.
+//! Full buckets send new bodies to a child using one more digit of each digest. Only damaged references change.
+mod writers;
 use super::*;
 use culprit_evidence::delivery::object_store::read_json;
+pub(in crate::object_store) use writers::ScopeWriters;
 
 const BODIES_PER_BUCKET: usize = 4096;
-const MAX_BUCKET_BYTES: usize = BODIES_PER_BUCKET * 192;
+const MAX_BUCKET_BYTES: usize = BODIES_PER_BUCKET * 224;
 
 type Locations = BTreeMap<String, BodyLocation>;
 type Bodies = BTreeMap<String, Vec<u8>>;
@@ -40,6 +42,65 @@ impl Bucket {
     }
 }
 
+/// A directory hit is only a candidate until it agrees with the bytes from the current capture.
+struct Candidate {
+    hash: String,
+    text: Vec<u8>,
+    location: BodyLocation,
+}
+
+#[derive(Default)]
+struct Lookup {
+    hits: BTreeMap<PlanPack, Vec<Candidate>>,
+    new: NewBodies,
+    children: BTreeMap<String, Bodies>,
+}
+
+impl Bucket {
+    fn partition(&self, prefix: &str, requested: Bodies) -> Result<Lookup> {
+        let mut lookup = Lookup::default();
+        for (hash, text) in requested {
+            if let Some(location) = self.entries.get(&hash) {
+                let hits = lookup.hits.entry(location.pack.clone()).or_default();
+                hits.push(Candidate { hash, text, location: location.clone() });
+            } else if self.entries.len() + lookup.new.bodies.len() < BODIES_PER_BUCKET {
+                lookup.new.bodies.insert(hash, text);
+            } else {
+                let child = hash.get(..prefix.len() + 1).ok_or_else(|| locate_error!(integrity()))?;
+                lookup.children.entry(child.to_owned()).or_default().insert(hash, text);
+            }
+        }
+        Ok(lookup)
+    }
+}
+
+impl Lookup {
+    /// Read one pack at a time for every hit it can satisfy. An outage must propagate so that it cannot
+    /// turn into permanent extra copies. A missing or damaged pack leaves the fresh inputs available.
+    async fn verify_hits(
+        &mut self,
+        transport: &dyn ObjectReadTransport,
+        scope: &str,
+        locations: &mut Locations,
+    ) -> Result<()> {
+        for (pack, candidates) in std::mem::take(&mut self.hits) {
+            let bytes = match pack.read(transport, scope).await {
+                Ok(bytes) => Some(bytes),
+                Err(error) if is_lost(&error) => None,
+                Err(error) => return Err(error),
+            };
+            for Candidate { hash, text, location } in candidates {
+                if bytes.as_deref().and_then(|bytes| location.text(bytes).ok()) == Some(text.as_slice()) {
+                    locations.insert(hash, location);
+                } else {
+                    self.new.replace(hash, text, &pack)?;
+                }
+            }
+        }
+        Ok(())
+    }
+}
+
 /// A batch can span several buckets. Keep only the one being consulted and the positions this page needs.
 pub(super) async fn store<P: RecoveryPolicy>(
     store: &ObjectRecoveryStore<P>,
@@ -47,52 +108,56 @@ pub(super) async fn store<P: RecoveryPolicy>(
     bodies: Bodies,
 ) -> Result<Locations> {
     let mut locations = Locations::new();
-    let mut pending = Vec::new();
-    if !bodies.is_empty() {
-        pending.push((String::new(), bodies));
+    if bodies.is_empty() {
+        return Ok(locations);
     }
+    let _writer = store.plan_writers.acquire(scope).await;
+    let mut pending = vec![(String::new(), bodies)];
     while let Some((prefix, requested)) = pending.pop() {
         let path = format!("plan-directory/{scope}/bucket{prefix}.json");
         let mut bucket = Bucket::load(&*store.transport, &path, &prefix).await?;
-        let mut additions = Bodies::new();
-        let mut children = BTreeMap::<String, Bodies>::new();
-        for (hash, text) in requested {
-            if let Some(body) = bucket.entries.get(&hash) {
-                locations.insert(hash, body.clone());
-            } else if bucket.entries.len() + additions.len() < BODIES_PER_BUCKET {
-                additions.insert(hash, text);
-            } else {
-                let child = hash.get(..prefix.len() + 1).ok_or_else(|| locate_error!(integrity()))?;
-                children.entry(child.to_owned()).or_default().insert(hash, text);
-            }
-        }
-        if !additions.is_empty() {
-            let added = write_pack(store, scope, additions).await?;
+        let mut lookup = bucket.partition(&prefix, requested)?;
+        lookup.verify_hits(&*store.transport, scope, &mut locations).await?;
+        if !lookup.new.bodies.is_empty() {
+            let added = lookup.new.publish(store, scope).await?;
             bucket.entries.extend(added.clone());
             bucket.save(&*store.transport, &path).await?;
             locations.extend(added);
         }
-        pending.extend(children);
+        pending.extend(lookup.children);
     }
     Ok(locations)
 }
 
-async fn write_pack<P: RecoveryPolicy>(
-    store: &ObjectRecoveryStore<P>,
-    scope: &str,
+/// Only the bytes in the current capture can replace a bad directory hit. Leave earlier references
+/// immutable, even when recompressing the same complete pack produces the same digest.
+#[derive(Default)]
+struct NewBodies {
+    generation: u32,
     bodies: Bodies,
-) -> Result<Locations> {
-    let mut bytes = Vec::new();
-    let mut positions = Vec::with_capacity(bodies.len());
-    for (hash, text) in bodies {
-        positions.push((hash, bytes.len() as u32, text.len() as u32));
-        bytes.extend_from_slice(&text);
+}
+
+impl NewBodies {
+    fn replace(&mut self, hash: String, text: Vec<u8>, old: &PlanPack) -> Result<()> {
+        let next = old.generation.checked_add(1).ok_or_else(|| locate_error!(integrity()))?;
+        self.generation = self.generation.max(next);
+        self.bodies.insert(hash, text);
+        Ok(())
     }
-    let compressed = compress(&bytes)?;
-    let pack = digest(&compressed);
-    store.immutable(&pack_key(scope, &pack), compressed).await?;
-    Ok(positions
-        .into_iter()
-        .map(|(hash, start, length)| (hash, BodyLocation { pack: pack.clone(), start, length }))
-        .collect())
+
+    async fn publish<P: RecoveryPolicy>(self, store: &ObjectRecoveryStore<P>, scope: &str) -> Result<Locations> {
+        let mut bytes = Vec::new();
+        let mut positions = Vec::with_capacity(self.bodies.len());
+        for (hash, text) in self.bodies {
+            positions.push((hash, bytes.len() as u32, text.len() as u32));
+            bytes.extend_from_slice(&text);
+        }
+        let compressed = compress(&bytes)?;
+        let pack = PlanPack { digest: digest(&compressed), generation: self.generation };
+        store.immutable(&pack.key(scope), compressed).await?;
+        Ok(positions
+            .into_iter()
+            .map(|(hash, start, length)| (hash, BodyLocation { pack: pack.clone(), start, length }))
+            .collect())
+    }
 }

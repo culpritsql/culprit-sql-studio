@@ -36,22 +36,26 @@ struct Reader {
     scope: String,
     pages: std::vec::IntoIter<String>,
     rows: std::vec::IntoIter<PlanLine>,
-    packs: VecDeque<(String, Vec<u8>)>,
+    packs: VecDeque<(PlanPack, Vec<u8>)>,
     remaining: u64,
     rows_left: usize,
 }
 
-impl Reader {
-    async fn load(&self, key: String, expected: &str, limit: usize) -> Result<Vec<u8>> {
-        let object =
-            self.transport.get(&key).await?.ok_or_else(|| locate_error!(integrity(), "evidence.plan_part.missing"))?;
-        let bytes = read_bytes(object, limit).await?;
-        if digest(&bytes) != expected {
-            return Err(locate_error!(integrity(), "evidence.plan_part.digest"));
-        }
-        Ok(bytes)
+pub(super) async fn load(
+    transport: &dyn ObjectReadTransport,
+    key: String,
+    expected: &str,
+    limit: usize,
+) -> Result<Vec<u8>> {
+    let object = transport.get(&key).await?.ok_or_else(|| locate_error!(integrity(), "evidence.plan_part.missing"))?;
+    let bytes = read_bytes(object, limit).await?;
+    if digest(&bytes) != expected {
+        return Err(locate_error!(integrity(), "evidence.plan_part.digest"));
     }
+    Ok(bytes)
+}
 
+impl Reader {
     async fn next(&mut self) -> Result<Option<Vec<u8>>> {
         if self.rows.len() == 0 {
             let Some(page) = self.pages.next() else {
@@ -60,7 +64,7 @@ impl Reader {
                 }
                 return Ok(None);
             };
-            let bytes = self.load(page_key(&self.scope, &page), &page, MAX_PAGE_BYTES).await?;
+            let bytes = load(&*self.transport, page_key(&self.scope, &page), &page, MAX_PAGE_BYTES).await?;
             let rows: Vec<PlanLine> = serde_json::from_slice(&bytes)
                 .map_err(|_| locate_error!(integrity(), "evidence.plan_page.encoding"))?;
             if rows.is_empty() || rows.len() > MAX_PAGE_ROWS || rows.len() > self.rows_left {
@@ -90,8 +94,7 @@ impl Reader {
             let pack = self.packs.remove(index).ok_or_else(|| locate_error!(integrity()))?;
             self.packs.push_front(pack);
         } else {
-            let bytes = self.load(pack_key(&self.scope, &location.pack), &location.pack, MAX_PACK_BYTES).await?;
-            let pack = expand(&bytes)?;
+            let pack = location.pack.read(&*self.transport, &self.scope).await?;
             const MAX_CACHED_PACKS: usize = 16;
             let mut used = self.packs.iter().map(|(_, p)| p.len()).sum::<usize>();
             while self.packs.len() >= MAX_CACHED_PACKS || used + pack.len() > MAX_RECORD_BYTES {

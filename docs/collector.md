@@ -430,7 +430,10 @@ it can store identical complete plan text once. The writer groups compressed bod
 and saves their addresses with the rows. Truncated and unavailable plans stay in their original rows.
 The reader follows the addresses and verifies the reconstructed bytes against the original batch.
 It needs no access to the source database or to the writer's lookup directory. A missing or corrupt object
-prevents verification. Never expire individual plan objects by age. A newer interval may still reference them.
+prevents verification of the affected intervals. Before reusing plan text the writer checks the stored bytes
+against the fresh capture. If the stored object is missing or damaged, the new interval gets a separate
+verified copy. Older references remain unchanged. An archive that cannot be reached is retried.
+Never expire individual plan objects by age. A newer interval may still reference them.
 
 
 Resource samples retain the native data-I/O accounting basis separately from the percentage, scope and limit.

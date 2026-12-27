@@ -68,6 +68,7 @@ pub struct ObjectRecoveryStore<P: RecoveryPolicy> {
     undelivered: AtomicU64,
     root_bytes: AtomicU64,
     numbers: numbers::CommitNumbers,
+    plan_writers: plans::ScopeWriters,
 }
 
 impl<P: RecoveryPolicy> std::ops::Deref for ObjectRecoveryStore<P> {
@@ -91,7 +92,16 @@ impl<P: RecoveryPolicy> ObjectRecoveryStore<P> {
 
     fn new(reader: TypedRecoveryReader<P::Domain>, transport: Arc<Watched>) -> Self {
         let (kept_root, indexed, undelivered, root_bytes, numbers) = Default::default();
-        Self { reader, transport, kept_root, indexed, undelivered, root_bytes, numbers }
+        Self {
+            reader,
+            transport,
+            kept_root,
+            indexed,
+            undelivered,
+            root_bytes,
+            numbers,
+            plan_writers: Default::default(),
+        }
     }
     /// How many ranges the warehouse didn't have when this owner last wrote the root, which it does before anything
     /// else. Asks nobody, so an archive that is silent holds nobody up.

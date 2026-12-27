@@ -24,7 +24,7 @@ impl Archive {
     }
 
     async fn stage(&self, store: &Store, scope: &str, data: &[u8]) -> Result<PayloadObject> {
-        let path = self.root.path().join("plans.ndjson");
+        let path = self.root.path().join(format!("{}.ndjson", digest(data)));
         fs::write(&path, data).unwrap();
         let hash = digest(data);
         let object = PayloadObject {
@@ -85,7 +85,7 @@ async fn the_same_plan_in_two_hours_is_written_once_and_both_hours_reopen_byte_f
     assert_eq!(archive.packs(&third).len(), 2);
     // Loss of the writer index, the original source files and the first interval must not strand the other two.
     fs::remove_dir_all(archive.folder("plan-directory", &first)).unwrap();
-    fs::remove_file(archive.root.path().join("plans.ndjson")).unwrap();
+    fs::remove_file(archive.root.path().join(format!("{}.ndjson", first.sha256))).unwrap();
     let reopened = archive.restart().await;
     assert_eq!(reopen_bytes(&reopened, &first).await, original);
     fs::remove_file(archive.root.path().join("archive").join(&first.object)).unwrap();
@@ -149,15 +149,26 @@ async fn malformed_bodies_never_enter_a_dictionary_or_publish_a_batch() {
     }
 }
 
+enum Interrupt {
+    AfterPut(&'static str),
+    ReadingPack,
+}
+
 struct Interrupted {
     files: Arc<FileObjects>,
-    after: &'static str,
+    when: Interrupt,
     once: AtomicBool,
 }
 
 #[async_trait]
 impl ObjectReadTransport for Interrupted {
     async fn get(&self, key: &str) -> Result<Option<ObjectRead>> {
+        if matches!(self.when, Interrupt::ReadingPack)
+            && key.starts_with("plan-bodies/")
+            && self.once.swap(false, Ordering::SeqCst)
+        {
+            return Err(transport_error());
+        }
         self.files.get(key).await
     }
 }
@@ -166,7 +177,9 @@ impl ObjectReadTransport for Interrupted {
 impl ObjectTransport for Interrupted {
     async fn put(&self, key: &str, bytes: Vec<u8>, condition: WriteCondition<'_>) -> Result<ObjectWrite> {
         let result = self.files.put(key, bytes, condition).await?;
-        if key.starts_with(self.after) && self.once.swap(false, Ordering::SeqCst) {
+        if matches!(self.when, Interrupt::AfterPut(prefix) if key.starts_with(prefix))
+            && self.once.swap(false, Ordering::SeqCst)
+        {
             return Err(transport_error());
         }
         Ok(result)
@@ -178,11 +191,49 @@ impl ObjectTransport for Interrupted {
 }
 
 #[tokio::test]
+async fn an_unreachable_pack_waits_for_a_retry_without_publishing_a_replacement() {
+    let archive = Archive::new();
+    let interrupted =
+        Interrupted { files: archive.files.clone(), when: Interrupt::ReadingPack, once: AtomicBool::new(true) };
+    let store = Store::create(Arc::new(interrupted), archive.contract.clone()).await.unwrap();
+    let shared = available("<same/>");
+    let first = archive.stage(&store, "database", &row(1, 1, shared.clone())).await.unwrap();
+    let original = archive.packs(&first);
+    let next = row(2, 1, shared);
+    assert_eq!(problem(archive.stage(&store, "database", &next).await), DeliveryProblem::Transport);
+    assert_eq!(fs::read_dir(archive.folder("plan-batches", &first)).unwrap().count(), 1);
+    let repeated = archive.stage(&store, "database", &next).await.unwrap();
+    assert_eq!(reopen_bytes(&store, &repeated).await, next);
+    assert_eq!(archive.packs(&repeated), original);
+}
+
+#[tokio::test]
+async fn a_valid_pack_with_the_wrong_location_cannot_lend_a_different_statement_to_an_interval() {
+    let archive = Archive::new();
+    let store = archive.create().await;
+    let a = available("<first/>");
+    let b = available("<other/>");
+    let original = [row(1, 1, a.clone()), row(1, 2, b.clone())].concat();
+    let first = archive.stage(&store, "database", &original).await.unwrap();
+    let path = archive.folder("plan-directory", &first).join("bucket.json");
+    let mut hints: BTreeMap<String, serde_json::Value> = serde_json::from_slice(&fs::read(&path).unwrap()).unwrap();
+    let mut values = hints.values_mut();
+    std::mem::swap(values.next().unwrap(), values.next().unwrap());
+    fs::write(&path, serde_json::to_vec(&hints).unwrap()).unwrap();
+    let next = [row(2, 1, a), row(2, 2, b)].concat();
+    let second = archive.stage(&store, "database", &next).await.unwrap();
+    assert_eq!(reopen_bytes(&store, &second).await, next);
+    assert_eq!(reopen_bytes(&store, &first).await, original);
+    assert_eq!(archive.packs(&first).len(), 2);
+}
+
+#[tokio::test]
 async fn lost_acknowledgement_at_each_write_boundary_resumes_without_a_second_body() {
     let source = row(1, 1, available("<saved/>"));
     for after in ["plan-bodies/", "plan-directory/", "plan-pages/", "plan-batches/"] {
         let archive = Archive::new();
-        let interrupted = Interrupted { files: archive.files.clone(), after, once: AtomicBool::new(true) };
+        let interrupted =
+            Interrupted { files: archive.files.clone(), when: Interrupt::AfterPut(after), once: AtomicBool::new(true) };
         let store = Store::create(Arc::new(interrupted), archive.contract.clone()).await.unwrap();
         assert_eq!(problem(archive.stage(&store, "database", &source).await), DeliveryProblem::Transport, "{after}");
         drop(store);
@@ -262,4 +313,100 @@ async fn replay_many_closed_intervals_without_repeating_plan_bodies() {
     for batch in &intervals {
         store.verify_payload(batch).await.unwrap();
     }
+}
+
+#[tokio::test]
+async fn a_damaged_pack_cannot_contaminate_the_next_observation_or_change_an_old_one() {
+    for missing in [false, true] {
+        let archive = Archive::new();
+        let store = archive.create().await;
+        let observed = |hour| row(hour, 1, available("<later/>"));
+        let first = archive.stage(&store, "database", &observed(1)).await.unwrap();
+        let damaged = archive.packs(&first).pop().unwrap();
+        if missing {
+            fs::remove_file(&damaged).unwrap();
+        } else {
+            fs::write(&damaged, b"damaged").unwrap();
+        }
+        assert_eq!(problem(store.verify_payload(&first).await), DeliveryProblem::Integrity);
+        let fresh = archive.stage(&store, "database", &observed(2)).await.unwrap();
+        store.verify_payload(&fresh).await.unwrap();
+        let before = archive.packs(&fresh);
+        drop(store);
+        let reopened = archive.restart().await;
+        let later = archive.stage(&reopened, "database", &observed(3)).await.unwrap();
+        assert_eq!(archive.packs(&later).len(), before.len());
+        assert_eq!(distinct_bodies(&archive, &later), 1);
+        assert_eq!(reopen_bytes(&reopened, &fresh).await, observed(2));
+        assert_eq!(reopen_bytes(&reopened, &later).await, observed(3));
+        assert_eq!(problem(reopened.verify_payload(&first).await), DeliveryProblem::Integrity);
+        if missing {
+            assert!(!damaged.exists());
+        } else {
+            assert_eq!(fs::read(&damaged).unwrap(), b"damaged");
+        }
+    }
+}
+
+struct HeldDirectory {
+    files: Arc<FileObjects>,
+    hold: AtomicBool,
+    read: tokio::sync::Notify,
+    resume: tokio::sync::Notify,
+}
+
+#[async_trait]
+impl ObjectReadTransport for HeldDirectory {
+    async fn get(&self, key: &str) -> Result<Option<ObjectRead>> {
+        let snapshot = self.files.get(key).await?;
+        if key.starts_with("plan-directory/") && self.hold.swap(false, Ordering::SeqCst) {
+            self.read.notify_one();
+            self.resume.notified().await;
+        }
+        Ok(snapshot)
+    }
+}
+#[async_trait]
+impl ObjectTransport for HeldDirectory {
+    async fn put(&self, key: &str, bytes: Vec<u8>, condition: WriteCondition<'_>) -> Result<ObjectWrite> {
+        self.files.put(key, bytes, condition).await
+    }
+    async fn put_file(&self, key: &str, path: &Path, bytes: u64) -> Result<ObjectWrite> {
+        self.files.put_file(key, path, bytes).await
+    }
+}
+
+#[tokio::test]
+async fn queued_intervals_share_one_body_while_another_database_progresses() {
+    let archive = Archive::new();
+    let transport = Arc::new(HeldDirectory {
+        files: archive.files.clone(),
+        hold: AtomicBool::new(true),
+        read: Default::default(),
+        resume: Default::default(),
+    });
+    let store = Store::create(transport.clone(), archive.contract.clone()).await.unwrap();
+    let a = [row(1, 1, available("<same/>")), row(1, 2, available("<first/>"))].concat();
+    let b = [row(2, 1, available("<same/>")), row(2, 3, available("<second/>"))].concat();
+    let other = row(3, 1, available("<same/>"));
+    let first = archive.stage(&store, "database", &a);
+    let remaining = async {
+        transport.read.notified().await;
+        let another = async {
+            let third = archive.stage(&store, "another", &other).await.unwrap();
+            assert_eq!(reopen_bytes(&store, &third).await, other);
+            transport.resume.notify_one();
+        };
+        let (second, ()) = tokio::join!(biased;archive.stage(&store,"database",&b),another);
+        second.unwrap()
+    };
+    let (a_batch, b_batch) =
+        tokio::time::timeout(std::time::Duration::from_secs(5), async { tokio::join!(first, remaining) })
+            .await
+            .unwrap();
+    let a_batch = a_batch.unwrap();
+    assert_eq!(archive.packs(&a_batch).len(), 2);
+    assert_eq!(distinct_bodies(&archive, &a_batch), 3);
+    assert_eq!(reopen_bytes(&store, &a_batch).await, a);
+    assert_eq!(reopen_bytes(&store, &b_batch).await, b);
 }
