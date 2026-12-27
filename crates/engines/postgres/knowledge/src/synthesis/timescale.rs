@@ -214,3 +214,6 @@ mod tests {
         assert!(policy(&user_proc).is_none());
     }
 }
+
+#[cfg(test)]
+mod scheduler_tests;
