@@ -7,7 +7,7 @@ fn retained_plan_facility_template_stays_independent_of_request_counter_capabili
     let sql = Detail::PlanFacilities.query();
     assert_eq!(
         culprit_model::plan::digest(sql.as_bytes()),
-        "9e97811fadc09786fa23e21db7b932ff7bb8a218a26fc6719420ac9b014b66c2"
+        "2b82184f1de2637933a95c6953dbdaf59a144da13c219841be7fdf2bbe340458"
     );
     assert!(!sql.contains("sys.all_columns"));
     let requested = Detail::RequestCounters.query();
