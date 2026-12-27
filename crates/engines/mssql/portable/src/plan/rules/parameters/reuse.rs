@@ -89,3 +89,6 @@ fn lookup_read_comparison(reused: &PortablePlan, counterpart: &PortablePlan) -> 
         compiled_runtime_equal: lookup.parameter.integer_values_equal?,
     })
 }
+
+#[cfg(all(test, feature = "plan-codecs"))]
+mod tests;
