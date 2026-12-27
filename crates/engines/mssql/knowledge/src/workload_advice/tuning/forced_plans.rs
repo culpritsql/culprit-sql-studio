@@ -455,6 +455,60 @@ mod tests {
         assert!(shown.ends_with("EXEC sp_query_store_unforce_plan @query_id = 7, @plan_id = 815;"), "{shown}");
     }
 
+    fn forcing_failure_title(reason: &str) -> culprit_model::i18n::Message {
+        let plan = ForcedPlan {
+            query_id: "55555".into(),
+            plan_id: "815".into(),
+            failures: 1.0,
+            last_failure_reason: Some(reason.into()),
+            ..ForcedPlan::default()
+        };
+        let failure = ForcingFails {
+            plan: &plan,
+            query: None,
+            hint: FailureHint::of(reason),
+            gone: None,
+            severity: Severity::Low,
+        };
+        culprit_model::i18n::recipe(|| forcing_fails_words(&failure, None).title)
+    }
+
+    #[test]
+    fn published_forcing_failures_keep_documented_query_store_codes() {
+        use crate::workload_advice::QueryStoreFailureCode as Code;
+        use culprit_model::i18n::{LanguageContext, languages};
+
+        // sys.query_store_plan.last_force_failure_reason_desc is a native code in every locale.
+        for (name, code) in [
+            ("COMPILATION_ABORTED_BY_CLIENT", Code::CompilationAbortedByClient),
+            ("ONLINE_INDEX_BUILD", Code::OnlineIndexBuild),
+            ("OPTIMIZATION_REPLAY_FAILED", Code::OptimizationReplayFailed),
+            ("INVALID_STARJOIN", Code::InvalidStarJoin),
+            ("HINT_CONFLICT", Code::HintConflict),
+            ("SETOPT_CONFLICT", Code::SetOptionConflict),
+            ("DQ_NO_FORCING_SUPPORTED", Code::DistributedQueryForcingUnsupported),
+            ("VIEW_COMPILE_FAILED", Code::ViewCompileFailed),
+        ] {
+            assert_eq!(Code::parse(name), Some(code));
+            assert_eq!(code.as_str(), name);
+            let title = forcing_failure_title(name).shared(PROFILE.grammar()).unwrap();
+            assert_eq!(title.render(), format!("A forced plan for query 55555 stopped applying once ({name})"));
+            for language in languages() {
+                let shown = title.render_in(&LanguageContext::new(&language.code));
+                assert!(shown.contains(name), "{}: {shown}", language.code);
+            }
+        }
+    }
+
+    #[test]
+    fn published_forcing_failures_still_withhold_prose_that_mentions_a_code() {
+        let title = forcing_failure_title("OPTIMIZATION_REPLAY_FAILED on tenant_private");
+        assert!(title.render().contains("tenant_private"));
+        let shown = title.shared(PROFILE.grammar()).unwrap();
+        assert_eq!(shown.render(), "A forced plan for query 55555 stopped applying once ([redacted])");
+        assert!(!serde_json::to_string(&shown).unwrap().contains("tenant_private"));
+    }
+
     #[test]
     fn captured_output_columns_keep_their_literal_names() {
         let index = index();
