@@ -2,8 +2,9 @@
 //! what the server expected, so no sentence here says that an estimate was wrong.
 use super::{SelectedStatement, StatementDefinitionsAnswer};
 use crate::{
-    facts::MssqlFact, plan_cache::definitions::MssqlStatementPlan, query_store::statement_report::why_unavailable,
-    request_policy::compare_plans, source_read::named_statement::StatementShare,
+    facts::MssqlFact, plan_cache::definitions::MssqlStatementPlan, plan_capture,
+    query_store::statement_report::why_unavailable, request_policy::compare_plans,
+    source_read::named_statement::StatementShare,
 };
 use culprit_model::{
     Result, SourceState,
@@ -12,7 +13,7 @@ use culprit_model::{
     locate_error, message,
     plan::{DefinitionPayload, PayloadUnavailable},
 };
-use culprit_mssql_portable::plan::{KeepingStep, parse, resource_need};
+use culprit_mssql_portable::plan::{KeepingStep, resource_need};
 use culprit_protocol::{CollectionStop, DiagnosticEvidenceRef, derived_diagnosis::explanation::IncidentExplanation};
 
 mod memory;
@@ -110,8 +111,8 @@ fn about_the_steps(text: &str, had: &StatementShare) -> Option<(Vec<Message>, Ve
             (tempdb::need(share, &needed), tempdb::advice(&needed).into_iter().collect())
         }
         StatementShare::Time(_) => {
-            let plan = parse(text).ok()?.plan;
-            let work = time::expected_work(&plan);
+            let plan = plan_capture::parse(text).ok()?;
+            let work = time::expected_work(plan.portable());
             (work.iter().cloned().collect(), work.map(|_| time::advice()).into_iter().collect())
         }
     })
