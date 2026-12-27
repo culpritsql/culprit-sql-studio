@@ -220,7 +220,7 @@ mod tests {
         // One session can have the lock in several ways.
         queue.holders.extend([holder("51"), holder("41"), holder("42"), holder("43")]);
         let [mechanism, action] = words(queue);
-        assert!(mechanism.starts_with("Session 41, Session 42, Session 43, and 1 more have a lock on"), "{mechanism}");
+        assert!(mechanism.starts_with("Session 41, Session 42, Session 43 and 1 more have a lock on"), "{mechanism}");
         assert!(action.contains(" 1 more can end their transactions: "), "{action}");
     }
 
