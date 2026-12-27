@@ -301,6 +301,7 @@ async fn question(
             CollectionSelection::focused_request_snapshot(SnapshotDataset::CurrentRequestWork, running(&activity)?)
         }
         RecipeSelector::Focused(FocusedRecipeKind::Mssql(kind)) => match kind {
+            Focused::BlockingStatements => blocking_statements(&activity)?,
             Focused::RequestMemory => CollectionSelection::focused_request_snapshot(
                 dataset(MssqlDataset::CurrentRequestMemory),
                 request(&activity, |focus| focus.is_request_memory_focus())?,
@@ -364,6 +365,27 @@ async fn question(
         _ => return Err(missing("no incident of this server asks this")),
     };
     Ok((subject, selection))
+}
+
+/// Waiter and observed owners, including the last batch of an idle holder when the poll recorded it.
+fn blocking_statements(activity: &Captured) -> Result<CollectionSelection> {
+    use culprit_protocol::activity::{AskedChain, ChainMember};
+    let focus = request(activity, ActivityRequestFocus::is_blocking_focus)?;
+    let held = |row: &ActivityObservation| {
+        focus
+            .original
+            .wait
+            .iter()
+            .flat_map(|wait| &wait.owners)
+            .any(|owner| owner.session().as_ref() == Some(&row.key.session))
+    };
+    let chain = AskedChain::of(activity.records.iter().filter_map(|record| {
+        let TelemetryRecord::Activity(row) = &record.record else { return None };
+        (row.key != focus.original.key && held(row)).then(|| ChainMember::of(row.as_ref()))
+    }));
+    DiagnosticFocus::own(MssqlDiagnosticFocus::BlockingStatements { focus: Box::new(focus), chain })
+        .activity_selection()
+        .ok_or_else(|| missing("no request for the statements of this chain"))
 }
 
 /// The first request of this database that a question fits, from the end: the incident's own come last.

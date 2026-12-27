@@ -232,3 +232,24 @@ pub(super) async fn script(read: &CaptureRead, server: Server) -> Captured {
     }
     capture(read, question(server).await, session, sources).await
 }
+
+/// A fresh authority and pressure check precede a single query for the recorded client text.
+pub(super) async fn statements(read: &CaptureRead, server: Server) -> Captured {
+    use culprit_mssql_knowledge::activity::{
+        blocking::statements::SOURCE,
+        reads::held::{blocking::RecordedWork, telemetry::blocking_statements::StatementRequest},
+    };
+    use culprit_protocol::activity::ChainMember;
+    let mut lookup = question(server).await.lookup;
+    let client = crate::activity::rows::record(&server.reports(&waiter())).unwrap().unwrap().facts;
+    lookup.recorded = vec![RecordedWork::of(&ChainMember::of(&client)).unwrap()];
+    let mut replies = answers(server);
+    let response = replies.iter_mut().find(|(matches, _)| matches.contains(&"sys.dm_exec_sql_text(")).unwrap();
+    response.1 = vec![details(0, "SELECT id FROM dbo.orders")];
+    capture(read, StatementRequest(lookup), server.answering(replies), |read| {
+        assert_eq!(read.texts.answers.len(), 1);
+        assert!(read.texts.answers[0].has_text());
+        vec![SOURCE.to_string()]
+    })
+    .await
+}

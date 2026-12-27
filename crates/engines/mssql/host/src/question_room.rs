@@ -210,9 +210,9 @@ fn largest_answer(focus: &DiagnosticFocus) -> usize {
         DiagnosticFocus::Engine(EngineFocus::Mssql(focus)) => match focus {
             // The page, the memory and the gateways stand in the rows of the capture. This is what everybody ran whom the
             // question names.
-            MssqlDiagnosticFocus::PageWait { .. } | MssqlDiagnosticFocus::CompilationAdmission { .. } => {
-                MAX_ANSWER_BYTES
-            }
+            MssqlDiagnosticFocus::BlockingStatements { .. }
+            | MssqlDiagnosticFocus::PageWait { .. }
+            | MssqlDiagnosticFocus::CompilationAdmission { .. } => MAX_ANSWER_BYTES,
             // With the request that waits and what it waits for. The report of the incident names the statements, and the
             // capture doesn't.
             MssqlDiagnosticFocus::RequestMemory { .. } => MAX_ANSWER_BYTES + identities(2),
@@ -322,6 +322,7 @@ fn size_of(focus: &DiagnosticFocus, poll: &NativeReadContext) -> usize {
     match &mut repeated {
         DiagnosticFocus::Blocking { chain, .. } => *chain = AskedChain::none(),
         DiagnosticFocus::Engine(EngineFocus::Mssql(focus)) => match focus {
+            MssqlDiagnosticFocus::BlockingStatements { chain, .. } => *chain = AskedChain::none(),
             MssqlDiagnosticFocus::PageWait { waiters: list, .. }
             | MssqlDiagnosticFocus::RequestMemory { others: list, .. }
             | MssqlDiagnosticFocus::CompilationAdmission { waiters: list, .. } => *list = None,
@@ -432,6 +433,7 @@ async fn the_largest_question_of_every_kind_fits_into_the_file_of_its_capture() 
         }),
         DiagnosticFocus::own(MssqlDiagnosticFocus::PageWaitWriters { focus: Box::new(writers) }),
         DiagnosticFocus::own(MssqlDiagnosticFocus::PageTaskHolders { focus: Box::new(holders) }),
+        DiagnosticFocus::own(MssqlDiagnosticFocus::BlockingStatements { focus: request(), chain: everybody.clone() }),
         DiagnosticFocus::own(MssqlDiagnosticFocus::RequestMemory { focus: request(), others: Some(everybody.clone()) }),
         DiagnosticFocus::own(MssqlDiagnosticFocus::CompilationAdmission { focus: request(), waiters: Some(everybody) }),
         DiagnosticFocus::own(MssqlDiagnosticFocus::PageWaitTasks {
