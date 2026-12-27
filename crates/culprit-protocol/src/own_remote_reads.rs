@@ -65,6 +65,7 @@ pub fn admits_row<Own: OwnRemoteReads>(
 
 /// How the counts in rows of this engine are summed up.
 pub fn summarizer<Own: OwnRemoteReads, Row>(engine: &EngineId) -> Summarizer<Row, Own::Statistics, Own::Summary> {
+    culprit_model::record_native_lookup();
     if *engine == Own::ENGINE { Own::summary::<Row> } else { |_, _| None }
 }
 
