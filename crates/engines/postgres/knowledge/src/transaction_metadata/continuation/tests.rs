@@ -1,0 +1,57 @@
+use super::*;
+use crate::{
+    fixtures::{
+        blocking_rows::Reader,
+        cache_rows::cache_row,
+        scripted::{self, AT},
+    },
+    reads::native::{metadata, transaction_metadata::observe_point},
+    retention::RetentionCoverage,
+    transaction_metadata::{
+        invalid,
+        test_support::{context, request::continuation},
+    },
+};
+use culprit_model::plan::digest;
+use culprit_postgres_portable::PROFILE;
+use culprit_protocol::CollectionBudget;
+
+#[tokio::test]
+async fn a_nomination_needs_both_the_selected_transaction_point_and_its_canonical_record() {
+    let mut next = continuation(digest(b"pending point"));
+    let coverage = serde_json::to_string(&crate::retention::read::coverage(false)).unwrap();
+    let mut reader = Reader::new(vec![
+        Ok(vec![scripted::metadata_on_version(180_000, "f", "2026-11-14T00:00:00Z")]),
+        Ok(vec![cache_row(Some("3"), Some("true"))]),
+        Ok(vec![scripted::row(&[
+            ("native_source", Some(RetentionCoverage::SOURCE)),
+            ("native_values", Some(&coverage)),
+        ])]),
+        Ok(vec![scripted::statement_of("42", "SELECT * FROM orders", false)]),
+        Ok(vec![cache_row(Some("0"), Some("false"))]),
+    ]);
+    let meta = metadata::activity(&mut reader, "fixture.invalid", 5432).await.unwrap();
+    let request = &next.request;
+    let point = observe_point(
+        &mut reader,
+        &meta,
+        &CollectionBudget::default(),
+        &request.original.key,
+        request.statement_identity.as_ref().unwrap(),
+        42,
+        PROFILE.grammar(),
+    )
+    .await
+    .unwrap()
+    .unwrap();
+    next.previous.native_key = culprit_protocol::NativeRecordIdentity::Operational {
+        source: POSTGRES_TRANSACTION_METADATA_SOURCE.into(),
+        key: point.key().unwrap(),
+    };
+    let read = context(AT);
+    assert!(next.nominated_by(&next.previous, &read, &point, |_| Ok(())));
+    assert!(!next.nominated_by(&next.previous, &read, &point, |_| Err(invalid())));
+    let mut foreign = next.previous.clone();
+    foreign.payload_sha256 = digest(b"unrelated record").into();
+    assert!(!next.nominated_by(&foreign, &read, &point, |_| Ok(())));
+}

@@ -166,8 +166,9 @@ where
         let read = source.answered_read(PostgresQuestion::TransactionMetadata);
         let point = own.and_then(|fact| fact.answering_point(source));
         let Some((point, (context, _))) = point.zip(read) else { return false };
-        continuation.matches_original(row.reference, context, point)
-            && row.reference.validate_canonical_record(source, row.record).is_ok()
+        continuation.nominated_by(row.reference, context, point, |receipt| {
+            receipt.validate_canonical_record(source, row.record)
+        })
     }
 
     fn fits_incident(proof: &Self::Proof, basis: &DiagnosticEvidenceRef, incident: &Host::Incident) -> bool {

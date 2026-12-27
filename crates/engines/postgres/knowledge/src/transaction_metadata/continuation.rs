@@ -62,6 +62,17 @@ impl<N: RequestSession, L: ActivityLock> TransactionMetadataContinuation<Request
             .is_some_and(|elapsed| elapsed >= Duration::from_secs(cooldown_seconds.into()))
     }
 
+    /// The original must both describe this wait and match the canonical row that was published.
+    pub(super) fn nominated_by<Actor>(
+        &self,
+        reference: &DiagnosticEvidenceRef,
+        context: &NativeReadContext,
+        point: &PostgresTransactionMetadata<Actor>,
+        validate_record: impl FnOnce(&DiagnosticEvidenceRef) -> culprit_model::Result<()>,
+    ) -> bool {
+        self.matches_original(reference, context, point) && validate_record(reference).is_ok()
+    }
+
     pub fn matches_original<Actor>(
         &self,
         reference: &DiagnosticEvidenceRef,
@@ -109,3 +120,6 @@ impl<N: RequestSession, L: ActivityLock> TransactionMetadataContinuation<Request
             .filter(|elapsed| !elapsed.is_zero())
     }
 }
+
+#[cfg(test)]
+mod tests;

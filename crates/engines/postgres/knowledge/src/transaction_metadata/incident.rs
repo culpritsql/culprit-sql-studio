@@ -23,7 +23,7 @@ use culprit_protocol::{
         participants::{DerivedActor, DerivedParticipant, DerivedWhen},
     },
     own_explanations::{AskedQuestion, ExplainsAnswers, Reopened, ReopenedCapture, ReportHost},
-    own_followups::{AnswersQuestion, FollowupHost, FollowupRecord, ShowsSignal},
+    own_followups::{AnswersQuestion, FollowupHost, FollowupRecord, ShowsSignal, StartsFrom},
     own_rows::Lends,
     reports::incident_history_report::IncidentHistoryEvidence,
 };
@@ -114,7 +114,7 @@ impl<'a> CounterFollowup<'a> {
     /// Whether the question was asked a second time, and what that said.
     fn among<Row>(questions: &[AskedQuestion<'a, PostgresPrerequisite<Row>, PostgresAnswer>]) -> Self {
         match questions.last() {
-            Some((proof, later)) if proof.continuation().is_some() => match later {
+            Some((proof, later)) if proof.starting_point() == StartsFrom::Continuation => match later {
                 Some(PostgresAnswer::TransactionMetadata(later)) => Self::Recorded(later),
                 None => Self::Pending,
             },
@@ -252,3 +252,6 @@ fn record(incident: &mut IncidentExplanation, reference: &DiagnosticEvidenceRef)
         });
     }
 }
+
+#[cfg(test)]
+mod tests;

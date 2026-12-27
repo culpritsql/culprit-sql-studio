@@ -140,6 +140,11 @@ impl<N: RequestSession, L: ActivityLock> PostgresPrerequisite<RequestPoint<N, L>
 }
 
 impl<Row> PostgresPrerequisite<Row> {
+    /// The stored proof determines which observation the reader and incident history start from.
+    pub(super) fn starting_point(&self) -> StartsFrom {
+        if self.continuation().is_some() { StartsFrom::Continuation } else { StartsFrom::First }
+    }
+
     pub fn continuation(&self) -> Option<&TransactionMetadataContinuation<Row>> {
         match self {
             Self::ObservedTransactionMetadataContinuation { continuation } => Some(continuation),
@@ -157,7 +162,7 @@ where
     }
 
     fn starts_from(&self) -> StartsFrom {
-        if self.continuation().is_some() { StartsFrom::Continuation } else { StartsFrom::First }
+        self.starting_point()
     }
 
     fn request(&self) -> Option<&ActivityRequestFocus<RequestPoint<N, L>>> {
