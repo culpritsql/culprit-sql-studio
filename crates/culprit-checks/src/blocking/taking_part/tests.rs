@@ -991,13 +991,14 @@ fn a_lock_that_the_text_of_its_statement_does_not_show_is_explained() {
 /// The server opened the transaction for what the session runs or ran last, so the same look shows who took the lock.
 #[test]
 fn a_transaction_that_began_with_its_request_needs_no_second_question() {
-    let status = |end: Point, wait: &dyn Fn(&mut Point)| {
+    let judge = |end: Point, wait: &dyn Fn(&mut Point)| {
         let mut waiter = behind("60", session("51"), 900);
         wait(&mut waiter);
         let mut case = WholeCase::default();
         case.merge(read(&[waiter.clone(), end], true, &waiter.key, None)).unwrap();
-        case.judge(ANYBODY).verdict.status
+        case.judge(ANYBODY)
     };
+    let status = |end, wait: &dyn Fn(&mut Point)| judge(end, wait).verdict.status;
     let for_a_row = |waiter: &mut Point| *waiter = on_lock(waiter.clone(), "a row");
     let runs = |text: &str| {
         let statement = DefinitionPayload::from_redacted_text(text.into());
@@ -1007,8 +1008,17 @@ fn a_transaction_that_began_with_its_request_needs_no_second_question() {
     let several = runs("BEGIN; UPDATE orders; UPDATE payments");
     assert_eq!(status(several, &for_a_row), Status::CandidatesOnly, "one of them did it");
     assert_eq!(status(without_text(runs("")), &for_a_row), Status::CandidatesOnly, "nobody read how many there are");
+
     let ended = began_with_request(after_request(idle_session("51"), "10:58", "10:59"));
-    assert_eq!(status(ended, &for_a_row), Status::CandidatesOnly);
+    assert_eq!(status(ended.clone(), &for_a_row), Status::ActorOnly, "nobody read what it ran last");
+    let text = DefinitionPayload::from_redacted_text("BEGIN; UPDATE orders".into());
+    let found = judge(Point { previous: Some(PreviousRequest::Statement { text }), ..ended }, &for_a_row);
+    assert_eq!(found.verdict.status, Status::CandidatesOnly, "the text can hold more than one statement");
+    let ran = &found.participants.get("51").unwrap().statements;
+    let [DerivedParticipantStatement::Supported { statement, support }] = ran.as_slice() else { panic!("{ran:?}") };
+    assert_eq!(text_of(&statement.sql), Some("BEGIN; UPDATE orders"));
+    let basis = DerivedLockBasis::ConcludedFromTransaction;
+    assert!(support.iter().any(|reason| reason.why == DerivedStatementSupport::InLastRequest { basis }), "{support:?}");
 
     assert_eq!(status(request("51"), &for_a_row), Status::ActorOnly, "the transaction is older than its statement");
     let for_a_name = |waiter: &mut Point| waiter.wait.as_mut().unwrap().native_type = Some("NAMED_LOCK".into());
