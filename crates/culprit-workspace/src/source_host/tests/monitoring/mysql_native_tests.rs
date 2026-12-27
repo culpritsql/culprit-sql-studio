@@ -59,6 +59,11 @@ fn query_limit(schedule: &str) -> u32 {
 }
 /// What each of these reads asks beside its own questions: the setup of the session, and which server answers at both ends.
 const CONTEXT: u32 = SESSION_SETUP_QUERIES + IDENTITY_QUERIES + CLOSING_IDENTITY_QUERIES;
+/// The question checks two instruments, identifies the request, then reads row locks, metadata locks and
+/// the selected sessions twice. Each of these fixtures has exactly one holder and no one waiting in front.
+const REQUIRED_BLOCKING_QUERIES: u32 = CONTEXT + 2 + (1 + 2 * 3) * QUERIES_WITH_VALUES;
+/// The holder's last statement is optional. Refuse one query before the required evidence can be complete.
+const TOO_FEW: u32 = REQUIRED_BLOCKING_QUERIES - 1;
 /// Most reads use their whole limit. A poll asks for the waits for rows only if the server lists fewer than it counts, and
 /// for whoever has the rows only if somebody waits. A server without a deadlock is not asked for its time zone. A question
 /// about a lock looks for the head of a queue only if there is one, and it has nobody else's text to read if the chain has
@@ -69,7 +74,8 @@ fn assert_queries(schedule: &str, manifest: &culprit_core::telemetry::Collection
     let sent = manifest.source_queries;
     let is_expected = match schedule {
         "mysql.activity" => (CONTEXT + 3..=limit).contains(&sent),
-        "mysql.deadlock-history" | "mysql.blocking" => sent <= limit,
+        "mysql.deadlock-history" => sent <= limit,
+        "mysql.blocking" => sent == REQUIRED_BLOCKING_QUERIES + QUERIES_WITH_VALUES && sent <= limit,
         // Which tables there are, and their rows.
         "mysql.tables" | "mysql.indexes" => sent == CONTEXT + 2 * QUERIES_WITH_VALUES,
         _ => sent == limit,
@@ -206,9 +212,10 @@ async fn prove(fixture: &mut BlockingFixture, completion: Completion) {
     let owner = holder.key.session.clone();
     let manifest = Box::new(outbox.verify(&focused_capture.observation_id).await.unwrap());
     let intent = manifest.investigation.as_ref().unwrap().intent_for_source(&focused.source).unwrap();
-    let strict = Box::pin(crate::registry::mysql_server_tests::strict_refusal(&fixture.specification, &request, 32))
-        .await
-        .unwrap();
+    let strict =
+        Box::pin(crate::registry::mysql_server_tests::strict_refusal(&fixture.specification, &request, TOO_FEW))
+            .await
+            .unwrap();
     Box::pin(fixture.release_and_complete()).await;
     // Settle the genuine application owner immediately after its selected proof. Any still-due independent
     // Settings baseline then pays the same scheduler/cooldown without holding an unrelated native lock for it.
@@ -418,7 +425,7 @@ fn receipt(ctx: ReceiptContext<'_>, originals: Vec<serde_json::Value>) {
         "default_attention_ms":30_000,"activity_period_seconds":MIN_ACTIVITY_POLL_SECONDS,
         "default_cadence_recovery_exercised":history.latest.recovery.is_some(),
         "source_capture_cap":events.len(),"source_query_cap_including_setup":events.iter().map(|event| query_limit(&event.schedule)).sum::<u32>(),
-        "strict32_caller_metrics":strict,
+        "strict_caller_query_limit":TOO_FEW,"strict_caller_metrics":strict,
         "source_cancellation":cancellation,"measured_cpu":null,"measured_cost_qualification":false,
         "one_hop_only":true,"complete_head_chain":false,"ddl_sandwich_exercised":false,"row_lock_trigger_exercised":false,
     })).unwrap();
