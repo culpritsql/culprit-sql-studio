@@ -98,7 +98,8 @@ type Told = (Vec<String>, Option<(String, String)>);
 async fn told(spec: &ConnectionSpec, since: &str) -> Told {
     let changes = crate::MysqlProvider::new(spec).unwrap().recorded_changes(since).await.unwrap();
     let dated = changes.iter().filter(|change| change.kind == CatalogEventKind::Setting);
-    let gap = changes.iter().find(|change| change.kind == CatalogEventKind::NotCompared);
+    let gap =
+        changes.iter().find(|change| change.kind == CatalogEventKind::NotCompared && change.subject == "settings");
     let gap = gap.map(|gap| (gap.title.render(), gap.detail.as_ref().unwrap().render()));
     (dated.map(|change| change.subject.clone()).collect(), gap)
 }
