@@ -343,7 +343,7 @@ fn an_index_that_one_server_never_read() {
         "unused-index:public.customers",
         r#"unused-index:public.customers · Low · Low · OptionalImprovement
 title: customers_region_idx on customers had no reads on this server
-summary: No query has read customers_region_idx on this server in the 10 days since the server last restarted, while public.customers was written 5.1K times. It still has to be updated on every insert, and on updates that touch its columns, and it takes 1.3 MB of storage and buffer memory. If you have replicas, check them too before you drop it.
+summary: No query has read customers_region_idx on this server in the 10 days since its statistics were last reset, while public.customers was written 5.1K times. It still has to be updated on every insert, and on updates that touch its columns, and it takes 1.3 MB of storage and buffer memory. If you have replicas, check them too before you drop it.
 impact: 1.3 MB unused
 metric: Size: 1400832
 metric: Writes to the table: 5100
@@ -476,7 +476,7 @@ fn unused_index_of_a_table_whose_writes_are_unknown() {
         "unused-index:public.customers",
         r#"unused-index:public.customers · Low · Medium · OptionalImprovement
 title: customers_region_idx on customers is never read
-summary: No query has read customers_region_idx in the 10 days since the server last restarted. It still has to be updated on every insert, and on updates that touch its columns, and it takes 1.3 MB of storage and buffer memory.
+summary: No query has read customers_region_idx in the 10 days since its statistics were last reset. It still has to be updated on every insert, and on updates that touch its columns, and it takes 1.3 MB of storage and buffer memory.
 impact: 1.3 MB unused
 metric: Size: 1400832
 metric: Counting for: 10
@@ -1379,7 +1379,7 @@ metric: Rows in table: 1000000
 metric: Foreign key: order_items_order_id_fkey
 metric: On delete: ON DELETE CASCADE
 fix: Index the foreign key column on public.order_items.
-cost: public.order_items received no writes in the 10 days since the server last restarted, so this index would cost next to nothing to maintain.
+cost: public.order_items received no writes in the 10 days since its statistics were last reset, so this index would cost next to nothing to maintain.
 verify: Re-scan once the index exists: this finding should be gone, and a delete from public.orders then finds the rows of public.order_items it checks through the index, not by scanning the table."#,
     );
     pin(
@@ -1420,12 +1420,12 @@ fn a_foreign_key_whose_parent_never_deletes() {
         "unindexed-fk:public.order_items(order_id,product_id)",
         r#"unindexed-fk:public.order_items(order_id,product_id) · Low · Low · OptionalImprovement
 title: order_items has no index on order_id and product_id, its foreign key to orders
-summary: Deleting a row from public.orders, or changing its key, makes the database look for matching rows in public.order_items (1.0M rows) without an index, which means reading the whole table. Queries that load order_items rows for one orders row can't seek either. The statements that go through it take 4% of database time. public.orders has had no deletes in the 10 days since the server last restarted and no updates, though: the database looks for matching rows only when a parent row is deleted or its key changes, so the index would mostly serve joins.
+summary: Deleting a row from public.orders, or changing its key, makes the database look for matching rows in public.order_items (1.0M rows) without an index, which means reading the whole table. Queries that load order_items rows for one orders row can't seek either. The statements that go through it take 4% of database time. public.orders has had no deletes in the 10 days since its statistics were last reset and no updates, though: the database looks for matching rows only when a parent row is deleted or its key changes, so the index would mostly serve joins.
 impact: 4% of database time
 metric: Rows in table: 1000000
 metric: Foreign key: order_items_order_id_fkey
 fix: Index the foreign key columns on public.order_items.
-cost: public.order_items received no writes in the 10 days since the server last restarted, so this index would cost next to nothing to maintain.
+cost: public.order_items received no writes in the 10 days since its statistics were last reset, so this index would cost next to nothing to maintain.
 verify: Explain query -3722457391793582113 again: it reads public.order_items through ix_order_items_order_id_product_id instead of reading all of it.
 verify: Re-scan once the index exists: this finding should be gone, and a delete from public.orders then finds the rows of public.order_items it checks through the index, not by scanning the table.
 verify: pg_stat_statements keeps running totals, so a later scan's runs, share and averages for the query still hold every run from before the change. Scan when the change ships and again a day or more later, then compare the two in What changed, with Since at the ship time (`culprit changes <connection> --since <ship time>`): there its time per run should drop.
@@ -1550,12 +1550,12 @@ verify: Re-scan after the workload has run: the queries' time per run should dro
         "unindexed-fk:public.order_items(product_id)",
         r#"unindexed-fk:public.order_items(product_id) · Medium · Low · OptionalImprovement
 title: order_items has no index on product_id, its foreign key to products
-summary: Deleting a row from public.products, or changing its key, makes the database look for matching rows in public.order_items (1.0M rows) without an index, which means reading the whole table. Queries that load order_items rows for one products row can't seek either. The statements that go through it take 8% of database time. public.products has had no deletes in the 10 days since the server last restarted, though: the database looks for matching rows only when a parent row is deleted or its key changes, so the index would mostly serve joins.
+summary: Deleting a row from public.products, or changing its key, makes the database look for matching rows in public.order_items (1.0M rows) without an index, which means reading the whole table. Queries that load order_items rows for one products row can't seek either. The statements that go through it take 8% of database time. public.products has had no deletes in the 10 days since its statistics were last reset, though: the database looks for matching rows only when a parent row is deleted or its key changes, so the index would mostly serve joins.
 impact: 8% of database time
 metric: Rows in table: 1000000
 metric: Foreign key: order_items_product_id_fkey
 fix: Index the foreign key column on public.order_items.
-cost: public.order_items received no writes in the 10 days since the server last restarted, so this index would cost next to nothing to maintain.
+cost: public.order_items received no writes in the 10 days since its statistics were last reset, so this index would cost next to nothing to maintain.
 verify: Explain the queries listed again: each reads public.order_items through ix_order_items_product_id instead of reading all of it.
 verify: Re-scan once the index exists: this finding should be gone, and a delete from public.products then finds the rows of public.order_items it checks through the index, not by scanning the table.
 verify: pg_stat_statements keeps running totals, so a later scan's runs, share and averages for the queries listed still hold every run from before the change. Scan when the change ships and again a day or more later, then compare the two in What changed, with Since at the ship time (`culprit changes <connection> --since <ship time>`): there their time per run should drop."#,
