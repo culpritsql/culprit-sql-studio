@@ -124,12 +124,14 @@ class Server:
         if not self.attached:
             subprocess.run(["docker", "rm", "--force", "--volumes", self.name], check=False, stdout=subprocess.DEVNULL)
 
-    def sql(self, text, *, database="master", check=True, variables=None, timeout=3600, host="measuring", exactly=False):
+    def sql(self, text, *, database="master", check=True, variables=None, timeout=3600, host="measuring", exactly=False,
+            login="sa"):
+        password = {"sa": self.password, "marker": self.others}[login]
         given = [argument for name, value in (variables or {}).items() for argument in ("-v", f"{name}={value}")]
         done = subprocess.run(["docker", "exec", "-i", "-e", "SQLCMDPASSWORD", self.name, "/opt/mssql-tools18/bin/sqlcmd", "-C",
-                               "-S", "localhost", "-U", "sa", "-H", host, "-d", database, "-l", "30", "-y", "0", *(["-I", "-x", "-t", STATEMENT_SECONDS] if exactly else ["-b", *given])],
+                               "-S", "localhost", "-U", login, "-H", host, "-d", database, "-l", "30", "-y", "0", *(["-I", "-x", "-t", STATEMENT_SECONDS] if exactly else ["-b", *given])],
                               input=text, capture_output=True, text=True, timeout=timeout,
-                              env={**os.environ, "SQLCMDPASSWORD": self.password})
+                              env={**os.environ, "SQLCMDPASSWORD": password})
         if done.returncode and check:
             said = (done.stdout + done.stderr).replace(self.password, "[redacted]").replace(self.others, "[redacted]")
             raise RuntimeError(f"SQL failed: {said[-2000:]}")
@@ -700,7 +702,11 @@ def nobody_costs_nothing(server):
     """Ask about a statement that nobody ever sent, in each way that the script asks about Culprit's. Whatever that one has is the script's
     own work, and then no number of this run can be trusted."""
     nobody, file = secrets.token_hex(32), f"measured_nobody_{secrets.token_hex(3)}"
-    mark = lambda edge: server.sql(f"SELECT /* culprit cost {edge} nobody 0 */ 1", database="measured", host="again")
+
+    def mark(edge):
+        # The second sqlcmd connection sends SET commands between marks. Give them the marker's own login.
+        server.sql(f"SELECT /* culprit cost {edge} nobody 0 */ 1", database="measured", host="again", login="marker")
+
     server.record(file, True)
     mark("start")
     # Whoever asks about a name writes it into a text of its own. So the second time finds the first one.
