@@ -29,7 +29,7 @@ fn grants(report: &EngineReport) -> Option<&MemoryParticipantsReport> {
     if let EngineReport::Mssql(MssqlReport::RequestMemory(report)) = report { Some(report) } else { None }
 }
 
-fn scanned(sections: &culprit_core::ReportSections) -> MemoryParticipantsReport {
+fn scanned(sections: &culprit_core::SectionSet) -> MemoryParticipantsReport {
     sections.engine_reports().find_map(grants).expect("a report about query memory").clone()
 }
 
