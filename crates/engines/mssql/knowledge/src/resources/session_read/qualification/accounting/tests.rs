@@ -37,7 +37,9 @@ fn a_finished_session_measures_only_the_read_that_ran_in_it() {
     let role = owner.database_writable.map(|writable| !writable);
     assert!(!work.measures(&ReadOfSession { database_writable: role, ..read_by(&owner) }), "the server changed roles");
     let nowhere = SourcePartition::Target;
-    assert!(!work.measures(&ReadOfSession { partition: &nowhere, ..read_by(&owner) }), "no member is named");
+    let of_any_member = ReadOfSession { partition: &nowhere, ..read_by(&owner) };
+    assert!(work.measures(&of_any_member), "a query history belongs to the database, whichever member answered");
+    assert_eq!(work.summary_for("reference".into(), Some(&of_any_member)).binding, NativeReadOwnerBinding::Unverified);
     let mut elsewhere = owner.target.clone();
     let CollectionTarget::Database(database) = &mut elsewhere else { panic!("a database") };
     database.database = "another".into();
