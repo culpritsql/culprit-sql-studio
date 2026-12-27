@@ -235,16 +235,12 @@ async fn an_early_analytical_journal_error_is_clean_at_the_range_reporter_and_wo
     assert_eq!(range_error.diagnostic(), error.diagnostic());
 }
 
+/// The queue names the capture itself, with its connection and the broken rule.
 #[tokio::test]
-async fn a_removed_archive_artifact_is_reported_with_its_os_code_and_the_next_capture_is_archived() {
+async fn a_capture_whose_files_were_removed_is_set_aside_without_a_second_report_and_the_next_one_is_archived() {
     let (result, reports, status) = run_worker_with_fault(WorkerFault::MissingArchiveCapture).await;
     result.unwrap();
-    let [(false, error)] = reports.as_slice() else { panic!("expected one report without a range: {reports:?}") };
-    assert_eq!(error.detail, Some(culprit_model::ErrorDetail::Outbox(OutboxProblem::Integrity)));
-    assert!(matches!(
-        error.diagnostic().unwrap().class,
-        Some(FailureClass::Io { kind: IoFailure::NotFound, code: Some(StorageCode::Os(code)) }) if code > 0
-    ));
+    assert!(reports.is_empty(), "{reports:?}");
     assert_eq!((status.held().quarantined, status.ready), (1, 0));
 }
 
