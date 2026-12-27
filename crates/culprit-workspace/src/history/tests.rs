@@ -350,7 +350,9 @@ fn cluster_counter_wording_only_overrides_a_missing_duration() {
     let known = clock(from.as_ref());
     assert!(matches!(known, CounterClock::Known(_)));
     let period = known.period();
-    assert_eq!((period.start, period.days), (key!("support.since.reset"), Some(2.0)));
+    assert_eq!(period.start, key!("support.since.reset"));
+    // The start is a whole second, and the scan's own time isn't.
+    assert!((0.0..1.0).contains(&((period.days.unwrap() - 2.0) * 86_400.0)), "{period:?}");
 }
 
 // The false flag: someone follows Culprit's own advice (SET GLOBAL userstat = ON) and scans again; the server has
