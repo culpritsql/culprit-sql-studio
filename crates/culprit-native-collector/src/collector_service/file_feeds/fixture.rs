@@ -129,10 +129,19 @@ impl Fixture {
     }
 }
 
+/// The error is long over, so it opens no incident.
 pub fn line(code: &str) -> String {
+    line_at(code, "2026-11-28 02:00:00 UTC")
+}
+
+pub fn line_of_today(code: &str) -> String {
+    line_at(code, &chrono::Utc::now().format("%Y-%m-%d %H:%M:%S UTC").to_string())
+}
+
+fn line_at(code: &str, at: &str) -> String {
     format!(
         "{}\n",
-        json!({"timestamp":"2026-11-28 02:00:00 UTC","error_severity":"ERROR","pid":77,"state_code":code,
+        json!({"timestamp":at,"error_severity":"ERROR","pid":77,"state_code":code,
         "message":"private-canary","statement":"SELECT payroll_secret FROM hidden_table","detail":"private-canary"})
     )
 }
