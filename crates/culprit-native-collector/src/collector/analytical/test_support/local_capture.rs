@@ -63,6 +63,8 @@ pub fn local_snapshot_evidence_cases() -> Vec<LocalSnapshotCase> {
         case("table_memory", table_memory_evidence(TableMemoryCase::Exact)),
         case("full_text_populations", full_text_population_evidence(FullTextPopulationCase::Processing)),
         case("instance_resources", instance_resource_scheduler_evidence(SchedulerCase::Exact)),
+        // Only this case of them is recorded.
+        case("numa_nodes", numa_node_evidence(NumaNodeCase::PartialMemory)),
         case("database_properties", database_properties_evidence(DatabasePropertiesCase::Exact)),
         case("table_full_text", table_full_text_evidence(TableFullTextCase::Enabled)),
         case("table_temporal", table_temporal_evidence(TableTemporalCase::SystemVersioned)),
