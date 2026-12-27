@@ -83,5 +83,6 @@ fn the_text_says_how_many_requests_and_gateways_it_leaves_out() {
     assert!(text(&report).contains(&t!("evidence.cli.entries_shown", shown = "3", available = &all)));
     report.waiters.clear();
     report.gateways.truncate(BRIEF_FINDING_LIMIT);
-    assert_eq!(text(&report).lines().count(), 3 + BRIEF_FINDING_LIMIT + 1, "the title to the source, and one limit");
+    let around = ["the title", "the summary", "that the source is partial", "why", "one limit"];
+    assert_eq!(text(&report).lines().count(), around.len() + BRIEF_FINDING_LIMIT, "{around:?}, and no line about more");
 }
