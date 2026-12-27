@@ -181,7 +181,7 @@ async fn an_alert_tells_once_what_arrived_whenever_it_happened() {
 
     let (incidents, settings) = alarm(&installed, 0);
     let named = format!(
-        "SELECT ConnectionAlias,SeenFrom!='' AND ArrivedAt!='' AS BothTimes FROM ({incidents}) WHERE Kind='{NAMED_INCIDENT}' SETTINGS {settings}"
+        "SELECT ConnectionAlias,toBool(SeenFrom!='' AND ArrivedAt!='') AS BothTimes FROM ({incidents}) WHERE Kind='{NAMED_INCIDENT}' SETTINGS {settings}"
     );
     let named = server.asked_by_grafana(&named);
     let named = named.iter().map(|row| (row[0].as_str().unwrap().to_owned(), row[1].as_bool().unwrap()));

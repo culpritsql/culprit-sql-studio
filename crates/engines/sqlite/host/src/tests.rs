@@ -74,13 +74,6 @@ impl Drop for Fixture {
     }
 }
 
-// File readers share admission slots. Wait for other metadata fixtures before the native deadline starts.
-async fn describe_metadata(source: &mut TelemetrySource) -> Result<CollectionDescription> {
-    static METADATA: tokio::sync::Mutex<()> = tokio::sync::Mutex::const_new(());
-    let _turn = METADATA.lock().await;
-    source.describe().await
-}
-
 fn generous_metadata_budget() -> CollectionBudget {
     let limits = CollectionBudget::upper_limits();
     CollectionBudget {
@@ -161,7 +154,7 @@ async fn file_scan_and_retained_settings_keep_the_same_verified_owner() {
         budget: generous_metadata_budget(),
     };
     let mut source = fixture.source(&request);
-    let initial = describe_metadata(source.as_mut()).await.unwrap();
+    let initial = source.describe().await.unwrap();
     assert_eq!(initial.target.database(), scan.identity.as_ref());
     let CollectionRead::Page { records, next_cursor: None } =
         source.read_page(TelemetryStream::SettingObservations, None).await.unwrap()
@@ -208,7 +201,7 @@ async fn file_snapshots_close_before_paging_and_keep_native_values_private() {
             };
             let mut source = fixture.source(&request);
             assert_eq!(source.query_count(), 0);
-            let initial = describe_metadata(source.as_mut()).await.unwrap();
+            let initial = source.describe().await.unwrap();
             let metrics = source.read_metrics().unwrap();
             assert_eq!(metrics.active_tasks, 0);
             assert_eq!(
@@ -285,7 +278,7 @@ async fn selected_statistics_distinguish_an_absent_source_from_an_observed_empty
     ] {
         writer.execute_batch(sql).unwrap();
         let mut source = provider.telemetry_source(TelemetryRequest::Ordinary(&request)).unwrap();
-        let initial = describe_metadata(source.as_mut()).await.unwrap();
+        let initial = source.describe().await.unwrap();
         let CollectionRead::Page { records, next_cursor: None } =
             source.read_page(dataset.stream(), None).await.unwrap()
         else {
@@ -310,7 +303,7 @@ async fn file_replacement_invalidates_the_observation() {
         budget: generous_metadata_budget(),
     };
     let mut source = fixture.source(&request);
-    let initial = describe_metadata(source.as_mut()).await.unwrap();
+    let initial = source.describe().await.unwrap();
     let old = fixture.0.with_extension("old");
     std::fs::rename(&fixture.0, &old).unwrap();
     drop(Connection::open(&fixture.0).unwrap());
@@ -322,6 +315,8 @@ async fn file_replacement_invalidates_the_observation() {
 
 #[tokio::test]
 async fn query_limit_preserves_failed_read_accounting_and_still_rolls_back_and_closes() {
+    // Render the expected error before SQLite starts its deadline. The first message loads all language catalogs.
+    let expected = CollectionStop::QueryLimit.error();
     let fixture = Fixture::new("DELETE");
     let request = CollectionRequest {
         subject: culprit_protocol::CollectionSubject::Database,
@@ -329,7 +324,7 @@ async fn query_limit_preserves_failed_read_accounting_and_still_rolls_back_and_c
         budget: CollectionBudget { max_queries: 4, ..generous_metadata_budget() },
     };
     let mut source = fixture.source(&request);
-    assert_eq!(describe_metadata(source.as_mut()).await.unwrap_err().detail, CollectionStop::QueryLimit.error().detail);
+    assert_eq!(source.describe().await.unwrap_err().detail, expected.detail);
     assert_eq!(source.query_count(), 5, "four admitted statements plus mandatory rollback");
     let metrics = source.read_metrics().unwrap();
     assert_eq!(metrics.active_tasks, 0);

@@ -26,10 +26,11 @@ async fn the_status_counts_what_goes_on_and_names_what_it_leaves_out() {
     fill(&server);
     let later = moment(&server).await;
     assert_all_counted(&server, began, &later).await;
-    let new = format!(
-        "toInt64((SELECT count() FROM PilotNewIncidentWindow(from={now}-INTERVAL 1 DAY,until={later},asof={later})))"
+    let query = format!(
+        "SELECT count() AS Incidents FROM PilotNewIncidentWindow(from={now}-INTERVAL 1 DAY,until={later},asof={later})"
     );
-    assert!(number(&server, &new).await > 0);
+    let counts = server.values(query, BTreeMap::new(), &[("Incidents", "UInt64")]).await;
+    assert!(counts[0][0].as_u64().unwrap() > 0);
 }
 
 async fn moment(server: &Server) -> String {
