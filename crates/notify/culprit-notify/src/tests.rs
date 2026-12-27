@@ -1394,7 +1394,7 @@ fn an_alert_shows_a_statement_of_several_lines_on_one() {
             Kind::SupportedBatch,
             "BEGIN TRANSACTION;\nUPDATE dbo.Orders SET Status = 'PAID' WHERE CustomerId = 99812"
         ),
-        "BEGIN …; UPDATE dbo.Orders SET Status = '?' WHERE CustomerId = ?"
+        "BEGIN TRANSACTION; UPDATE dbo.Orders SET Status = '?' WHERE CustomerId = ?"
     );
     assert_eq!(
         shown("UPDATE dbo.Orders\n   SET Status = 'PAID'\n WHERE CustomerId = 99812"),
