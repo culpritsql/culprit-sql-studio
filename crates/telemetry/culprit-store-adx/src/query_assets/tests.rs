@@ -235,6 +235,10 @@ fn each_revision_shows_the_analysis_by_the_configured_rules_or_else_the_newest_a
         let column = term.split_whitespace().next().unwrap();
         assert!(overruled.contains(&format!("{column} != prev({column})")), "{column}");
     }
+    let sources = definition("Sources");
+    assert!(
+        sources.contains("arg_max(ReadAt,ResourceKind,SourceId,SourceName)") && sources.contains("LastReadAt=ReadAt")
+    );
     let cases = definition("AnswerCases");
     let analysis = cases.find(&format!("| order by CaseId asc,Revision asc,{SHOWN_FIRST},"));
     assert!(analysis.unwrap() < cases.find("Seen=Found").unwrap(), "one analysis of a revision is one reading");
@@ -253,7 +257,7 @@ fn each_revision_shows_the_analysis_by_the_configured_rules_or_else_the_newest_a
         assert!(definition(window).contains(",ConfiguredRules,OtherAnalyses,OtherRulesVersions\n"), "{window}");
     }
     for command in &assets.commands {
-        let owners = ["PilotEpisodeCensus(", "PilotQueryStoreSelection("];
+        let owners = ["PilotSources(", "PilotEpisodeCensus(", "PilotQueryStoreSelection("];
         if !owners.iter().any(|owner| command.starts_with(&format!(".create-or-alter function {owner}"))) {
             assert!(
                 !command.contains("arg_max("),

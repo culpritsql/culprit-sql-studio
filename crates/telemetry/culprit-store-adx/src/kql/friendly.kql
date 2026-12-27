@@ -10,8 +10,8 @@ $NPublished(asof)
 .create-or-alter function $NSources(asof:datetime) {
 $NReads(asof)
 | extend IsRecent=ReadAt >= asof-$UNREAD_AFTER_DAYSd
-| summarize ResourceKind=take_any(ResourceKind),SourceId=take_any(SourceId),SourceName=take_any(SourceName),LastReadAt=max(ReadAt),FirstReadAt=minif(ReadAt,IsRecent),Moments=count_distinctif(bin(ReadAt,$MOMENT_SECONDSs),IsRecent) by ResourceId,LogicalSourceId,IsRegular
-| project ResourceId,ResourceKind,SourceId,LogicalSourceId,SourceName,IsRegular,LastReadAt,UsualSeconds=iff(Moments >= $ENOUGH_MOMENTS,datetime_diff("second",LastReadAt,FirstReadAt)/(Moments-1),long(null))
+| summarize arg_max(ReadAt,ResourceKind,SourceId,SourceName),FirstReadAt=minif(ReadAt,IsRecent),Moments=count_distinctif(bin(ReadAt,$MOMENT_SECONDSs),IsRecent) by ResourceId,LogicalSourceId,IsRegular
+| project ResourceId,ResourceKind,SourceId,LogicalSourceId,SourceName,IsRegular,LastReadAt=ReadAt,UsualSeconds=iff(Moments >= $ENOUGH_MOMENTS,datetime_diff("second",ReadAt,FirstReadAt)/(Moments-1),long(null))
 }
 
 .create-or-alter function $NSourceStates(asof:datetime,max_age:timespan) {

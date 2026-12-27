@@ -39,11 +39,11 @@ One query answers this for a database and a window. It returns incidents and fin
 
 ```kusto
 PilotAnswers("Orders production", ago(1d), now())
-| project Rank, Kind, Title, Headline, Sql, QueryIds, PlanIds, Confidence, Shares, SharesOverDay, Waiting, Action
+| project Rank, Kind, Title, Headline, Sql, SqlKind, AttributionStatus, QueryIds, PlanIds, Confidence, Shares, SharesOverDay, Waiting, Action
 ```
 
 ```sql
-SELECT Rank,Kind,Title,Headline,Sql,QueryIds,PlanIds,Confidence,Shares,SharesOverDay,Waiting,Action
+SELECT Rank,Kind,Title,Headline,Sql,SqlKind,AttributionStatus,QueryIds,PlanIds,Confidence,Shares,SharesOverDay,Waiting,Action
 FROM PilotAnswers(resource='Orders production', window_from=now64(9,'UTC')-INTERVAL 1 DAY, window_until=now64(9,'UTC'));
 ```
 
@@ -66,6 +66,10 @@ FROM PilotAnswers(resource='Orders production', window_from=now64(9,'UTC')-INTER
 A case is returned once, with its last revision. The function returns the worst 50 cases, so `Cases` can be larger than
 the number of rows. An incident that began before the window belongs to it as long as it goes on. If nothing new was
 saved about it for 7 days, it is no longer found.
+
+In ADX, if a publication announces incident rows that are missing, the missing rows could change any earlier
+incident in that database. The answer omits those earlier states until a newer observation confirms them.
+Findings stay visible.
 
 After an update, an incident keeps the answer of the earlier rules until the new ones have read it, and
 `ConfiguredRules` is false for it. A finding keeps its earlier answer until an analysis of the same read by the new rules

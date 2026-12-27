@@ -1,8 +1,14 @@
 $JUDGED_READS
 $OVERRULED_FINDINGS
-let Incidents=CulpritIncidentsV1
+let IncidentKeys=materialize(CulpritIncidentsV1
     | where $STORED and RangeId in ((JudgedReads | project RangeId))
-    | project Kind="incident",CaseId,Score,Revision=todecimal(Revision),StartedAt=todatetime(NativeFirstSeenAt),EndedAt=todatetime(NativeLastSeenAt),IsOpen=Lifecycle !in ($ENDED),RangeId,BatchId,RowOrdinal
+    | project Kind="incident",CaseId,Score,Revision=todecimal(Revision),StartedAt=todatetime(NativeFirstSeenAt),EndedAt=todatetime(NativeLastSeenAt),IsOpen=Lifecycle !in ($ENDED),RangeId,BatchId,RowOrdinal);
+let StoredIncidents=IncidentKeys | distinct RangeId,BatchId,RowOrdinal | summarize IncidentRows=count() by RangeId;
+let IncidentGaps=JudgedReads
+    | join kind=leftouter StoredIncidents on RangeId
+    | where isnull(ExpectedIncidents) or ExpectedIncidents != coalesce(IncidentRows,0)
+    | summarize LastIncompleteAt=max(CollectedUntil) by ResourceId;
+let Incidents=IncidentKeys
     | where StartedAt < window_until
     | join kind=inner JudgedReads on RangeId
     | order by CaseId asc,Revision asc,$SHOWN_FIRST,RangeId asc
@@ -15,7 +21,7 @@ let Findings=CulpritFindingsV1
     | join kind=leftanti OverruledFindings on RangeId,CaseId
     | join kind=inner JudgedReads on RangeId;
 let Found=materialize(union Incidents,Findings
-    | project Kind,CaseId,Score,Revision,StartedAt,EndedAt,IsOpen,JudgedRead,ConfiguredRules,AnalysisId,RangeId,BatchId,RowOrdinal);
+    | project Kind,CaseId,Score,Revision,StartedAt,EndedAt,IsOpen,ResourceId,CollectedUntil,JudgedRead,ConfiguredRules,AnalysisId,RangeId,BatchId,RowOrdinal);
 let Seen=Found
     | summarize SeenFrom=min(StartedAt),SeenUntil=max(EndedAt) by Kind,CaseId,JudgedRead
     | summarize SeenFrom=min(SeenFrom),SeenUntil=max(SeenUntil),Readings=count() by Kind,CaseId;
@@ -23,6 +29,8 @@ let Ranked=materialize(Found
     | order by Kind asc,CaseId asc,$NEWEST_FIRST
     | extend Place=row_number(1,Kind != prev(Kind) or CaseId != prev(CaseId))
     | where Place == 1
+    | lookup kind=leftouter IncidentGaps on ResourceId
+    | where Kind == "finding" or isnull(LastIncompleteAt) or LastIncompleteAt < CollectedUntil
     | join kind=inner Seen on Kind,CaseId
     | where Kind == "finding" or IsOpen or SeenUntil >= window_from
     | order by $WORST_FIRST
