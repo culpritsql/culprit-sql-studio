@@ -130,7 +130,10 @@ mod tests {
             let mut replies = vec![Ok(vec![clock]), Ok(vec![])];
             // Nobody waits for a row or a table, and nothing is known about the instrument.
             let version = Rec::from_values(vec![("version", Value::from("8.4.6"))]);
-            replies.extend([Ok(vec![version]), Ok(vec![]), Ok(vec![]), Ok(vec![])]);
+            replies.push(Ok(vec![version]));
+            replies.extend(
+                ["how many wait for a row", "for whom", "who waits for a table", "the list"].map(|_| Ok(vec![])),
+            );
             replies.extend(LAST_STATEMENTS_SQLS.map(|_| Ok(vec![])));
             let mut io = Read::with(replies);
             io.shutdown = Some(shutdown);
