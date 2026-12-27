@@ -136,6 +136,8 @@ async fn an_analysis_knows_when_the_nodes_were_read_if_that_read_can_not_be_used
 async fn a_broken_entry_of_the_closest_read_costs_only_that_read() {
     let temporary = tempfile::tempdir().unwrap();
     let (root, mut outbox) = box_at(&temporary);
+    // Without an analysis the queue remembers nothing of a capture that could break.
+    install(&mut outbox, &automatic(Arc::default(), None)).await;
     let closest = original(&root, &nodes(&mut outbox, "11:59", true).await);
     let (from, until) = ("2020-01-01T11:59:00Z", "2020-01-01T11:59:01Z");
     let broken = format!("source_json='{{}}',collected_from='{from}',collected_until='{until}'");

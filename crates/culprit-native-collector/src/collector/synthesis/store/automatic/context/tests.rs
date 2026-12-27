@@ -75,7 +75,7 @@ fn largest() -> ContextPlan {
         points: context.iter().map(point).collect(),
         issues,
         refused: (context.len()..MAX_NAMED_WITH_MACHINES).map(refused).collect(),
-        recorded_at: "2020-01-01T12:00:00Z".into(),
+        recorded_at: canonical_time("2020-01-01T12:00:00Z").unwrap(),
         context,
     }
 }
