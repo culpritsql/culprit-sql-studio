@@ -22,7 +22,7 @@ fn a_read() -> Message {
 /// Each place that can hold a value holds one. No other place needs to be hidden.
 fn finding() -> Finding {
     let mut finding = Finding::from(unworded_finding());
-    let sql = r#"UPDATE "orders" SET note = 'private-note' WHERE id = 4111"#.into();
+    let sql = r#"UPDATE "orders" SET note = 'private-note' WHERE state = "paid" AND id = 4111"#.into();
     finding.title = a_read().render();
     finding.summary = TEXT.into();
     finding.subject = Subject { kind: SubjectKind::Index, name: NAME.into() };
@@ -132,14 +132,14 @@ fn changes(original: &Finding, shared: &Finding) -> Value {
 fn a_shared_finding_differs_from_the_original_in_these_places_and_no_other() {
     let roster = builtin_roster();
     let mut snapshot = snapshot_with_foreign_plans();
-    // Where double quotes can stand for a text, the word in them can be a value.
-    let as_a_name = r#"UPDATE "orders" SET note = '?' WHERE id = ?"#;
-    let as_a_text = r#"UPDATE "?" SET note = '?' WHERE id = ?"#;
+    // A word in double quotes can only be a name after UPDATE. After an equals sign some engines can take it for a text.
+    let as_a_name = r#"UPDATE "orders" SET note = '?' WHERE state = "paid" AND id = ?"#;
+    let as_a_text = r#"UPDATE "orders" SET note = '?' WHERE state = "?" AND id = ?"#;
     let engines: [(EngineId, &str); 6] = [
         (engine_ids::POSTGRES, as_a_name),
         (engine_ids::YUGABYTE, as_a_name),
         (engine_ids::CLICKHOUSE, as_a_name),
-        (engine_ids::SQLITE, as_a_name),
+        (engine_ids::SQLITE, as_a_text),
         (engine_ids::MYSQL, as_a_text),
         (engine_ids::MSSQL, as_a_text),
     ];
