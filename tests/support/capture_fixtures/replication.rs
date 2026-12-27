@@ -818,8 +818,8 @@ mod tests {
     #[test]
     fn every_case_seals_through_original_capture_and_native_receipts_without_changing_facts() {
         // Compact receipt JSON uses input order, sequence 200000 + case index and one-based ordinals.
-        // Format 97 changed only the export version: at 96 the same native records and receipt keys gave
-        // all 23 previous digests.
+        // Setting only format_version back to 97 and recomputing each payload digest reproduces
+        // all 23 previous receipt digests. The five empty batches have no payloads to change.
         let expected = include_str!("replication_receipts.sha256").lines().collect::<Vec<_>>();
         assert_eq!(expected.len(), ReplicationCase::ALL.len());
         let catalog = culprit_evidence::analytical::catalog::LogicalCatalog::new().unwrap();
