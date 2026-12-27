@@ -3193,7 +3193,7 @@ SQL Server profile availability and authority remain native-source decisions. Lo
 does not qualify Azure topology, managed permissions or production overhead.
 
 The export format, delivery schema digest and preparation version are strict contract identities. Their current
-definitions are owned by [export identity](../crates/culprit-core/src/telemetry/identity.rs),
+definitions are owned by [the capture protocol](../crates/culprit-protocol/src/custody.rs),
 [the shared schema catalog](../crates/culprit-evidence/src/analytical/catalog.rs) and
 [preparation](../crates/culprit-evidence/src/analytical/prepared.rs). Generate assets with the same collector build
 that will deliver the data. Incompatible contracts require new collector/recovery state; there is no migration of
