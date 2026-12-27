@@ -11,7 +11,7 @@ use culprit_model::{DatabaseIdentity, plan::digest};
 use culprit_protocol::{
     DiagnosticCaptureRef, DiagnosticEvidenceRef, SourcePartition,
     diagnostic_revision::FocusPlan,
-    own_focus::{BuildsOn, BuiltFrom, LaterRow, Provable},
+    own_focus::{BuildsOn, BuiltFrom, LaterRow, Provable, SelectionBasis},
 };
 
 /// Something of an engine that looks at each capture alone and compares nothing between them.
@@ -22,7 +22,7 @@ struct TwoCaptures {
 
 impl BuildsOn for TwoCaptures {
     fn built_from(&self) -> Option<BuiltFrom<'_>> {
-        Some(BuiltFrom { poll: self.poll.clone(), row: Some(&self.row) })
+        Some(BuiltFrom { poll: self.poll.clone(), selection: SelectionBasis::LaterRow(&self.row) })
     }
 }
 

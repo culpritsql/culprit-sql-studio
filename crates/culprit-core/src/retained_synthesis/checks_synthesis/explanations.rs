@@ -572,6 +572,14 @@ impl<'a> IncidentExplanations<'a> {
         let Some(capture) = capture else { return Ok(None) };
         let Some(read) = self.originals.capture(capture)? else { return Ok(None) };
         let read = read.projection();
+        if let Some(wait) = read.source().original_lock_wait() {
+            let Some(poll) = self.originals.capture(&wait)? else { return Ok(None) };
+            let recorded = activity::recorded(poll.projection())?;
+            let scope = read.source().own_scope().ok_or_else(|| locate_error!(invalid()))?;
+            if !crate::telemetry::is_proven(scope, &recorded.frame()?, None)? {
+                return Err(locate_error!(invalid()));
+            }
+        }
         if let Some(said) = read.source().investigation_snapshot().and_then(|fact| fact.asked_texts(capture)) {
             return Ok(Some(said));
         }

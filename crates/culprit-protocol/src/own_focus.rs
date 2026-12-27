@@ -187,8 +187,26 @@ pub trait ReadsAnswer<Source: HostSource, Fact>: FocusedQuestion {
 pub struct BuiltFrom<'a> {
     /// The poll with all of its rows.
     pub poll: DiagnosticCaptureRef,
-    /// The row of a later read, if it goes back to one.
-    pub row: Option<&'a DiagnosticEvidenceRef>,
+    /// How to check the selection against the original observations.
+    pub selection: SelectionBasis<'a>,
+}
+
+/// Only a later observation needs a second capture. The host can reconstruct a
+/// wait directly from the poll, even if all the participants have since left.
+#[derive(Clone, Copy)]
+pub enum SelectionBasis<'a> {
+    Poll,
+    LaterRow(&'a DiagnosticEvidenceRef),
+    LockWait { waiter: &'a DiagnosticEvidenceRef, participants: &'a AskedChain },
+}
+
+impl<'a> SelectionBasis<'a> {
+    pub fn later_row(self) -> Option<&'a DiagnosticEvidenceRef> {
+        match self {
+            Self::LaterRow(row) => Some(row),
+            Self::Poll | Self::LockWait { .. } => None,
+        }
+    }
 }
 
 /// A question or a signal of an engine, or a fact that names what a read of it was for.

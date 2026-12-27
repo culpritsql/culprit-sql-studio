@@ -14,7 +14,7 @@ pub(super) async fn poll(
     cancellation: &CancellationToken,
 ) -> Judged<Option<Box<DiagnosticInput>>> {
     let broken = || rule_broken!(DeliveryProblem::Integrity.error());
-    let row = match from.row {
+    let row = match from.selection.later_row() {
         Some(reference) => {
             let found = resolve_evidence(outbox, connection, reference, recovery, cancellation).await?;
             let Some(found) = found else { return Ok(None) };

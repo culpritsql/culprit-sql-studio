@@ -57,7 +57,14 @@ async fn a_native_lock_wait_without_duration_selects_its_question_but_unqualifie
     let episodes = &page.checkpoints[0].episodes;
     let [episode] = episodes.as_slice() else { panic!("one native lock question, without invented timed symptoms") };
     assert!(matches!(episode.signal, DiagnosticSignal::LockWait { .. }));
-    assert_eq!(roster(episode), [EpisodeQuestion::Primary(RecipeSelector::Focused(FocusedRecipeKind::Blocking))]);
+    let statements = culprit_mssql_portable::capture::MssqlFocusedRecipeKind::BlockingStatements;
+    assert_eq!(
+        roster(episode),
+        [
+            EpisodeQuestion::Preliminary(RecipeSelector::Focused(FocusedRecipeKind::Mssql(statements))),
+            EpisodeQuestion::Primary(RecipeSelector::Focused(FocusedRecipeKind::Blocking)),
+        ]
+    );
     assert!(harness.prepare(&CancellationToken::new()).await.unwrap().is_empty());
     assert_eq!(harness.backend.components.load(Ordering::SeqCst), 0);
     assert_eq!(harness.backend.verified.load(Ordering::SeqCst), 0);

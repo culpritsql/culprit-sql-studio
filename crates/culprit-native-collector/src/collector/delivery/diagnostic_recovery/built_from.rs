@@ -9,7 +9,7 @@ pub(super) async fn authenticate(
     from: &BuiltFrom<'_>,
 ) -> Result<RecoveredDiagnosticInput> {
     let poll = whole_poll(store, contract, &from.poll).await?;
-    let row = match from.row {
+    let row = match from.selection.later_row() {
         Some(reference) => Some(load_diagnostic_evidence(store, reference).await?),
         None => None,
     };

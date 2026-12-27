@@ -921,6 +921,6 @@ fn sql_server_follow_ups_keep_the_request_they_started_from() {
     })));
     assert_eq!(writers.selection_activity_focus(), Some(&request));
     let from = writers.built_from().unwrap();
-    assert_eq!((from.poll, from.row), (request.parent.capture_ref(), Some(&request.parent)));
+    assert_eq!((from.poll, from.selection.later_row()), (request.parent.capture_ref(), Some(&request.parent)));
     assert!(memory.built_from().is_none(), "its request is the only row that it goes back to");
 }

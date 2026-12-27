@@ -16,7 +16,7 @@ impl CaptureStore {
         if poll.parent != from.poll || !poll.source.is_poll() {
             return Err(rule_broken!());
         }
-        let row = from.row.map(|reference| self.diagnostic_reference(reference)).transpose()?;
+        let row = from.selection.later_row().map(|reference| self.diagnostic_reference(reference)).transpose()?;
         let row = row.as_ref().map(|(source, row)| (source, &row.record));
         if !is_proven(built, &poll.activity_frame()?, row)? {
             return Err(rule_broken!());

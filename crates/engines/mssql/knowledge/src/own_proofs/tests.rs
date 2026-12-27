@@ -12,7 +12,7 @@ use crate::{
 };
 use culprit_model::{MeasurementScope, plan::digest};
 use culprit_mssql_portable::reports::focus::FocusSourceState;
-use culprit_protocol::activity::ActivityWaitFocus;
+use culprit_protocol::{DiagnosticEvidenceRef, activity::ActivityWaitFocus};
 
 type Fact = MssqlFact<MssqlActivityPoint, ActivitySource, ()>;
 type Question = MssqlDiagnosticFocus<MssqlActivityPoint>;
@@ -45,7 +45,7 @@ impl Poll {
     /// Whether every capture fits that the engine asks for. That they also belong together is the host's to say.
     fn proves(&self, built: &impl Provable<ActivitySource, MssqlActivityPoint, Fact>, read: Option<&PageRead>) -> bool {
         let poll = frame(&self.source, &self.rows, &self.receipts, self.complete);
-        let from_read = built.built_from().is_some_and(|from| from.row.is_some());
+        let from_read = built.built_from().is_some_and(|from| from.selection.later_row().is_some());
         assert!(from_read || read.is_none_or(|read| !built.is_shown_by_row(&read.row())), "it goes back to no read");
         from_read == read.is_some()
             && read.is_none_or(|read| built.is_shown_by_row(&read.row()))
@@ -145,7 +145,7 @@ fn possible_writers_are_read_only_after_the_poll_and_the_page_that_name_them() {
     for built in [question.built_from(), selected.built_from(), answered.built_from()] {
         let from = built.unwrap();
         assert_eq!(from.poll, poll.capture());
-        assert_eq!(from.row, Some(&focus.page));
+        assert_eq!(from.selection.later_row(), Some(&focus.page));
     }
 
     let mut alone = poll.clone();
@@ -209,7 +209,7 @@ fn a_task_and_its_page_come_from_a_read_for_tasks() {
     assert!(shown(&poll, Some(&read.clone().paired_with(None))), "a person can read the pages of a whole database");
     assert!(!shown(&poll, None));
     let from = question.built_from().unwrap();
-    assert_eq!((from.poll, from.row), (poll.capture(), Some(&focus.page)));
+    assert_eq!((from.poll, from.selection.later_row()), (poll.capture(), Some(&focus.page)));
 
     let mut for_a_request = read.clone();
     for_a_request.scope = writers(&poll).1.scope;
@@ -258,7 +258,7 @@ fn the_tasks_of_a_poll_are_asked_about_with_exactly_the_requests_that_it_saw() {
         [question(&context, &named).built_from(), selected(&context, &named).built_from(), answered.built_from()]
     {
         let from = from.unwrap();
-        assert_eq!((from.poll, from.row), (poll.capture(), None));
+        assert_eq!((from.poll, from.selection.later_row()), (poll.capture(), None));
     }
 
     let mut omitted = named.clone();
@@ -282,7 +282,7 @@ fn an_answer_about_one_request_names_the_poll_that_says_who_blocked_it() {
     let poll = Poll::new();
     let (focus, read) = writers(&poll);
     let from = read.scope.built_from().unwrap();
-    assert_eq!((from.poll, from.row), (poll.capture(), None));
+    assert_eq!((from.poll, from.selection.later_row()), (poll.capture(), None));
     assert!(poll.proves(&read.scope, None));
     let mut next_statement = poll.clone();
     next_statement.rows[0].statement_identity = Some(culprit_model::NativeIdentity::new("the-next-statement"));

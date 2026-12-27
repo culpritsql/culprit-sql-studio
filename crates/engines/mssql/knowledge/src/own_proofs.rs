@@ -16,9 +16,9 @@ use crate::{
 };
 use culprit_model::Result;
 use culprit_protocol::{
-    DiagnosticCaptureRef, DiagnosticEvidenceRef, NativeReadContext,
-    activity::{ActivityFrameEvidence, ActivityLock, ActivityRequestFocus, RequestPoint, RequestSession},
-    own_focus::{BuildsOn, BuiltFrom, FocusedQuestion, LaterRow, Provable},
+    DiagnosticCaptureRef, NativeReadContext,
+    activity::{ActivityFrameEvidence, ActivityLock, ActivityRequestFocus, AskedChain, RequestPoint, RequestSession},
+    own_focus::{BuildsOn, BuiltFrom, FocusedQuestion, LaterRow, Provable, SelectionBasis},
 };
 
 /// A row that a later read of SQL Server found.
@@ -28,6 +28,7 @@ pub(crate) type OwnLaterRow<'a, N, L, Source, Row> = LaterRow<'a, Source, MssqlF
 enum Basis<'a, Request> {
     /// A request of a poll. The others of that poll say who blocked it.
     Request(&'a ActivityRequestFocus<Request>),
+    LockWait(&'a ActivityRequestFocus<Request>, &'a AskedChain),
     /// The requests of a poll that may write the page that one of them waited for, as a later read found it.
     Writers(&'a PageWaitWriterFocus<Request>),
     /// The page that a task of a request of a poll waited for, as a later read found it.
@@ -46,13 +47,16 @@ struct TasksOfPoll<'a, Request> {
 
 impl<'a, Request> Basis<'a, Request> {
     fn built_from(self) -> BuiltFrom<'a> {
-        let (parent, row): (&DiagnosticEvidenceRef, _) = match self {
-            Self::Request(focus) => (&focus.parent, None),
-            Self::Writers(focus) => (&focus.waiter.participant.parent, Some(&focus.page)),
-            Self::Holders(focus) => (&focus.participant.parent, Some(&focus.page)),
-            Self::Tasks(tasks) => return BuiltFrom { poll: tasks.poll, row: None },
+        let (parent, selection) = match self {
+            Self::Request(focus) => (&focus.parent, SelectionBasis::Poll),
+            Self::LockWait(focus, participants) => {
+                (&focus.parent, SelectionBasis::LockWait { waiter: &focus.parent, participants })
+            }
+            Self::Writers(focus) => (&focus.waiter.participant.parent, SelectionBasis::LaterRow(&focus.page)),
+            Self::Holders(focus) => (&focus.participant.parent, SelectionBasis::LaterRow(&focus.page)),
+            Self::Tasks(tasks) => return BuiltFrom { poll: tasks.poll, selection: SelectionBasis::Poll },
         };
-        BuiltFrom { poll: parent.capture_ref(), row }
+        BuiltFrom { poll: parent.capture_ref(), selection }
     }
 }
 
@@ -65,7 +69,7 @@ where
         poll: &ActivityFrameEvidence<'_, RequestPoint<N, L>, Source>,
     ) -> Result<bool> {
         Ok(match self {
-            Self::Request(focus) => poll.row(&focus.original.key).is_some_and(|seen| {
+            Self::Request(focus) | Self::LockWait(focus, _) => poll.row(&focus.original.key).is_some_and(|seen| {
                 seen.reference.is_some_and(|reference| focus.matches_parent(poll.source(), seen.observation, reference))
             }),
             Self::Writers(focus) => focus.matches_activity_frame(poll),
@@ -88,7 +92,7 @@ where
                 matches!(row.scope, MssqlFact::PageWaitTargetsScope { .. })
                     && focus.matches_page(row.source, page, row.reference)
             }
-            Self::Request(_) | Self::Tasks(_) => false,
+            Self::Request(_) | Self::LockWait(..) | Self::Tasks(_) => false,
         }
     }
 }
@@ -140,7 +144,7 @@ where
 impl<Request> MssqlDiagnosticFocus<Request> {
     fn basis(&self) -> Option<Basis<'_, Request>> {
         Some(match self {
-            Self::BlockingStatements { focus, .. } => Basis::Request(focus),
+            Self::BlockingStatements { focus, chain } => Basis::LockWait(focus, chain),
             Self::PageWaitWriters { focus } => Basis::Writers(focus),
             Self::PageTaskHolders { focus } => Basis::Holders(focus),
             Self::PageWaitTasks { focus, original_context, original_requests } => Basis::Tasks(TasksOfPoll {
@@ -156,7 +160,7 @@ impl<Request> MssqlDiagnosticFocus<Request> {
 impl<Request, Source, Row> MssqlFact<Request, Source, Row> {
     fn basis(&self) -> Option<Basis<'_, Request>> {
         Some(match self {
-            Self::BlockingStatementsScope { result } => Basis::Request(&result.focus),
+            Self::BlockingStatementsScope { result } => Basis::LockWait(&result.focus, &result.asked),
             Self::FocusedPageWaitScope { result } => Basis::Request(&result.focus.participant),
             Self::PageWaitWritersSelection(focus) | Self::PageWaitWritersScope { focus, .. } => Basis::Writers(focus),
             Self::PageTaskHoldersSelection(focus) | Self::PageTaskHoldersScope { focus, .. } => Basis::Holders(focus),
@@ -236,7 +240,10 @@ where
 /// A task's wait for a page. Every other signal comes from the poll itself.
 impl BuildsOn for MssqlDiagnosticSignal {
     fn built_from(&self) -> Option<BuiltFrom<'_>> {
-        self.task_point().map(|point| BuiltFrom { poll: point.parent.capture_ref(), row: Some(point.page) })
+        self.task_point().map(|point| BuiltFrom {
+            poll: point.parent.capture_ref(),
+            selection: SelectionBasis::LaterRow(point.page),
+        })
     }
 }
 

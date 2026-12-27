@@ -497,7 +497,7 @@ impl Files {
                 }
                 // A report that goes back to a later row is checked with that row and the whole poll below.
                 let from = source.own_scope().and_then(BuildsOn::built_from);
-                if from.is_none_or(|from| from.row.is_none())
+                if from.is_none_or(|from| from.selection.later_row().is_none())
                     && let Some(focus) = focus
                 {
                     self.verify_focus_parent(focus)?;

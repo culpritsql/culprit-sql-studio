@@ -56,6 +56,12 @@ impl CollectionDescription {
         let scope = self.own_scope().filter(|_| self.observation.covers_request());
         let scope = scope.ok_or_else(|| locate_error!(invalid()))?;
         DiagnosticOriginals::new(self, capture, rows)?;
+        if self.original_lock_wait().is_some() {
+            let frame = poll.ok_or_else(|| locate_error!(invalid()))?;
+            if !crate::telemetry::is_proven(scope, frame, None)? {
+                return Err(locate_error!(invalid()));
+            }
+        }
         let observed = |row: &DiagnosticOriginalRow<'a>| Some((row.reference, row.record.operational()?));
         let rows = rows.iter().map(observed).collect::<Option<Vec<_>>>();
         let mut rows = rows.ok_or_else(|| locate_error!(invalid()))?;

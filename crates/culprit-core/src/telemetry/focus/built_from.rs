@@ -9,10 +9,10 @@ use crate::{
 };
 use culprit_model::CaptureIdentity;
 use culprit_protocol::{
-    DiagnosticCaptureRef,
+    DiagnosticCaptureRef, NativeRecordIdentity,
     activity::ActivityFrameRow,
     diagnostic_revision::FocusPlan,
-    own_focus::{BuildsOn, BuiltFrom, FromLaterRow, LaterRow, Provable},
+    own_focus::{BuildsOn, BuiltFrom, FromLaterRow, LaterRow, Provable, SelectionBasis},
 };
 
 /// The captures that a read goes back to. The ledger keeps them until the read has its diagnosis. A question names its
@@ -23,7 +23,7 @@ pub fn originals_of_read(question: Option<&DiagnosticFocus>, read_for: Option<&E
         return question.references().map(|reference| reference.capture.clone()).collect();
     }
     let Some(from) = read_for.and_then(BuildsOn::built_from) else { return Vec::new() };
-    std::iter::once(from.poll.capture).chain(from.row.map(|row| row.capture.clone())).collect()
+    std::iter::once(from.poll.capture).chain(from.selection.later_row().map(|row| row.capture.clone())).collect()
 }
 
 /// Something that an engine can check against captures of this host.
@@ -57,7 +57,7 @@ impl DiagnosticFocus {
         record: &TelemetryRecord,
     ) -> Option<bool> {
         let fits = || source.later_row(reference, record).is_some_and(|row| self.is_shown_by_row(&row));
-        (self.built_from()?.row? == reference).then(|| !fits())
+        (self.built_from()?.selection.later_row()? == reference).then(|| !fits())
     }
 }
 
@@ -111,6 +111,12 @@ impl CollectionDescription {
         }
     }
 
+    /// An answer for the participants of a wait can name only the chain of the original poll.
+    pub(crate) fn original_lock_wait(&self) -> Option<DiagnosticCaptureRef> {
+        let from = self.own_scope()?.built_from()?;
+        matches!(from.selection, SelectionBasis::LockWait { .. }).then_some(from.poll)
+    }
+
     /// The poll that this read was for, as its engine says. That only tells which capture to load: whoever loads it still
     /// checks that the two belong together.
     pub fn original_poll(&self) -> Option<DiagnosticCaptureRef> {
@@ -146,12 +152,24 @@ pub fn is_proven(
     row: Option<(&CollectionDescription, &TelemetryRecord)>,
 ) -> Result<bool> {
     let Some(from) = built.built_from() else { return Ok(false) };
-    if !poll.source().is_poll() || !poll.belongs_to(&from.poll) || from.row.is_some() != row.is_some() {
+    if !poll.source().is_poll() || !poll.belongs_to(&from.poll) || from.selection.later_row().is_some() != row.is_some()
+    {
         return Ok(false);
     }
-    if let Some((reference, (source, record))) = from.row.zip(row) {
+    if let Some((reference, (source, record))) = from.selection.later_row().zip(row) {
         let row = source.later_row(reference, record).filter(|row| was_read_for(row, poll, &from.poll));
         if !row.is_some_and(|row| built.is_shown_by_row(&row)) {
+            return Ok(false);
+        }
+    }
+    if let SelectionBasis::LockWait { waiter, participants } = from.selection {
+        let NativeRecordIdentity::Activity(key) = &waiter.native_key else { return Ok(false) };
+        let Some((request, parent)) = poll.established_row(key) else { return Ok(false) };
+        // A genuine request from the same poll can still be unrelated to this wait.
+        if parent != waiter
+            || request.waiting_on_lock != Some(true)
+            || culprit_checks::blocking::rest_of_the_chain(&poll.into(), key, None) != *participants
+        {
             return Ok(false);
         }
     }
