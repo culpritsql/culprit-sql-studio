@@ -72,3 +72,32 @@ impl YugabyteAcquisition {
         (self.base, self.facts)
     }
 }
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use culprit_check_kit::test_support::ScanFixture;
+    use culprit_model::DatabaseIdentity;
+
+    #[test]
+    fn a_local_oid_cannot_disambiguate_databases_on_different_clusters() {
+        for incarnation in [None, Some("42")] {
+            let fixture = ScanFixture::of(&culprit_yugabyte_portable::PROFILE)
+                .with(|fields| {
+                    fields.workload = None;
+                    let mut identity = DatabaseIdentity::server(
+                        culprit_yugabyte_portable::ID,
+                        &fields.server.database,
+                        "fixture.invalid",
+                        5433,
+                        None,
+                    );
+                    identity.incarnation = incarnation.map(str::to_owned);
+                    fields.identity = Some(identity);
+                })
+                .admit();
+            let attempt = YugabyteAcquisition::new(fixture.base().clone(), ScanFacts::default());
+            assert_eq!(attempt.is_ok(), incarnation.is_none());
+        }
+    }
+}

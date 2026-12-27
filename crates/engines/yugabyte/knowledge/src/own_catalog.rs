@@ -28,3 +28,20 @@ impl OwnCatalog for Catalog {
         index.own.is_some()
     }
 }
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use culprit_check_kit::test_support::ScanFixture;
+
+    #[test]
+    fn applying_an_index_to_another_table_requires_its_docdb_layout() {
+        let fixture = ScanFixture::of(&culprit_yugabyte_portable::PROFILE)
+            .index("orders", "by_store", &["store_id"], |_| {})
+            .admit();
+        let row = &fixture.base().fields().indexes[0];
+        let layout = DocdbIndex { hash_columns: vec!["store_id".into()], tablets: Some(5) };
+        assert!(Catalog::accepts_index(None, KeptIndex::<Catalog> { row, own: Some(&layout) }));
+        assert!(!Catalog::accepts_index(None, KeptIndex::<Catalog> { row, own: None }));
+    }
+}

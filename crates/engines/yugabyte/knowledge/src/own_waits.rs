@@ -169,3 +169,36 @@ pub(crate) fn node_resources(resources: &NodeResources) -> String {
     }
     text
 }
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::{
+        evidence::unavailable_node,
+        operational_fixture::{FROM, NODE, UNTIL},
+        reads,
+    };
+    use culprit_yugabyte_portable::reports::{
+        CLUSTER_WAITS_DISPLAY_ROWS as LIMIT, QueryTermination, TerminationReason,
+    };
+
+    #[test]
+    fn a_summary_says_that_it_omitted_rows_only_when_the_saved_list_exceeds_the_display_limit() {
+        for count in [LIMIT, LIMIT + 1] {
+            let nodes = (0..count).map(|id| unavailable_node(format!("{:032x}", id + 1))).collect();
+            let resources = reads::resources::reading(FROM.into(), UNTIL.into(), nodes);
+            let events = (0..count)
+                .map(|id| QueryTermination {
+                    node: Some(NODE.into()),
+                    query_id: Some((id + 100).to_string()),
+                    started_at: None,
+                    ended_at: FROM.into(),
+                    reason: TerminationReason::Sigkill,
+                })
+                .collect();
+            let history = reads::terminations::saved(NODE, FROM, true, false, events).unwrap();
+            assert_eq!(node_resources(&resources).contains(&t!("waits.yugabyte.first_nodes")), count > LIMIT);
+            assert_eq!(terminations(&history).contains(&t!("waits.yugabyte.first_records")), count > LIMIT);
+        }
+    }
+}

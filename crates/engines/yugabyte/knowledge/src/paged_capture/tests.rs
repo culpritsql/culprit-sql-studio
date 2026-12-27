@@ -182,3 +182,26 @@ fn the_sums_of_all_statements_belong_to_a_node_too() {
     assert!(!accepts(PageRead::Statements, MeasurementScope::Database));
     assert!(!accepts(PageRead::Definitions, MeasurementScope::Node));
 }
+
+#[test]
+fn only_statistics_have_a_node_counter_envelope_among_catalog_definitions() {
+    use culprit_model::catalog::CatalogEvidence;
+    let catalog = |kind| {
+        let read = header(PageRead::Schema(SchemaRead::Catalog(kind)));
+        let row = CatalogRow {
+            native_id: "141".into(),
+            properties: [("relation_oid".into(), "17".into())].into(),
+            digests: Default::default(),
+            definition: None,
+            has_definition: false,
+        };
+        read.catalog(PageRow::Catalog(kind, row)).unwrap()
+    };
+    assert!(matches!(catalog(CatalogDefinitionKind::Columns), CatalogEvidence::Definition(_)));
+    let CatalogEvidence::Counters(statistics) = catalog(CatalogDefinitionKind::Statistics) else {
+        panic!("statistics need their scope")
+    };
+    assert_eq!(statistics.counters.scope, MeasurementScope::Node);
+    assert_eq!(statistics.counters.identity.qualifiers["node"], NODE);
+    assert!(statistics.counters.counters.is_empty());
+}

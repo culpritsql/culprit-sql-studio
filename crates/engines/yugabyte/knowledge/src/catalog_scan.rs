@@ -690,6 +690,29 @@ mod tests {
     }
 
     #[test]
+    fn retained_tables_keep_the_partitioned_parent_distinct_from_its_physical_relations() {
+        for (kind, expected) in
+            [("p", culprit_yugabyte_portable::PARTITIONED_TABLE_KIND), ("r", "docdb"), ("m", "docdb")]
+        {
+            let properties = [
+                ("schema_name".into(), "public".into()),
+                ("name".into(), "orders".into()),
+                ("has_pk".into(), "t".into()),
+                ("kind".into(), kind.into()),
+            ]
+            .into();
+            let table = project_archived_table(&properties, None).unwrap();
+            assert_eq!(table.kind.as_deref(), Some(expected));
+        }
+    }
+
+    #[test]
+    fn a_retained_key_compares_collations_only_against_collatable_user_columns() {
+        let sql = OriginalRelation::Index.sql(10);
+        assert!(sql.contains("a.attnum > 0 AND a.attcollation <> 0"), "{sql}");
+    }
+
+    #[test]
     fn both_reads_of_the_indexes_compare_keys_by_all_that_orders_them() {
         for sql in [indexes_sql(), OriginalRelation::Index.sql(10)] {
             assert!(
