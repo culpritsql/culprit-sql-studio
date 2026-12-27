@@ -13,7 +13,7 @@ use crate::collector::fleet::journal::FocusedStage;
 use crate::collector::fleet::schedule::Job;
 use crate::collector::fleet::schedule::Scheduler;
 use crate::collector::fleet::schedule::Work;
-use crate::collector::fleet::scheduler::Outcome;
+use crate::collector::fleet::scheduler::{LoadCheck, Outcome, RefusedBy};
 use crate::collector::fleet::storage::CaptureStorage;
 use crate::collector::fleet::work;
 use crate::collector::fleet::work::WorkResult;
@@ -21,12 +21,15 @@ use crate::collector::outbox::DiagnosticInputState;
 use crate::collector::outbox::Outbox;
 use culprit_core::evidence::NativeRange;
 use culprit_core::telemetry::*;
-use culprit_model::{CaptureIdentity, ErrorCode, coverage::StateSourceCoverage, error_detail::CollectionStop};
+use culprit_model::{
+    CaptureIdentity, ErrorCode, coverage::StateSourceCoverage, error::PressureReading, error_detail::CollectionStop,
+};
 use culprit_mssql::request_work::page_waits::{PageWaitRelation, PageWaitRequestState};
 use culprit_protocol::{
     ActivitySnapshotDescription, CollectionStatus, CollectionSubject, DiagnosticAnalysisStatus, DiagnosticLifecycle,
     FleetCollectionEvent, FleetWork, SourceWorkState,
     collector_fleet::{ActivityPolicy, DiagnosticAnalysisIssue},
+    read_metrics::ReadCost,
 };
 use std::{path::Path, sync::atomic::Ordering, time::Duration};
 use tokio::time::Instant;
@@ -296,6 +299,22 @@ impl Runtime {
 
     pub(super) async fn finish(&mut self, outcome: Outcome) {
         self.scheduler.finish(self.started.elapsed(), outcome).unwrap();
+        self.persist_completion().await;
+    }
+
+    /// The next periodic read asks the server for its load, and this is what it finds.
+    pub(super) async fn refuse_a_read(&mut self, load: PressureReading) {
+        self.started -= self.scheduler.wait_allowed(self.started.elapsed(), |_| false);
+        let read = self.scheduler.take_allowed(self.started.elapsed(), |_| false).unwrap().unwrap();
+        assert!(matches!(read, Work::Scheduled(_)));
+        self.persist_admission().await;
+        let refused_by = Some(RefusedBy { scope: load.scope, resource: load.load().map(|load| load.resource) });
+        let check = LoadCheck { refused_by, reading: Some(load), passed: vec![] };
+        self.scheduler.settle(self.started.elapsed(), Outcome::Pressure, ReadCost::default(), &check).unwrap();
+        self.persist_completion().await;
+    }
+
+    async fn persist_completion(&mut self) {
         let update = self.scheduler.completion_checkpoint(self.started.elapsed(), chrono::Utc::now()).unwrap();
         self.scheduler.persisted(self.fixture.journal.update_scheduler(update).await.unwrap()).unwrap();
     }
@@ -685,11 +704,11 @@ async fn route_replacement_after_enrollment_withholds_before_factory_or_capture(
     runtime.finish(result.outcome).await;
 }
 
-/// Shortly after the trouble a read can still find what the sessions ran, so a busy server is asked a while longer. The
-/// samples of this test are years old, so its first try after the trouble is the last one.
+/// Shortly after a wait for a lock a read can still find what the sessions ran, so a busy server is asked a while longer.
+/// The samples of this test are years old, so its first try after the trouble is the last one.
 #[tokio::test]
 async fn a_busy_server_ends_the_general_question_only_long_after_the_trouble() {
-    let mut runtime = Runtime::new().await;
+    let mut runtime = super::chain::on_a_server_that_remembers().await;
     assert!(runtime.enroll().await);
     runtime.fixture.backend.focus_failure = Some(CollectionStop::Pressure);
     let put_off = Some(DiagnosticAnalysisIssue::PutOff { load: too_busy() });

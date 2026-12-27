@@ -1,10 +1,11 @@
 //! A server that is too busy for 18 minutes: who asks whether that is over, how often, and who goes first afterwards.
-use super::super::pressure::Pressure;
+use super::super::pressure::{Looks, Pressure};
 use super::super::tests::pools;
 use super::*;
 use crate::fleet::admission_state::{Load, RestState};
 use culprit_model::LimitedResource::{Cpu, DataReads, LogWrites, MemoryGrants, ServerMemory, Workers};
 use culprit_model::MeasurementScope::{self as Scope, Database, Pool, Server};
+use culprit_model::error::PressureReading;
 
 const BUSY: std::ops::Range<u64> = 1_200..1_200 + 18 * 60;
 const END: u64 = BUSY.end + 1_800;
@@ -14,7 +15,7 @@ fn refused_by(scope: Option<Scope>) -> LoadCheck {
     scope.map_or_else(LoadCheck::default, busy)
 }
 fn refused_for(scope: Scope, resource: Option<LimitedResource>) -> LoadCheck {
-    LoadCheck { refused_by: Some(RefusedBy { scope, resource }), passed: vec![] }
+    LoadCheck { refused_by: Some(RefusedBy { scope, resource }), ..LoadCheck::default() }
 }
 
 /// One turn of a read.
@@ -492,7 +493,7 @@ const RESOURCES: [LimitedResource; 6] = [Cpu, ServerMemory, Workers, DataReads, 
 /// What the source of a read measured before that read went on: everything has room, but this.
 fn all_but(scope: Scope, full: Option<LimitedResource>) -> LoadCheck {
     let low = RESOURCES.into_iter().filter(|resource| Some(*resource) != full);
-    LoadCheck { refused_by: None, passed: low.map(|resource| MeasuredLoad { scope, resource }).collect() }
+    LoadCheck { passed: low.map(|resource| MeasuredLoad { scope, resource }).collect(), ..LoadCheck::default() }
 }
 
 /// So the question about a shortage is asked while it lasts, and its answer doesn't let the others make it worse.
@@ -584,16 +585,16 @@ fn a_read_that_is_refused_for_what_it_says_it_does_not_add_to_waits_like_for_an_
 /// if nobody knows what it is.
 #[test]
 fn the_read_that_explains_a_busy_processor_goes_on_only_while_that_is_the_known_cause() {
-    let explains = AskedRead {
-        uses: ReadUse { may_run_at_high_cpu: true, ..ReadUse::EVERYTHING },
-        is_poll: false,
-        ..background("1")
-    };
+    let explains = AskedRead { uses: ReadUse { may_run_at_high_cpu: true, ..ReadUse::EVERYTHING }, ..blind("1") };
     for full in RESOURCES.map(Some).into_iter().chain([None]) {
         let mut pool = ResourceAdmission::default();
         pool.learn(OutcomeKind::Pressure, &refused_for(Server, full), background("0"), seconds(10));
-        let rests = if full == Some(Cpu) { 0 } else { 70 };
-        assert_eq!(pool.pressure.rests_until(explains), seconds(rests), "{full:?}");
+        let rests = pool.pressure.rests_until(explains);
+        match full {
+            Some(Cpu) => assert_eq!(rests, seconds(0)),
+            Some(_) => assert_eq!(rests, seconds(70), "{full:?}"),
+            None => assert!(rests > seconds(86_400), "somebody has to measure first"),
+        }
         assert_eq!(pool.pressure.rests_until(background("1")), seconds(70), "{full:?}");
     }
     let mut pool = ResourceAdmission::default();
@@ -607,8 +608,199 @@ fn the_read_that_explains_a_busy_processor_goes_on_only_while_that_is_the_known_
     let rest = pool.pressure.state(seconds(30)).unwrap();
     pool.learn(OutcomeKind::Complete, &LoadCheck::default(), explains, seconds(30));
     assert_eq!(pool.pressure.state(seconds(30)).unwrap(), rest);
-    pool.learn(OutcomeKind::Pressure, &refused_for(Server, Some(Cpu)), explains, seconds(40));
-    assert_eq!(pool.pressure.rests_until(explains), seconds(160), "the second refusal in a row");
+    let looks = AskedRead { looks: Looks::EVERYWHERE, ..explains };
+    pool.learn(OutcomeKind::Pressure, &refused_for(Server, Some(Cpu)), looks, seconds(40));
+    assert_eq!(pool.pressure.rests_until(looks), seconds(160), "the second refusal in a row");
+}
+
+/// A question whose source looks at nothing before it.
+fn blind(target: &str) -> AskedRead<'_> {
+    AskedRead { looks: Looks::default(), ..background(target) }
+}
+
+/// The rest is over after a minute, but nobody has looked since. Every read uses the processor, and nobody knows what it
+/// adds to a load without a number.
+#[test]
+fn a_question_that_looks_at_nothing_waits_until_another_read_has_found_room() {
+    let is_open = |pool: &ResourceAdmission, read| pool.pressure.rests_until(read) > seconds(86_400);
+    for scope in [Database, Pool, Server] {
+        for full in RESOURCES.map(Some).into_iter().chain([None]) {
+            let mut pool = ResourceAdmission::default();
+            let refusal = refused_for(scope, full);
+            pool.learn(OutcomeKind::Pressure, &refusal, background("0"), seconds(10));
+            let waits = full.is_none_or(|full| full == Cpu);
+            assert_eq!(is_open(&pool, blind("0")), waits, "{full:?} of {scope:?}");
+            assert_eq!(pool.pressure.rests_until(background("0")), seconds(70), "{full:?} of {scope:?}");
+            // This one has been refused for the same load by its own source, so it looks again.
+            let mut looks = Looks::default();
+            looks.learn(&refusal);
+            assert_eq!(pool.pressure.rests_until(AskedRead { looks, ..blind("0") }), seconds(70));
+            // Also after two hours without a measurement. The next refusal is still about something new.
+            pool.learn(OutcomeKind::Complete, &LoadCheck::default(), blind("0"), seconds(7_200));
+            assert_eq!(is_open(&pool, blind("0")), waits, "{full:?} of {scope:?}");
+            pool.learn(OutcomeKind::Pressure, &refusal, background("0"), seconds(7_300));
+            assert_eq!(pool.pressure.rests_until(background("0")), seconds(7_360), "{full:?} of {scope:?}");
+            pool.learn(OutcomeKind::Complete, &all_but(scope, None), background("0"), seconds(7_400));
+            assert_eq!(pool.pressure.rests_until(blind("0")), seconds(0), "{full:?} of {scope:?}");
+        }
+    }
+    // Where the server itself refused the read, no check can tell when that is over.
+    let mut pool = ResourceAdmission::default();
+    pool.learn(OutcomeKind::Pressure, &LoadCheck::default(), background("0"), seconds(10));
+    assert_eq!(pool.pressure.rests_until(blind("0")), seconds(70));
+}
+
+/// What the poll for deadlocks can do for whoever waits.
+#[derive(Clone, Copy, Debug, PartialEq)]
+enum DeadlockPoll {
+    On,
+    Off,
+    /// It fails before it has looked at any load.
+    WithoutItsRight,
+    /// As on a SQL Server of its own.
+    WithoutACheck,
+}
+
+/// No other read has to look at the load for the next hour, and the one that found it is gone with its incident. The
+/// result says when somebody looked at that load, and when the question went out.
+fn wait_for_room(
+    scope: Scope,
+    full: Option<LimitedResource>,
+    deadlocks: DeadlockPoll,
+    somebody_waits: bool,
+) -> (Vec<u64>, Option<u64>) {
+    // The second one reads the pool itself. The reads of a database look at that database and at its server.
+    let mut fleet = FleetInventory { targets: vec![pools::pool_member(0, "west"), pools::pool_member(1, "west")] };
+    for target in &mut fleet.targets {
+        let is_pool = target.id == "1";
+        let is_here = |schedule: &FleetSchedule| match &*schedule.id {
+            "live" => !is_pool,
+            "deadlocks" => !is_pool && deadlocks != DeadlockPoll::Off,
+            id => id == "history",
+        };
+        target.schedules.retain(is_here);
+        target.schedules.iter_mut().filter(|schedule| schedule.id == "history").for_each(|it| it.every_seconds = 3_600);
+    }
+    let whose = if scope == Pool { "1" } else { "0" };
+    let (mut scheduler, mut state) = initialize(&fleet);
+    let (mut now, mut is_told, mut looked) = (0, false, vec![]);
+    while now < 1_500 {
+        now = next_start(&scheduler, now);
+        let (outcome, load) = match reserve(&mut scheduler, &mut state, now) {
+            Work::Scheduled(read) if read.schedule.id == "live" => (Outcome::Complete, LoadCheck::default()),
+            Work::Scheduled(read) if read.schedule.id == "deadlocks" && deadlocks == DeadlockPoll::WithoutItsRight => {
+                (Outcome::ReadUnavailable, LoadCheck::default())
+            }
+            Work::Scheduled(read) if read.schedule.id == "deadlocks" && deadlocks == DeadlockPoll::WithoutACheck => {
+                (Outcome::Complete, LoadCheck::default())
+            }
+            Work::Scheduled(read) if read.target != whose => {
+                let measured = if read.target == "1" { all_but(Pool, None) } else { with_room(&[Database, Server]) };
+                (Outcome::Complete, measured)
+            }
+            Work::Scheduled(_) if SHORT.contains(&now) => {
+                looked.push(now);
+                (Outcome::Pressure, refused_for(scope, full))
+            }
+            Work::Scheduled(_) => {
+                looked.push(now);
+                (Outcome::Complete, all_but(scope, None))
+            }
+            Work::Focused(_) => return (looked.into_iter().filter(|at| SHORT.start <= *at).collect(), Some(now)),
+        };
+        now += 1;
+        settle(&mut scheduler, &mut state, now, outcome, &load);
+        if now >= SHORT.start && !is_told {
+            is_told = true;
+            let pool = scheduler.resources.get_mut("west").unwrap();
+            pool.learn(OutcomeKind::Pressure, &refused_for(scope, full), background(whose), seconds(now));
+            if somebody_waits {
+                enqueue(&mut scheduler, &mut state, job(&fleet, "workers", "blind"), now);
+            }
+        }
+    }
+    (looked.into_iter().filter(|at| SHORT.start <= *at).collect(), None)
+}
+const SHORT: std::ops::Range<u64> = 300..900;
+
+#[test]
+fn while_a_question_waits_for_a_measurement_a_read_that_looks_goes_out_every_minute_also_before_it_is_due() {
+    use DeadlockPoll::{Off, On, WithoutACheck, WithoutItsRight};
+    for scope in [Database, Server, Pool] {
+        for deadlocks in [On, Off, WithoutItsRight, WithoutACheck] {
+            for full in [None, Some(Cpu)] {
+                let case = format!("{full:?} of {scope:?}, deadlocks {deadlocks:?}");
+                let (looked, asked) = wait_for_room(scope, full, deadlocks, true);
+                assert!(looked[0] <= SHORT.start + 2 * LONGEST_GAP, "{case}: {looked:?}");
+                assert!(gaps(&looked).all(|gap| (59..=2 * LONGEST_GAP).contains(&gap)), "{case}: {looked:?}");
+                let (found_room, asked) = (*looked.last().unwrap(), asked.expect(&case));
+                assert!(SHORT.end <= found_room && found_room < asked, "{case}: {asked} after {looked:?}");
+                assert!(asked <= found_room + 30, "{case}: {asked} after {looked:?}");
+            }
+        }
+    }
+    for full in [None, Some(Cpu)] {
+        assert_eq!(wait_for_room(Server, full, Off, false), (vec![], None), "nobody needs to know it, {full:?}");
+    }
+    let (looked, asked) = wait_for_room(Server, Some(Workers), Off, true);
+    assert_eq!(looked, [0; 0], "a question goes on after the rest for a load that not every read adds to");
+    assert!(asked.unwrap() <= SHORT.start + 90, "{asked:?}");
+}
+
+/// The server refused a read without a number, and then another database could be read. So the load is this database's
+/// own, also on a server where every read looks only at the server.
+#[test]
+fn any_measurement_of_a_database_ends_a_wait_whose_cause_nobody_knew() {
+    let server = {
+        let mut looks = Looks::default();
+        looks.learn(&with_room(&[Server]));
+        AskedRead { looks, ..blind("0") }
+    };
+    let mut pool = ResourceAdmission::default();
+    let unknown =
+        LoadCheck { refused_by: Some(RefusedBy { scope: Scope::Node, resource: None }), ..LoadCheck::default() };
+    pool.learn(OutcomeKind::Pressure, &unknown, background("0"), seconds(10));
+    for _ in 0..2 {
+        assert!(pool.pressure.rests_until(blind("0")) > seconds(86_400));
+        assert_eq!(pool.pressure.rests_until(server), seconds(70));
+        pool.learn(OutcomeKind::Complete, &with_room(&[Server]), background("1"), seconds(20));
+    }
+    pool.learn(OutcomeKind::Complete, &with_room(&[Server]), background("0"), seconds(30));
+    assert_eq!(pool.pressure.rests_until(blind("0")), seconds(0));
+}
+
+/// The incident says it with the words of the read that looked last, and only if one has looked in this run.
+#[test]
+fn a_question_that_waits_for_a_measurement_says_for_which_load() {
+    let mut fleet = FleetInventory { targets: vec![pools::pool_member(0, "west")] };
+    fleet.targets[0].schedules.truncate(3);
+    let (mut scheduler, mut state) = initialize(&fleet);
+    let question = job(&fleet, "workers", "blind");
+    enqueue(&mut scheduler, &mut state, question.clone(), 0);
+    assert_eq!(scheduler.awaited_load(&question.key), None);
+    let known = PressureReading {
+        scope: Server,
+        resource: Some(Cpu),
+        metric: Some("runnable_tasks".into()),
+        value: Some(90.0),
+        limit: Some(32.0),
+        sample_age_seconds: Some(0),
+    };
+    let unknown = PressureReading::without_sample(Server, None);
+    for (full, reading, says) in [
+        (Some(Workers), Some(PressureReading { resource: Some(Workers), ..known.clone() }), None),
+        (None, None, None),
+        (None, Some(unknown.clone()), Some(unknown)),
+        (Some(Cpu), None, None),
+        (Some(Cpu), Some(known.clone()), Some(known)),
+    ] {
+        let pool = scheduler.resources.get_mut("west").unwrap();
+        pool.pressure = Pressure::default();
+        let load = LoadCheck { reading, ..refused_for(Server, full) };
+        pool.learn(OutcomeKind::Pressure, &load, background("0"), seconds(1));
+        assert_eq!(scheduler.awaited_load(&question.key), says, "{full:?}");
+    }
+    assert_eq!(scheduler.awaited_load("another"), None);
 }
 
 /// Both kinds of work go by what the scheduler was told about them, and without that they wait.

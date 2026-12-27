@@ -303,6 +303,8 @@ pub struct RestState {
     /// What of it was too high. None if nobody knows.
     pub resource: Option<LimitedResource>,
     pub refusals: u32,
+    /// Whether the check of a read found it, so that another check can end it. Otherwise the server refused a read itself.
+    pub by_check: bool,
     /// Whether not even the reads that ask for no load may start before the next try.
     pub holds_all: bool,
     pub next_try_ms: u64,

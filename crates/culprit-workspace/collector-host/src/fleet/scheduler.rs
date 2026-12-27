@@ -99,6 +99,10 @@ struct ScheduledJob<N> {
     /// How many of its last admissions in a row expired before it could start.
     expired: u32,
     has_load_check: bool,
+    /// Whose load its source has looked at in this run. Nothing before its first answer.
+    looks: pressure::Looks,
+    /// It goes out before it is due or before its rest is over, because others wait for what it measures.
+    measures: bool,
     /// What it adds to. Not saved, because the engine of this run says it.
     uses: ReadUse,
     /// When its source drops the oldest data that nobody has read yet, as far as that is known.
@@ -381,6 +385,8 @@ pub struct Scheduler<N> {
     questions: BTreeMap<String, Duration>,
     /// What each kind of question adds to, by its recipe. The engine of this run says it.
     question_uses: BTreeMap<String, ReadUse>,
+    /// Whose load the source of each kind of question has looked at in this run, by its database and its recipe.
+    question_looks: BTreeMap<(String, String), pressure::Looks>,
     /// When each database was last asked in this run what a lock wait can't wait for.
     asked_before_polls: BTreeMap<String, Duration>,
     sequence: u64,
@@ -468,6 +474,8 @@ impl<N: Clone + Eq> Scheduler<N> {
                             took: None,
                             expired: 0,
                             has_load_check,
+                            looks: pressure::Looks::default(),
+                            measures: false,
                             uses: ReadUse::EVERYTHING,
                             loses_at: None,
                         });
@@ -492,6 +500,7 @@ impl<N: Clone + Eq> Scheduler<N> {
             statements: BTreeMap::new(),
             questions: BTreeMap::new(),
             question_uses: BTreeMap::new(),
+            question_looks: BTreeMap::new(),
             asked_before_polls: BTreeMap::new(),
             sequence,
             active: None,
@@ -559,6 +568,7 @@ impl<N: Clone + Eq> Scheduler<N> {
         {
             return Err(locate_error!(state_failed()));
         }
+        self.keep_measuring(now)?;
         let deadlines = self.deadlines(now, &allowed);
         let starts = |pending: &ScheduledJob<N>| {
             self.periodic_admission_at(pending, now, &deadlines) == Some(now)
@@ -729,6 +739,8 @@ impl<N: Clone + Eq> Scheduler<N> {
         pending.continuation = pending.continuation_after(outcome)?;
         pending.has_load_check =
             load.is_measured() || (pending.has_load_check && !matches!(kind, OutcomeKind::Complete));
+        pending.looks.learn(load);
+        let measured_nothing = std::mem::take(&mut pending.measures) && !load.is_measured();
         // A refused read stays due since then.
         if let Some(wait) = second_try {
             (pending.due, pending.early_by, pending.late_by) =
@@ -769,6 +781,9 @@ impl<N: Clone + Eq> Scheduler<N> {
             }
         }
         resource.learn(kind, load, pending.asked(), now);
+        if measured_nothing {
+            resource.pressure.tried(pending.asked(), now);
+        }
         let family_due = (!matches!(kind, OutcomeKind::Skipped { .. })).then_some(pending.due);
         Ok(Completion { job: pending, resource, family_due })
     }

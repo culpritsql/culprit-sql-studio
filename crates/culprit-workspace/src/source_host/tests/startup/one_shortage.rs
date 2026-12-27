@@ -4,7 +4,9 @@
 //! once as the first one that notices the shortage, and once after another read was refused and the others wait.
 
 use super::investigation_case::{GENERAL, after_the_counters_of_requests, general};
-use super::scripted_server::{AZURE, Collector, ENTERPRISE, LASTING_MS, Owner, Reply, SLOW_MS, Script, Server, Wait};
+use super::scripted_server::{
+    AZURE, Collector, ENTERPRISE, LASTING_MS, Owner, Reply, SLOW_MS, Script, Server, Wait, with_open_transaction,
+};
 use super::shard::{Accepted, minutes_before_an_hour_ends};
 use super::*;
 use chrono::{DateTime, Utc};
@@ -62,6 +64,7 @@ async fn asked(
     waits.resize(POLLS + 1, vec![waiting(question)]);
     let mut server = Server::new(SHOP, waits);
     (server.edition, server.load, server.scripts) = (edition, load, scripts());
+    server.as_polled = with_open_transaction;
     if others_wait {
         let first_ends = minutes_before_an_hour_ends(50).await;
         let on_own_server = edition != AZURE;
@@ -105,10 +108,7 @@ fn short_of(edition: i64, resource: LimitedResource) -> Vec<(&'static str, Val)>
         (AZURE, LogWrites) => percent("avg_log_write_percent"),
         (ENTERPRISE, Cpu) => count("runnable_tasks", 1_000),
         (ENTERPRISE, Workers) => count("worker_queue", 40),
-        (ENTERPRISE, MemoryGrants) => count("grant_waiters", 3),
-        (ENTERPRISE, DataReads | LogWrites) => {
-            vec![("os_pending_io", Val::Int(64)), ("pending_io_rows", Val::Int(64))]
-        }
+        (ENTERPRISE, MemoryGrants) => vec![("grant_rows", Val::Int(3)), ("grant_waiters", Val::Int(3))],
         _ => panic!("no limit measures {resource:?} on {edition}"),
     }
 }
@@ -122,14 +122,25 @@ async fn each_shortage_is_explained_while_it_lasts_also_if_other_reads_wait_for_
         (AZURE, LogWrites, BLOCKING),
         (ENTERPRISE, Cpu, GENERAL),
         (ENTERPRISE, Workers, WORKERS),
-        (ENTERPRISE, DataReads, GENERAL),
-        (ENTERPRISE, LogWrites, BLOCKING),
         (ENTERPRISE, MemoryGrants, MEMORY),
     ] {
         for others_wait in [false, true] {
             let asked = asked(edition, short_of(edition, resource), question, others_wait).await;
             assert!(asked.contains(&question), "{resource:?} on {edition}, others wait: {others_wait}: {asked:?}");
         }
+    }
+}
+
+/// SQL Server reports pending I/O without distinguishing data from log requests. A read that needs data pages
+/// must wait even if it writes no log. Azure's separate log counter permits that same read in the test above.
+#[tokio::test(start_paused = true)]
+async fn pending_io_limits_both_data_and_log_on_a_server_of_its_own() {
+    let pending = || vec![("os_pending_io", Val::Int(64)), ("pending_io_rows", Val::Int(64))];
+    for others_wait in [false, true] {
+        let work = asked(ENTERPRISE, pending(), GENERAL, others_wait).await;
+        assert!(work.contains(&GENERAL), "others wait: {others_wait}: {work:?}");
+        let locks = asked(ENTERPRISE, pending(), BLOCKING, others_wait).await;
+        assert!(!locks.contains(&BLOCKING), "others wait: {others_wait}: {locks:?}");
     }
 }
 

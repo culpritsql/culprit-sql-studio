@@ -4,7 +4,7 @@ use super::super::Investigations;
 use super::{
     runtime::Runtime,
     source_reads::recovery::restart,
-    support::{Frame, Harness, WITHOUT_RECIPES},
+    support::{Frame, Harness, WITHOUT_RECIPES, too_busy},
 };
 use crate::{
     capture_fixtures::investigations::investigation_fixture,
@@ -12,6 +12,7 @@ use crate::{
 };
 use culprit_collector::failing::Stage;
 use culprit_core::telemetry::*;
+use culprit_model::error::PressureReading;
 use culprit_model::identity::{NativeIdentity, SharedResourceIdentity, SharedResourceKind};
 use culprit_mssql_portable::capture::MssqlFocusedRecipeKind;
 use culprit_protocol::{
@@ -260,6 +261,31 @@ async fn an_incident_says_once_that_its_question_waits_for_a_pool_that_rests() {
     assert_eq!(runtime.fixture.journal.focused_intents().await.unwrap().len(), 1);
     runtime.next_baseline(rows).await;
     assert_eq!(runtime.only_issue().await, Some(DiagnosticAnalysisIssue::Queued));
+}
+
+/// Such a question asks for no load itself, so it has no try of its own that could say it. Whoever looks every minute
+/// finds another number each time, and that is no news.
+#[tokio::test]
+async fn an_incident_says_once_that_its_question_waits_until_somebody_finds_room() {
+    use DiagnosticAnalysisIssue::{PutOff, Queued};
+    let unknown = PressureReading { value: None, resource: None, ..too_busy() };
+    for load in [too_busy(), unknown] {
+        let mut runtime = Runtime::new().await;
+        assert!(runtime.enroll().await);
+        runtime.reconcile().await;
+        assert_eq!(runtime.only_issue().await, Some(Queued));
+        let before = runtime.written().await;
+        for minute in 0..3 {
+            let value = load.value.map(|value| value + f64::from(minute));
+            runtime.refuse_a_read(PressureReading { value, ..load.clone() }).await;
+            for _ in 0..2 {
+                runtime.reconcile().await;
+                assert_eq!(runtime.only_issue().await, Some(PutOff { load: load.clone() }));
+                assert_eq!(runtime.written().await, before + 1);
+            }
+        }
+        assert_eq!(runtime.fixture.journal.focused_intents().await.unwrap().len(), 1, "the question is still there");
+    }
 }
 
 /// The queue refuses a read about an original that another connection recorded, or that came back from the archive after

@@ -358,8 +358,13 @@ impl Investigations {
         }
         let rest = self.maintenance.resting.iter().find(|pool| pool.pool == state.job.resource);
         let still_waits = owners.scheduler.focused_state(&key).is_some_and(|state| is_idle(&state));
-        if let Some(RestingPool { since, databases, .. }) = rest.filter(|_| still_waits) {
-            let issue = DiagnosticAnalysisIssue::PoolRests { since: since.clone(), databases: databases.clone() };
+        let rest = rest.map(|RestingPool { since, databases, .. }| DiagnosticAnalysisIssue::PoolRests {
+            since: since.clone(),
+            databases: databases.clone(),
+        });
+        // Nobody asks it before another read has found room, so no try of its own can say why.
+        let load = || owners.scheduler.awaited_load(&key).map(|load| DiagnosticAnalysisIssue::PutOff { load });
+        if let Some(issue) = rest.or_else(load).filter(|_| still_waits) {
             defer_question(owners.storage.outbox, intent, issue).await?;
         }
         Ok(())

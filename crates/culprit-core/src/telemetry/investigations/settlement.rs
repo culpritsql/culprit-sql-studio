@@ -99,8 +99,13 @@ impl DiagnosticEpisode {
     ) -> Result<Option<DiagnosticRevision>> {
         let next = if let Some(focus) = followup {
             let stage = self.source_reads.get_focus(focus).ok_or_else(|| culprit_model::locate_error!(invalid()))?;
-            // The attempt has recorded this refusal already.
-            let is_recorded = matches!(&stage.state, SourceReadStageState::Refused { issue: known } if *known == issue);
+            // The attempt has recorded this refusal already, or the same load has been read again since.
+            let is_recorded = match &stage.state {
+                SourceReadStageState::Refused { issue: known } | SourceReadStageState::Deferred { issue: known } => {
+                    issue.repeats(known)
+                }
+                _ => false,
+            };
             if is_recorded || !stage.needs_admission() {
                 return Ok(None);
             }
@@ -108,7 +113,9 @@ impl DiagnosticEpisode {
         } else {
             // What the answer lacked stays the reason until another question is really in the queue.
             let is_final = self.analysis.has_partial_answer() && issue != Issue::Queued;
-            if !self.states_general_question() || !self.analysis.needs_work() || is_final {
+            let is_recorded =
+                self.analysis == Status::Deferred && self.issue.as_ref().is_some_and(|known| issue.repeats(known));
+            if !self.states_general_question() || !self.analysis.needs_work() || is_final || is_recorded {
                 return Ok(None);
             }
             let mut next = self.clone();

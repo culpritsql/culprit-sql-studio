@@ -1,6 +1,6 @@
 //! Compact scheduler metadata references one immutable, independently validated diagnostic intent.
 
-use super::*;
+use super::{pressure::whose_question, *};
 use chrono::{DateTime, Utc};
 use std::cmp::Reverse;
 
@@ -479,6 +479,7 @@ impl<N: Clone + Eq> Scheduler<N> {
     ) -> Result<()> {
         let completion = self.focus_completion(key, now, outcome, cost, load)?;
         self.silent.learn(outcome.kind(), AskedDatabase::by_question(&completion.pending.job, outcome), now);
+        self.question_looks.entry(whose_question(&completion.pending.job)).or_default().learn(load);
         self.resources.insert(completion.pending.job.resource.clone(), completion.resource);
         self.focused_families.insert(completion.pending.job.family.clone(), completion.family);
         self.focused.insert(key.into(), completion.pending);

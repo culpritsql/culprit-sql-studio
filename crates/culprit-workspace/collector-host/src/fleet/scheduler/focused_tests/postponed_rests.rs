@@ -146,14 +146,22 @@ fn a_refused_question_and_the_next_ones_wait_for_the_load() {
     let refused_at = run.now;
     let removed = run.scheduler.cancel_focused(&question.key, seconds(run.now), wall(run.now as i64)).unwrap();
     persist(&mut run.scheduler, &mut run.state, removed);
-    // The next poll finds another lock wait, and nobody has measured since then that the load is lower.
+    // The next poll finds two other lock waits, and nobody has measured since then that the load is lower.
     run.poll();
     let found = run.now;
     assert!(found < refused_at + 60);
     run.found(&lock_wait(&fleet, 0, "lock-owner", found));
-    let (asked, rest, _) = run.asked();
+    let looks =
+        FocusedJob { live: lock_wait(&fleet, 0, "blocking", found).live, ..job(&fleet, "another wait", "blocking") };
+    run.found(&looks);
+    let (asked, rest, first) = run.asked();
+    assert_eq!(first.key, looks.key, "the source of this kind of question looks at the load again");
     assert!(asked >= refused_at + 60 && asked >= found + 12, "{asked} s, refused at {refused_at} s");
     assert_eq!(rest.map_or(0, |rest| rest.postponed_ms), 0);
+    // The other source may look at nothing, so its question waits until this one has found room.
+    let room = with_room(&[MeasurementScope::Database]);
+    run.end(Outcome::FocusedComplete { result: result(&looks.key) }, ANSWER, &room);
+    assert_eq!(run.asked().2.recipe_id, "lock-owner");
 }
 
 /// The scheduler knows whose load was too high, but not which one, and not what a question uses. So a poll that is refused

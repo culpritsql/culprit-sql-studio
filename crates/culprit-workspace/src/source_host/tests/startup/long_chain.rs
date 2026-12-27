@@ -2,7 +2,8 @@
 //! about them, they have given up. The incident still says what the session ran and what the others waited for.
 
 use super::scripted_server::{
-    Collector, NAMED, Owner, Reply, Script, Server, Wait, claims, parsed, string, text, with,
+    Collector, NAMED, Owner, Reply, Script, Server, TRANSACTION, Wait, claims, parsed, string, text, with,
+    with_open_transaction,
 };
 use chrono::{DateTime, Utc};
 use culprit_mssql::activity::reads::held::fixture::{details, running};
@@ -14,7 +15,6 @@ const SHOP: &str = "shop";
 const CALLERS: i64 = 20;
 const PROCEDURE: &str = "OBJECT: 7:245575913:0 ";
 const CHANGE: &str = "ALTER PROCEDURE dbo.load_orders AS SELECT id FROM dbo.orders";
-const TRANSACTION: i64 = 900;
 const TEXTS: &str = "texts";
 const LOCKS: &str = "locks";
 const NAMES: &str = "names";
@@ -30,13 +30,7 @@ fn as_polled(row: NativeRow) -> NativeRow {
     if session != NAMED {
         return running(&row, &format!("02{session:086X}"));
     }
-    let open = [
-        ("open_transaction_count", Val::Int(1)),
-        ("transaction_id", Val::Int(TRANSACTION)),
-        ("transaction_start", row.columns().find(|(name, _)| *name == "last_request_start").unwrap().1.clone()),
-        ("transaction_opened_by_user", Val::Bool(true)),
-    ];
-    with(&row, &open)
+    with_open_transaction(row)
 }
 
 /// SQL Server still has every text, and each one is longer than what the file of the capture has room for.

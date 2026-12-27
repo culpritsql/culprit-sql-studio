@@ -1786,6 +1786,13 @@ share it wait.
   counters that the server keeps in memory, and somebody has to say what keeps the CPU busy. On a test server that was 69
   to 99 percent busy it took up to 35 ms of CPU, and up to 120 ms the first time.
 - A load that couldn't be measured stops every read that asks for it, whatever the read uses.
+- Elapsed time alone tells us nothing about load. After high CPU or a missing measurement, a read without its own
+  load check waits until another read finds room. The small CPU investigation below can still run when CPU is high.
+- While an investigation waits, the collector schedules a read with a load check every minute, even if none is due.
+  The default schedules include one for each subject. If you write your own, keep at least one such read enabled
+  for each subject. Without a fresh measurement, the investigation keeps waiting.
+- On a standalone server, pending I/O may involve data or log files. The collector treats both resources as busy.
+  Azure SQL Database reports them separately, so a busy log alone needn't stop the blocking investigation.
 - An incident whose question was stopped this way says what was measured, the value and Culprit's limit, or that nobody
   could measure the load. For some shortages of memory the server gives no number, but only reports that it has too little.
   Then the incident names that report. The question goes out again after a newer measurement that shows enough room.
@@ -1797,7 +1804,7 @@ These investigations say what causes a shortage, and they are asked while it las
 | CPU | `mssql.current-request-work` | `mssql.current-request-work` |
 | Workers | `mssql.worker-starvation` | `mssql.worker-starvation` |
 | Data reads | `mssql.current-request-work` | `mssql.current-request-work` |
-| Writes to the log | `mssql.blocking`, `mssql.hyperscale-log-components` | `mssql.blocking` |
+| Writes to the log | `mssql.blocking`, `mssql.hyperscale-log-components` | `mssql.current-request-work` |
 | Memory grants | No limit | `mssql.focused-request-memory` |
 | Memory of the server | No limit | No question: every read needs some of it |
 

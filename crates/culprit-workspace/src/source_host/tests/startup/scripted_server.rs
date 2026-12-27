@@ -14,6 +14,7 @@ use culprit_core::telemetry::{ExportedRecord, RecipeSelector};
 use culprit_evidence::analytical::{catalog::LogicalCatalog, envelope::Envelope};
 use culprit_evidence::delivery::recovery::{TypedRecoveryRecords, reopen};
 use culprit_mssql::activity::reads::held::fixture::{awaiting_command, census_row, details, without_statement};
+use culprit_mssql::activity::reads::held::memory;
 use culprit_mssql::activity::reads::{query_memory, roster};
 use culprit_mssql::row::{NativeRow, Val};
 use culprit_mssql::sql_parameter::SqlParameter;
@@ -33,6 +34,8 @@ use std::sync::Mutex;
 pub(super) const COMPILE_QUEUE: &str = "RESOURCE_SEMAPHORE_QUERY_COMPILE";
 /// The session that every waiting request names.
 pub(super) const NAMED: i64 = 55;
+/// The one that this session has open, if it has one.
+pub(super) const TRANSACTION: i64 = 900;
 /// All databases of a server or a pool share it.
 const TEMPDB: i64 = 2;
 /// A request that already waited this long still waits when a follow-up asks for it. The others have ended.
@@ -339,7 +342,7 @@ impl Server {
         {
             return rows;
         }
-        if let Some(rows) = query_memory::fixture::nobody(sql) {
+        if let Some(rows) = query_memory::fixture::nobody(sql).or_else(|| memory::fixture::asked_columns(sql)) {
             return rows;
         }
         // The wait was over, so this asks only what its page belongs to.
@@ -544,6 +547,22 @@ pub(super) fn claims(revision: &Row) -> String {
     let claims = parsed(revision, "Claims");
     let said = claims.as_array().unwrap().iter().map(|claim| claim["text"].as_str().unwrap());
     said.collect::<Vec<_>>().join(" ")
+}
+
+/// The session that the others wait for keeps its transaction open since its last request. Without one it can't have a
+/// lock on a row or a table.
+pub(super) fn with_open_transaction(row: NativeRow) -> NativeRow {
+    let columns = row.columns().map(|(name, value)| (name, value.clone())).collect::<BTreeMap<_, _>>();
+    if columns["session_id"] != Val::Int(NAMED) {
+        return row;
+    }
+    let open = [
+        ("open_transaction_count", Val::Int(1)),
+        ("transaction_id", Val::Int(TRANSACTION)),
+        ("transaction_start", columns["last_request_start"].clone()),
+        ("transaction_opened_by_user", Val::Bool(true)),
+    ];
+    with(&row, &open)
 }
 
 /// What the answer says that it doesn't know.

@@ -1,4 +1,4 @@
-use super::pressure::AskedRead;
+use super::pressure::{AskedRead, Looks};
 use super::*;
 use culprit_model::identity::{NativeIdentity, SharedResourceIdentity, SharedResourceKind};
 use culprit_protocol::{TelemetryCollection, collector_fleet::ActivityPolicy};
@@ -25,7 +25,7 @@ fn scheduled(work: Work) -> Job {
 }
 /// It adds to everything.
 pub(super) fn background(target: &str) -> AskedRead<'_> {
-    AskedRead { target, uses: ReadUse::EVERYTHING, is_poll: false, has_check: true }
+    AskedRead { target, uses: ReadUse::EVERYTHING, is_poll: false, has_check: true, looks: Looks::EVERYWHERE }
 }
 pub(super) fn seconds(value: u64) -> Duration {
     Duration::from_secs(value)

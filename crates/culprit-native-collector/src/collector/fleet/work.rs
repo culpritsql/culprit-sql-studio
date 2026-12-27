@@ -76,7 +76,7 @@ impl WorkResult {
         let pressure = self.event.diagnostic.as_ref().and_then(|diagnostic| diagnostic.pressure.as_ref());
         let refused_by = pressure
             .map(|pressure| RefusedBy { scope: pressure.scope, resource: pressure.load().map(|load| load.resource) });
-        LoadCheck { refused_by, passed: self.passed.clone() }
+        LoadCheck { refused_by, reading: pressure.cloned(), passed: self.passed.clone() }
     }
 }
 /// When one piece of work passed each of its steps.
@@ -483,8 +483,12 @@ mod tests {
         for (pool, resource) in [(unknown, None), (known, workers)] {
             let identity = WorkIdentity { target: "target", connection: "source", schedule: "recipe" };
             let ended = Some(SourceWorkState::Quiescent);
-            let measured = failure_for(identity, FleetWork::Capture, pool.refusal(), None, ended).unwrap();
-            let expected = LoadCheck { refused_by: Some(RefusedBy { scope, resource }), passed: vec![] };
+            let measured = failure_for(identity, FleetWork::Capture, pool.clone().refusal(), None, ended).unwrap();
+            let expected = LoadCheck {
+                refused_by: Some(RefusedBy { scope, resource }),
+                reading: Some(pool.clone()),
+                passed: vec![],
+            };
             assert_eq!(measured.load_check(), expected);
         }
         assert_eq!(full.event.status, CollectionStatus::Incomplete(CollectionStop::Pressure));

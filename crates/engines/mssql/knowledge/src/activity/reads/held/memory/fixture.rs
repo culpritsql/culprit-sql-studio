@@ -15,6 +15,13 @@ pub fn columns() -> Vec<NativeRow> {
     fields::columns()
 }
 
+/// The same as an answer. None if this statement doesn't ask which columns the server has.
+pub fn asked_columns(sql: &str) -> Option<Vec<NativeRow>> {
+    let asks = |shared_scope, workload_groups| sql == fields::inventory_sql(shared_scope, workload_groups);
+    let asks_for_it = asks(false, false) || asks(true, false) || asks(true, true);
+    asks_for_it.then(columns)
+}
+
 pub fn row() -> NativeRow {
     let mut values = metadata(42).columns().map(|(key, value)| (key.to_owned(), value.clone())).collect::<Vec<_>>();
     for (name, value) in [

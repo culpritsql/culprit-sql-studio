@@ -3,14 +3,17 @@
 //! A question that makes the shortage worse is stopped by the same limit, and then nobody says what causes it.
 use crate::{
     capture_recipes::{CaptureRead, DECLARED},
-    platform::{ENGINE_EDITION_AZURE_SQL_DATABASE, ENGINE_EDITION_ENTERPRISE},
-    resources::reads::admission::tests::loads_of_each_check,
+    platform::{ENGINE_EDITION_AZURE_SQL_DATABASE, ENGINE_EDITION_ENTERPRISE, INSTANCE_RESOURCE_EDITIONS},
+    resources::{
+        instance::pressure::instance_pressure_sql,
+        reads::{admission::tests::loads_of_each_check, sql},
+    },
 };
 use culprit_model::{
     LimitedResource::{self, Cpu, DataReads, LogWrites, MemoryGrants, ServerMemory, Workers},
-    MeasuredLoad,
+    MeasuredLoad, SharedResourceKind,
 };
-use culprit_protocol::RecipePurpose;
+use culprit_protocol::{RecipePurpose, recipes::RecipeSubject};
 use std::collections::BTreeSet;
 
 const DOCS: &str = include_str!("../../../../../../../../docs/collector.md");
@@ -48,7 +51,7 @@ const SHORTAGES: [Shortage; 6] = [
         resource: LogWrites,
         says: "Writes to the log",
         on_azure: By(&["mssql.blocking", "mssql.hyperscale-log-components"]),
-        on_own_server: By(&["mssql.blocking"]),
+        on_own_server: By(&[WORK]),
     },
     Shortage {
         resource: MemoryGrants,
@@ -86,6 +89,49 @@ fn wrong(shortage: &Shortage, answer: &Answer, edition: i64, is_measured: bool) 
                     || read.uses.added().waits_for(shortage.resource)
             });
             stopped.map(|read| format!("{says} on {edition}: {} can't be asked", read.id)).collect()
+        }
+    }
+}
+
+/// Even repeated reads of a cached plan can need disk pages. Having a measured cost must not let
+/// this enrichment compete with the application for data I/O or for a busy CPU.
+#[test]
+fn statement_definitions_wait_for_data_reads_and_cpu() {
+    let definitions = question("mssql.statement-definitions");
+    assert!(definitions.builtin_safety);
+    let load = definitions.uses.added();
+    assert!(load.waits_for(DataReads));
+    assert!(load.waits_for(Cpu));
+}
+
+/// After a busy processor or an unknown load, a question that doesn't look itself waits until a regular read has found
+/// room. So the standard settings need one that looks for each kind of subject.
+#[test]
+fn the_standard_settings_have_a_read_that_looks_at_each_load() {
+    use RecipeSubject::{Database, Shared};
+    let azure = [ENGINE_EDITION_AZURE_SQL_DATABASE].as_slice();
+    for (subject, editions, check, one) in [
+        (Database, azure, sql::DATABASE.latest(), "mssql.deadlock-history"),
+        (Shared(SharedResourceKind::Pool), azure, sql::POOL.latest(), "mssql.pool-resource-history"),
+        (Database, INSTANCE_RESOURCE_EDITIONS, instance_pressure_sql(), "mssql.query-history"),
+        (
+            Shared(SharedResourceKind::Instance),
+            INSTANCE_RESOURCE_EDITIONS,
+            instance_pressure_sql(),
+            "mssql.system-health-deadlocks",
+        ),
+    ] {
+        for edition in editions {
+            let is_standard = |read: &&CaptureRead| {
+                let is_regular = read.purpose == RecipePurpose::Baseline && read.builtin_safety;
+                is_regular && read.subjects.contains(&subject) && read.advertised_on(*edition)
+            };
+            let looks = |read: &&CaptureRead| super::statements(read).contains(&check);
+            let ids: Vec<_> = DECLARED.iter().filter(is_standard).filter(looks).map(|read| read.id).collect();
+            assert!(
+                ids.contains(&one),
+                "{one} doesn't look at the load of {subject:?} on {edition}. Only these do: {ids:?}."
+            );
         }
     }
 }

@@ -11,6 +11,7 @@ use culprit_model::{
     error_detail::CollectionStop,
     identity::{NativeIdentity, SharedResourceIdentity, SharedResourceKind},
 };
+use culprit_mssql::test_support::long_request::session;
 use culprit_protocol::{
     ActivityBlockingStatus, ActivityWaitOwner, DiagnosticLifecycle, SourcePartition, SourceWorkState,
     activity::TransactionWaitOwner, collector_fleet::DiagnosticAnalysisIssue,
@@ -40,6 +41,16 @@ pub(super) fn waits_behind_the_blocker() -> TelemetryRecord {
 async fn runtime() -> Runtime {
     let source = investigation_fixture().baseline_source;
     runtime_of(Frame { source, records: vec![waits_behind_the_blocker()] }).await
+}
+
+/// The same wait on a server that still knows what a session ran when its request is over.
+pub(super) async fn on_a_server_that_remembers() -> Runtime {
+    let source = investigation_fixture().baseline_source;
+    let mut waiter = waits_behind_the_blocker();
+    let TelemetryRecord::Activity(row) = &mut waiter else { panic!("the fixture has a poll") };
+    row.session_context = Some(Box::new(session(&row.key, None, SessionNativeContext::Mssql)));
+    assert!(row.is_valid() && row.can_be_named_later());
+    runtime_of(Frame { source, records: vec![waiter] }).await
 }
 
 async fn runtime_of(poll: Frame) -> Runtime {

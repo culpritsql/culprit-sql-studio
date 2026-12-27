@@ -85,11 +85,11 @@ fn save(scheduler: &mut Scheduler, state: &mut ScheduleState, at: u64) {
 /// The processor of these was measured, and it has room.
 fn with_room(scopes: &[MeasurementScope]) -> LoadCheck {
     let low = |scope: &MeasurementScope| MeasuredLoad { scope: *scope, resource: LimitedResource::Cpu };
-    LoadCheck { refused_by: None, passed: scopes.iter().map(low).collect() }
+    LoadCheck { passed: scopes.iter().map(low).collect(), ..LoadCheck::default() }
 }
 /// The processor of this one was too busy.
 fn busy(scope: MeasurementScope) -> LoadCheck {
-    LoadCheck { refused_by: Some(RefusedBy { scope, resource: Some(LimitedResource::Cpu) }), passed: vec![] }
+    LoadCheck { refused_by: Some(RefusedBy { scope, resource: Some(LimitedResource::Cpu) }), ..LoadCheck::default() }
 }
 /// How often each load of this pool was too high.
 fn refusals(state: &ScheduleState, pool: &str) -> Vec<u32> {
