@@ -320,7 +320,7 @@ fn whom_a_queue_waits_for_is_news_once_and_how_the_next_poll_recognizes_it_is_no
             owner: ActivityWaitOwner::Session { id: id.into(), generation: Some("1".into()) },
             transaction: None,
         }),
-        lock: Some(lock.repeat(64)),
+        lock_digest: Some(lock.repeat(64).into()),
         only_counted: false,
     };
     let mut told = Told::of(incident(Signal::Waits));

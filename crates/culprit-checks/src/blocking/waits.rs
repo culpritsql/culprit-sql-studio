@@ -4,7 +4,7 @@
 //! waits for nobody itself.
 use super::last_request::lock_start;
 use culprit_model::{
-    ActivityKey, ActivityScopeBasis, NativeActivityIdentity, NativeIdentity,
+    ActivityKey, ActivityScopeBasis, NativeActivityIdentity, NativeIdentity, OriginalDigest,
     derived_diagnosis::{DerivedUnseen, PreparedTransaction},
     wait_resources::WaitResourceKind,
 };
@@ -337,9 +337,9 @@ impl<'a, S: ActivitySession, L: ActivityLock> WaitGroup<'a, ActivityPoint<S, L>>
     }
 
     /// What names the lock for which whoever waited longest waits. `None` if the read doesn't say.
-    pub(super) fn lock(&self) -> Option<String> {
+    pub(super) fn lock(&self) -> Option<OriginalDigest> {
         let lock = self.affected.iter().find_map(|row| locks_waited_for(row).next())?;
-        capture_digest(&("lock-waited-for-v1", lock)).ok()
+        capture_digest(&("lock-waited-for-v1", lock)).ok().map(OriginalDigest::from)
     }
 
     /// Whom they wait for. `None` if the read doesn't say, or if they wait for each other.
@@ -357,10 +357,10 @@ impl<'a, S: ActivitySession, L: ActivityLock> WaitGroup<'a, ActivityPoint<S, L>>
         let named = known.and_then(|known| known.head.clone());
         let head = named.or_else(|| self.known_head());
         // The server can name the lock in one read and only count those who wait in the next one.
-        let lock = self.lock().or_else(|| known.and_then(|known| known.lock.clone()));
-        let only_counted = head.is_none() && lock.is_none();
+        let lock_digest = self.lock().or_else(|| known.and_then(|known| known.lock_digest.clone()));
+        let only_counted = head.is_none() && lock_digest.is_none();
         let is_counted = self.stands_for_all.is_some() || known.is_some_and(|known| known.only_counted);
-        (!only_counted || is_counted).then_some(SeenQueue { head, lock, only_counted })
+        (!only_counted || is_counted).then_some(SeenQueue { head, lock_digest, only_counted })
     }
 }
 

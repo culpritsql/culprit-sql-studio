@@ -2,10 +2,9 @@
 //! chain ends.
 use crate::activity::{ActivityPoint, ActivityWaitOwner};
 use culprit_model::{
-    ActivityKey,
+    ActivityKey, OriginalDigest,
     derived_diagnosis::{DerivedTransactionStart, DerivedUnseen},
     identity::valid_activity_label,
-    valid_digest,
 };
 use serde::{Deserialize, Serialize};
 use ts_rs::TS;
@@ -51,17 +50,18 @@ impl WaitHead {
 pub struct SeenQueue {
     /// Whom they waited for, as the first poll that knew it says.
     pub head: Option<WaitHead>,
-    /// What the server calls the lock that the last poll saw them wait for, as a digest. It's only compared.
-    pub lock: Option<String>,
+    /// What the server calls the lock that the last poll saw them wait for. It's only compared. The name can have a hash of
+    /// the locked value.
+    pub lock_digest: Option<OriginalDigest>,
     /// So far the server only counted those who wait, so nobody knows who of them was there.
     pub only_counted: bool,
 }
 
 impl SeenQueue {
     pub fn is_valid(&self) -> bool {
-        (self.only_counted != (self.head.is_some() || self.lock.is_some()))
+        (self.only_counted != (self.head.is_some() || self.lock_digest.is_some()))
             && self.head.as_ref().is_none_or(WaitHead::is_valid)
-            && self.lock.as_deref().is_none_or(valid_digest)
+            && self.lock_digest.as_ref().is_none_or(OriginalDigest::can_be_opened)
     }
 
     /// A poll can find out for whom they wait, but none of them takes it back. The lock can change only with a new poll.

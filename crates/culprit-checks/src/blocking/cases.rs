@@ -81,9 +81,9 @@ impl<'a, S: ActivitySession, L: ActivityLock> Waits<'a, ActivityPoint<S, L>> {
             (Some(head), _) => is_behind_a_known_head(head),
             (None, Some(head)) => is_behind_a_known_head(head) && !opener_waits(),
             (None, None) => {
-                let lock = case.queue.and_then(|queue| queue.lock.as_deref());
+                let lock = case.queue.and_then(|queue| queue.lock_digest.as_ref());
                 let may_go_on = |group: &WaitGroup<'_, ActivityPoint<S, L>>| {
-                    lock.is_none() || group.heads().is_empty() && group.lock().is_none_or(|now| Some(&*now) == lock)
+                    lock.is_none() || group.heads().is_empty() && group.lock().is_none_or(|now| Some(&now) == lock)
                 };
                 // The others can wait on a node that this read doesn't have.
                 let sees_every_node = !matches!(self.counts, Counts::NobodyWaitsFor(_));
@@ -247,8 +247,8 @@ impl<'a, S: ActivitySession, L: ActivityLock> Waits<'a, ActivityPoint<S, L>> {
     ) -> Option<(usize, &'a ActivityPoint<S, L>)> {
         let last = case.last_shown_by.and_then(|key| places.waiters.get(key)).copied();
         let same_lock = || {
-            let lock = case.queue?.lock.as_deref()?;
-            let at = self.groups.iter().position(|group| group.lock().as_deref() == Some(lock))?;
+            let lock = case.queue?.lock_digest.as_ref()?;
+            let at = self.groups.iter().position(|group| group.lock().as_ref() == Some(lock))?;
             Some((at, self.groups[at].shown_by()?))
         };
         last.or_else(same_lock).filter(|(at, _)| self.groups[*at].heads().is_empty())
