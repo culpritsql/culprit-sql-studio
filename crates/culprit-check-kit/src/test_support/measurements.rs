@@ -129,6 +129,28 @@ pub fn is_measured(path: &str, value: &Value) -> bool {
     }
 }
 
+/// The sections of a scan that hold measurements.
+macro_rules! sections {
+    ($with:ident) => {
+        $with!(
+            workload,
+            tables,
+            indexes,
+            foreign_keys,
+            statistics,
+            constraints,
+            histograms,
+            missing_indexes,
+            settings,
+            waits,
+            resources,
+            pressure,
+            query_families,
+            deadlocks
+        )
+    };
+}
+
 /// `value` once without each thing it measured, in every row that has it. A value that can't say "unknown" is skipped.
 fn without_each<T: Serialize + DeserializeOwned>(value: &T) -> impl Iterator<Item = (String, T)> {
     let whole = serde_json::to_value(value).unwrap();
@@ -146,7 +168,28 @@ fn without_each<T: Serialize + DeserializeOwned>(value: &T) -> impl Iterator<Ite
     })
 }
 
+/// JSON doesn't give this value back, because a number in it isn't one (NaN) or has no end. Nothing in it can be blanked.
+fn is_unwritable<T: Serialize + DeserializeOwned>(value: &T) -> bool {
+    serde_json::from_value::<T>(serde_json::to_value(value).unwrap()).is_err()
+}
+
 impl FixtureScan {
+    /// The sections that [`Self::without_each_measurement`] leaves whole because no report could hold them. A provider can
+    /// still hand such a number to a check, so a test may try one, and then there is no scan with less evidence.
+    pub(super) fn unwritable_sections(&self) -> Vec<&'static str> {
+        let fields = self.base().fields();
+        let mut unwritable = Vec::new();
+        macro_rules! look_at {
+            ($($section:ident),*) => {$(
+                if is_unwritable(&fields.$section) {
+                    unwritable.push(stringify!($section));
+                }
+            )*};
+        }
+        sections!(look_at);
+        unwritable
+    }
+
     /// This scan once without each thing its shared rows measured, and the name of what is gone.
     pub(super) fn without_each_measurement(&self) -> Vec<(String, Self)> {
         let with = |fields| self.with_base(SnapshotBase::assemble(fields, Coverage::default()).unwrap());
@@ -159,22 +202,7 @@ impl FixtureScan {
                 }
             )*};
         }
-        blank!(
-            workload,
-            tables,
-            indexes,
-            foreign_keys,
-            statistics,
-            constraints,
-            histograms,
-            missing_indexes,
-            settings,
-            waits,
-            resources,
-            pressure,
-            query_families,
-            deadlocks
-        );
+        sections!(blank);
         scans.retain(|(lost, _)| !PARTS_OF_A_NAME.contains(&lost.as_str()));
         // A signal has no value to lose: nobody measured it when its row is missing.
         let signals = self.base().fields().pressure.iter().flat_map(|pressure| &pressure.signals);

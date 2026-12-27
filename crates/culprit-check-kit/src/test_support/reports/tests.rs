@@ -34,6 +34,20 @@ fn a_check_that_is_not_for_the_whole_scan_fails() {
     says_something_about(|scan| scan > 0);
 }
 
+/// No report can hold a number that isn't one, so nothing can be taken out of what stands around it.
+#[test]
+fn a_scan_that_no_report_can_hold_needs_no_try_with_less_evidence() {
+    let counted =
+        |executions: f64| ScanFixture::healthy().query("1", "SELECT 1", |query| query.executions = executions).admit();
+    assert_eq!(counted(0.0).unwritable_sections(), [""; 0]);
+    for executions in [f64::NAN, f64::INFINITY] {
+        let scan = counted(executions);
+        assert_eq!(scan.unwritable_sections(), ["workload"]);
+        assert!(!scan.without_each_measurement().iter().any(|(lost, _)| lost.starts_with("workload")));
+        findings_prepared(&scan, |_| Run { found: Vec::new(), unlisted: Vec::new(), looked: true, unrun: None });
+    }
+}
+
 #[test]
 fn a_listed_check_that_no_scan_makes_report_is_named() {
     crate::check_list! {

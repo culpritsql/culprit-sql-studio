@@ -68,7 +68,11 @@ pub fn findings_prepared(fixture: &FixtureScan, prepare: impl Fn(&FixtureScan) -
     }
     let (ran, all) = (lesser.len() - unrun.len(), lesser.len());
     let hint = "a check that is bound to one scan's rows is run by `findings_prepared`";
-    assert!(ran > 0, "the check ran on {ran} of {all} scans with less evidence; {hint}\n{}", unrun.join("\n"));
+    assert!(
+        ran > 0 || !fixture.unwritable_sections().is_empty(),
+        "the check ran on {ran} of {all} scans with less evidence; {hint}\n{}",
+        unrun.join("\n")
+    );
     assert!(problems.is_empty(), "{}", problems.join("\n"));
     for finding in &full.found {
         let messages = &finding.facts.messages;
