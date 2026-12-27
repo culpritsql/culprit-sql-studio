@@ -8,7 +8,10 @@ use crate::{
 };
 use culprit_model::{ErrorCode, Result};
 use culprit_protocol::settings::{SettingDefaultSource, SettingNature, SettingObservation};
-use culprit_protocol::{CollectionBudget, CollectionStop, own_rows::HostRow, saved_report::OwnRead};
+use culprit_protocol::{
+    CollectionBudget, CollectionStop, own_rows::HostRow, own_settings_sources::OwnSettingsSources,
+    saved_report::OwnRead,
+};
 use std::collections::BTreeSet;
 
 pub mod report;
@@ -47,10 +50,6 @@ pub fn bounded_budget(caller: &CollectionBudget) -> CollectionBudget {
 }
 
 /// Pool configuration can be read through the selected database or its original SQL Server pool.
-pub fn permits_pool_source(source: &str, subject: &culprit_protocol::CollectionSubject) -> bool {
-    source == MSSQL_POOL_SETTINGS_SOURCE && permits_settings_subject(subject)
-}
-
 pub fn permits_settings_subject(subject: &culprit_protocol::CollectionSubject) -> bool {
     use culprit_protocol::CollectionSubject;
     matches!(subject, CollectionSubject::Database)
@@ -331,9 +330,23 @@ fn lent_membership<'a, Row: HostRow>(read: &OwnRead<'a, FactIn<Row>>) -> Result<
     }
 }
 
-pub fn setting_fits_source(row: &SettingObservation, source: &impl OwnSource) -> bool {
-    source.target_partition().0.engine() == crate::ID
-        && recorded_membership(source).is_ok_and(|membership| setting_fits_membership(row, membership))
+impl<Request, Source: OwnSource, Row> OwnSettingsSources<Source> for MssqlFact<Request, Source, Row> {
+    fn claims_settings_source(source: &str) -> bool {
+        source == MSSQL_POOL_SETTINGS_SOURCE
+    }
+
+    fn permits_settings_source(source: &str, subject: &culprit_protocol::CollectionSubject) -> bool {
+        Self::claims_settings_source(source) && permits_settings_subject(subject)
+    }
+
+    fn accepts_setting(source: &Source, row: &SettingObservation) -> bool {
+        source.target_partition().0.engine() == crate::ID
+            && recorded_membership(source).is_ok_and(|membership| setting_fits_membership(row, membership))
+    }
+
+    fn admit_settings(source: &Source, rows: &[&SettingObservation], complete: bool) -> Result<()> {
+        recorded_rows(source, rows.iter().copied(), complete).map(drop)
+    }
 }
 
 /// The settings of a capture, checked against the pool that it asked about.
@@ -354,35 +367,4 @@ pub fn recorded_rows<'a>(
 }
 
 #[cfg(test)]
-mod tests {
-    use super::*;
-    use crate::row::Val;
-
-    #[test]
-    fn pool_configuration_distinguishes_native_null_zero_and_out_of_range_values() {
-        let decode = |name, value| decode_pool_setting_value(&NativeRow::new([(name, value)]), name);
-        assert_eq!(decode("max_cpu", Val::Null).unwrap(), None);
-        assert_eq!(decode("max_cpu", Val::Int(0)).unwrap().as_deref(), Some("0"));
-        assert!(decode("max_cpu", Val::Int(101)).is_err());
-        assert!(decode("max_cpu", Val::Text("100".into())).is_err());
-        assert!(decode("pool_max_io", Val::Int(i64::from(i32::MAX))).is_ok());
-        assert!(decode("pool_max_io", Val::Int(i64::from(i32::MAX) + 1)).is_err());
-        assert!(decode("group_max_io", Val::Int(100)).is_err());
-    }
-
-    #[test]
-    fn pool_layout_rejects_missing_duplicate_and_wrong_native_columns() {
-        let mut rows = MSSQL_POOL_SETTING_NAMES.map(|name| {
-            let code = if matches!(name, "min_cpu" | "max_cpu" | "cap_cpu") { 48 } else { 56 };
-            NativeRow::new([("name", Val::Text(name.into())), ("system_type_id", Val::Int(code))])
-        });
-        assert!(supports_pool_settings_layout(rows.iter()).unwrap());
-        assert!(!supports_pool_settings_layout(rows.iter().skip(1)).unwrap());
-        let first = rows[0].clone();
-        rows[0].column_mut(1).unwrap().1 = Val::Int(56);
-        assert!(!supports_pool_settings_layout(rows.iter()).unwrap());
-        rows[0] = first.clone();
-        rows[1] = first;
-        assert!(!supports_pool_settings_layout(rows.iter()).unwrap());
-    }
-}
+mod tests;

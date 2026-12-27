@@ -10,9 +10,7 @@ impl CollectionDescription {
             dataset: SnapshotDataset::Settings,
             input: Some(SnapshotInput::Source(source)),
         } = &request.selection
-            && !crate::engines::native_spec_for_id(&self.target.engine())
-                .settings()
-                .is_some_and(|policy| policy.permits_source(source, &request.subject))
+            && !crate::engines::settings::permits_source(&self.target.engine(), source, &request.subject)
         {
             return Err(locate_error!(
                 CollectionStop::InvalidPage.error(),

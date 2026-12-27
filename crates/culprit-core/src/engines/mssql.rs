@@ -3,7 +3,6 @@
 use super::NativeEngineSpec;
 
 mod analysis;
-mod catalog;
 mod diagnostics;
 mod operations;
 pub(crate) mod suspect_pages;
@@ -21,9 +20,5 @@ impl NativeEngineSpec for Mssql {
         requests: NativeRequests,
         scan: NativeScan,
         source_scope: NativeSourceScope,
-    }
-
-    fn settings(&self) -> Option<&dyn super::NativeSettings> {
-        Some(self)
     }
 }

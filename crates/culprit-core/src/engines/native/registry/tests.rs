@@ -59,10 +59,6 @@ impl NativeEngineSpec for Seventh {
         scan: NativeScan,
         source_scope: NativeSourceScope,
     }
-
-    fn settings(&self) -> Option<&dyn crate::NativeSettings> {
-        None
-    }
 }
 
 impl crate::NativeRequests for Seventh {

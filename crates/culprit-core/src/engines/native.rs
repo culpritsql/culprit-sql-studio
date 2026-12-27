@@ -15,8 +15,6 @@ pub trait NativeEngineSpec: Send + Sync {
 
     fn scan(&self) -> &dyn NativeScan;
 
-    /// Header-qualified setting observations are independent of plain setting snapshots.
-    fn settings(&self) -> Option<&dyn NativeSettings>;
     fn source_scope(&self) -> &dyn NativeSourceScope;
 }
 
@@ -29,7 +27,6 @@ mod publication;
 pub(super) mod registry;
 mod requests;
 mod scan;
-mod settings;
 mod source_scope;
 pub use checks::NativeChecks;
 pub use commit_pipeline::{CommitLogIncreases, NativeCommitPipeline};
@@ -39,7 +36,6 @@ pub use pressure::NativePressure;
 pub use publication::NativeOperationalPublication;
 pub use requests::NativeRequests;
 pub use scan::NativeScan;
-pub use settings::NativeSettings;
 pub use source_scope::NativeSourceScope;
 
 pub(super) fn analysis_policies() -> &'static culprit_check_kit::engine_policy::AnalysisPolicies {
@@ -70,10 +66,6 @@ impl NativeEngineSpec for Portable {
         requests: NativeRequests,
         scan: NativeScan,
         source_scope: NativeSourceScope,
-    }
-
-    fn settings(&self) -> Option<&dyn NativeSettings> {
-        None
     }
 }
 

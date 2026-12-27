@@ -93,6 +93,7 @@ pub mod own_recipes;
 pub mod own_remote_reads;
 pub mod own_rows;
 pub mod own_scan;
+pub mod own_settings_sources;
 mod published_resources;
 mod range_domain;
 mod read_connections;

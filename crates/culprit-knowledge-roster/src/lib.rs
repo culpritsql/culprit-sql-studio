@@ -411,6 +411,13 @@ macro_rules! ask_engines {
             _ => $none,
         }
     };
+    // Settings from a source of their own, beside those of a server.
+    (settings_sources, [$($union:tt)+], $of:expr, |$fact:ident| $answer:expr, $none:expr) => {
+        match $of {
+            $($union)+::Mssql($fact) => $answer,
+            _ => $none,
+        }
+    };
     // How often the server repeated a statement by itself.
     (retries, [$($union:tt)+], $of:expr, |$fact:ident| $answer:expr, $none:expr) => {
         match $of {
@@ -551,6 +558,11 @@ macro_rules! each_engine {
         ]
     };
     (session_work, [$($union:tt)+], $each:ident) => {
+        [
+            $each($crate::mssql::ID, $($union)+::Mssql),
+        ]
+    };
+    (settings_sources, [$($union:tt)+], $each:ident) => {
         [
             $each($crate::mssql::ID, $($union)+::Mssql),
         ]

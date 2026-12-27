@@ -1,7 +1,9 @@
-//! The settings of an elastic pool, saved with the database that the pool was found from.
-use crate::telemetry::{CollectionDescription, TelemetryRecord};
+//! Settings from a source of their own, saved whole with what their read recorded about itself.
+use crate::{
+    engines::settings,
+    telemetry::{CollectionDescription, TelemetryRecord},
+};
 use culprit_model::Result;
-use culprit_mssql::resources::pool::settings::{PoolSettingsRows, recorded_rows};
 use culprit_protocol::{
     captured_snapshot::{CapturedPopulation, CapturedSnapshotRead},
     settings::SettingObservation,
@@ -9,7 +11,7 @@ use culprit_protocol::{
 
 impl CollectionDescription {
     pub fn accepts_setting(&self, row: &SettingObservation) -> bool {
-        <dyn crate::NativeSettings>::accepts_setting(self, row)
+        settings::accepts_setting(self, row)
     }
 }
 
@@ -22,17 +24,17 @@ impl From<SettingObservation> for TelemetryRecord {
 }
 
 impl CapturedPopulation<SettingObservation> for CollectionDescription {
-    type Members<'a> = PoolSettingsRows<'a>;
+    type Members<'a> = ();
 
     fn validate_population<'a>(
         &'a self,
         rows: impl IntoIterator<Item = &'a SettingObservation>,
         complete: bool,
-    ) -> Result<PoolSettingsRows<'a>>
+    ) -> Result<()>
     where
         SettingObservation: 'a,
     {
-        recorded_rows(self, rows, complete)
+        settings::admit_settings(self, &rows.into_iter().collect::<Vec<_>>(), complete)
     }
 }
 

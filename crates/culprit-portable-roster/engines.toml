@@ -93,6 +93,7 @@ lock_reads = "A read of the engine's own that finds out who stands in the queue 
 replication = "Replicas and their links."
 gaps = "What a scan lacks before the shared checks can judge it."
 settings_reads = "A read of the settings that the engine's own checks need whole."
+settings_sources = "Settings from a source of their own, beside those of a server."
 retries = "How often the server repeated a statement by itself."
 waits = "What the engine records about waiting that no other engine does."
 wait_counters = "The exact counters of its waits, and whose they are."
@@ -130,7 +131,7 @@ cached_statement = "plan_cache::runtime::CachedStatementIdentity"
 remote_reads = "query_store::page_server_reads::PageServers"
 session_work = "resources::session_read::qualification::accounting::RecordedSessionWork"
 over = ["Activity", "Source", "Row"]
-answers = ["samples", "request_work", "jobs", "failures", "questions", "cleanup", "commits", "recovery", "failure_files", "wording", "definitions", "cached_statements", "investigations", "replication", "scopes", "selections", "request_signals", "wait_counters", "session_work"]
+answers = ["samples", "request_work", "jobs", "failures", "questions", "cleanup", "commits", "recovery", "failure_files", "wording", "definitions", "cached_statements", "investigations", "replication", "scopes", "selections", "request_signals", "wait_counters", "session_work", "settings_sources"]
 datasets = { dataset = "dataset::MssqlDataset", question = "source_read::MssqlQuestion" }
 signal = "diagnostic_signal::MssqlDiagnosticSignal"
 interval = "resources::managed_instance::MssqlManagedInstanceResourceSample"

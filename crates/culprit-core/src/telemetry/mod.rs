@@ -300,7 +300,7 @@ pub type CollectionRequest = culprit_protocol::CollectionRequestFields<Collectio
 
 impl culprit_protocol::collection_selection::SnapshotAdmission<ActivityObservation> for NativeDataset {
     fn permits_settings_source(source: &str, subject: &CollectionSubject) -> bool {
-        <dyn crate::NativeSettings>::permits_any_settings_source(source, subject)
+        crate::engines::settings::permits_any_source(source, subject)
     }
 
     fn validate_focus(

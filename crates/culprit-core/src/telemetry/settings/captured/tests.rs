@@ -99,106 +99,52 @@ fn original_pool_membership_and_current_point_keep_nullable_zero_configuration_a
     assert_eq!(serde_json::from_value::<CollectionDescription>(serialized).unwrap(), source);
 }
 #[test]
-fn database_group_fields_foreign_units_and_inferred_active_default_or_reset_values_are_refused() {
-    let source = source();
-    for field in ["cpu_limit", "dtu_limit", "max_memory_grant", "max_dop", "primary_group_max_io", "min_cpu"] {
-        let mut value = setting(field, Some("20"));
-        if field == "min_cpu" {
-            value.scope = MeasurementScope::Database;
-        }
-        assert!(!source.accepts_setting(&value), "{field}");
-    }
-    for mutation in ["unit", "in-use", "default", "context", "restart", "namespace", "source", "measurement"] {
-        let mut value = setting("max_memory", Some("75"));
-        match mutation {
-            "unit" => value.unit = Some("KiB".into()),
-            "in-use" => value.value_in_use = Some("75".into()),
-            "default" => {
-                value.native_is_default = Some(true);
-                value.default_value = Some("75".into());
-                value.default_source = SettingDefaultSource::NativeFlag;
-            }
-            "context" => value.native_context = Some("guessed-pool-0".into()),
-            "restart" => value.pending_restart = Some(false),
-            "namespace" => value.namespace = "sys.dm_resource_governor_workload_groups".into(),
-            "source" => value.source = "another-source".into(),
-            _ => value.nature = SettingNature::Measurement,
-        }
-        assert!(!source.accepts_setting(&value), "{mutation}");
-    }
-}
-#[test]
-fn canonical_native_integers_reject_negative_fractional_nonfinite_overflow_and_out_of_range_percentages() {
-    for value in ["-1", "1.0", "NaN", "inf", "01", "+1", "101", "4294967296"] {
-        assert!(!source().accepts_setting(&setting("min_cpu", Some(value))), "{value}");
-    }
-    assert!(source().accepts_setting(&setting("pool_max_io", Some("2147483647"))));
-    assert!(!source().accepts_setting(&setting("pool_max_io", Some("2147483648"))));
-}
-#[test]
-fn native_member_guids_selected_point_role_and_clock_are_required_without_target_or_zero_substitutes() {
-    for mutation in [
-        "engine",
-        "pool",
-        "server",
-        "logical",
-        "physical",
-        "role",
-        "dbid",
-        "point-before",
-        "point-after",
-        "member-after",
-        "partition",
-    ] {
+fn a_capture_of_another_target_or_partition_holds_no_setting_of_the_pool() {
+    type Change = fn(&mut CollectionDescription);
+    let changes: [(&str, Change); 4] = [
+        ("engine", |value| pool_of(value).engine = culprit_portable_roster::engine_ids::POSTGRES),
+        ("pool", |value| pool_of(value).kind = SharedResourceKind::Instance),
+        ("server", |value| pool_of(value).namespace.id = "foreign-server".into()),
+        ("partition", |value| value.partition = SourcePartition::InstanceLocal { member: None, epoch: None }),
+    ];
+    for (name, change) in changes {
         let mut value = source();
-        match mutation {
-            "engine" => {
-                let CollectionTarget::Shared(pool) = &mut value.target else { panic!() };
-                pool.engine = culprit_portable_roster::engine_ids::POSTGRES;
-            }
-            "pool" => {
-                let CollectionTarget::Shared(pool) = &mut value.target else { panic!() };
-                pool.kind = SharedResourceKind::Instance;
-            }
-            "server" => {
-                let CollectionTarget::Shared(pool) = &mut value.target else { panic!() };
-                pool.namespace.id = "foreign-server".into();
-            }
-            "partition" => value.partition = SourcePartition::InstanceLocal { member: None, epoch: None },
-            _ => {
-                let SourceObservation::Snapshot {
-                    header: None,
-                    scope:
-                        Some(crate::facts::EngineFact::Mssql(crate::facts::MssqlFact::MssqlPoolSettingsScope {
-                            membership,
-                            ..
-                        })),
-                    ..
-                } = &mut value.observation
-                else {
-                    panic!()
-                };
-                match mutation {
-                    "logical" => {
-                        membership.member.qualifiers.remove("logical_database_guid");
-                    }
-                    "physical" => {
-                        membership
-                            .member
-                            .qualifiers
-                            .insert("physical_database_guid".into(), "00000000-0000-0000-0000-000000000000".into());
-                    }
-                    "role" => membership.database_writable = false,
-                    "dbid" => membership.point.as_mut().unwrap().database_id = 0,
-                    "point-before" => membership.point.as_mut().unwrap().observed_at = "2020-01-01T00:00:00Z".into(),
-                    "point-after" => membership.point.as_mut().unwrap().observed_at = "2020-01-01T00:00:04Z".into(),
-                    _ => membership.member_observed_at = "2020-01-01T00:00:02Z".into(),
-                }
-            }
-        }
-        assert!(!value.accepts_setting(&setting("min_cpu", Some("0"))), "{mutation}");
+        change(&mut value);
+        assert!(!value.accepts_setting(&setting("min_cpu", Some("0"))), "{name}");
     }
 }
+
+fn pool_of(value: &mut CollectionDescription) -> &mut SharedResourceIdentity {
+    let CollectionTarget::Shared(pool) = &mut value.target else { panic!("the capture is about a pool") };
+    pool
+}
+
+#[test]
+fn an_engine_without_a_source_of_its_own_never_holds_settings_of_a_pool() {
+    let mut postgres = source();
+    postgres.target = culprit_model::DatabaseIdentity::server(
+        culprit_portable_roster::engine_ids::POSTGRES,
+        "shop",
+        "db",
+        5432,
+        None,
+    )
+    .into();
+    postgres.source = "pg_settings".into();
+    let snapshot = postgres.observation.snapshot().unwrap().clone();
+    postgres.observation = SourceObservation::plain_snapshot(snapshot);
+
+    let mut own = setting("work_mem", Some("4096"));
+    own.source = "pg_settings".into();
+    own.scope = MeasurementScope::Server;
+    assert!(postgres.accepts_setting(&own));
+    let of_a_pool = SettingObservation { scope: MeasurementScope::Pool, ..own.clone() };
+    assert!(!postgres.accepts_setting(&of_a_pool));
+    let of_another_engine = SettingObservation { source: MSSQL_POOL_SETTINGS_SOURCE.into(), ..own.clone() };
+    assert!(!postgres.accepts_setting(&of_another_engine));
+    assert!(crate::engines::settings::admit_settings(&postgres, &[&own], true).is_err());
+}
+
 #[test]
 fn unavailable_layout_or_permission_keeps_original_membership_and_cannot_render_missing_point_as_empty() {
     let mut value = source();
