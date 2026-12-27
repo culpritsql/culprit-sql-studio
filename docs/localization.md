@@ -115,7 +115,9 @@ f.title = t!("check.heap_table.title.no_clustered_index", table = &t.name, rows 
   (`app/src/lib/message-parts.tsx`) puts each element where its `{argument}` is.
 - SQL a fix gives is never translated: it is an argument.
 - A retained observation uses `message!("key", ...)` and `i18n::Message`, with unformatted `MessageValue` arguments,
-  instead of storing the result of `t!`. Recorded event titles/details and collector notes render when read. Raw SQL,
+  instead of storing the result of `t!` or of a `format::` function. A masked copy hides a plain text unless the
+  argument's own word says that it is a name, so give what something is called as `MessageValue::name` or
+  `MessageValue::names`. Recorded event titles/details and collector notes render when read. Raw SQL,
   identifiers and user-authored marks remain text. Saved data uses the current format; older formats are not supported.
 - Workload source identity stays in `source`; backend text uses `source_name()` and the app uses `workloadSource()`.
   The rendered `source_label` is refreshed for the reader. A scoped provider label retains its arguments in

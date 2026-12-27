@@ -30,6 +30,7 @@ from boundary_rust import (
     import_paths, item_end, manifest_site, mask_tokens, module_surface, modules_in_file,
     path_parts, production_source, rust_ascii_string, rust_string_literals, without_doc_attributes,
 )
+from boundary_sentences import verify_stored_sentences
 from boundary_test_home import verify_test_workspaces
 from boundary_typescript import TypeScriptSource
 from browser_inputs import BrowserInputs, export_map
@@ -4781,6 +4782,7 @@ def verify_semantic_boundaries(root=ROOT, *, strict=None):
     verify_ownership_ratchets(root, rust)
     verify_rust_source_includes(root)
     verify_test_workspaces(root, boundary_source_files(root))
+    verify_stored_sentences(root, boundary_source_files(root))
     print("semantic boundaries: FindingFacts, source-IDs, fail-closed archive-web, and profile ratchets verified")
 
 

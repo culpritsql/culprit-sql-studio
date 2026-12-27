@@ -15,6 +15,7 @@ from unittest.mock import call, patch
 
 from test_boundary_driver_reads import DriverReadTests
 from test_boundary_pgwire import PgwireBoundaryTests
+from test_boundary_sentences import StoredSentenceTests
 from test_seventh_engine_touchpoints import SeventhEngineTouchpoints, append_fixture_owner
 from test_signature_probes import SignatureProbeTests  # Run external signature probes in the standing gate.
 
