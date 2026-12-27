@@ -52,6 +52,7 @@ fn read((target, partition): (CollectionTarget, SourcePartition), kept: Kept<'_>
             observed_until: "2026-11-13T12:00:01Z".into(),
             database_writable: None,
         },
+        execution: None,
         source: SOURCE,
         capture: &capture,
         dataset: DatasetFields::Native(MssqlDataset::MemoryFailures),

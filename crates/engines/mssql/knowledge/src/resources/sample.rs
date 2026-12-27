@@ -40,7 +40,7 @@ impl<'a> ResourcePoint<'a> {
         match body {
             SharedBody::Counters(counters) => Some(Self::Counters(counters)),
             SharedBody::Gauge(gauge) => Some(Self::Gauge(gauge)),
-            SharedBody::Catalog(_) | SharedBody::RuntimeDistribution(_) => None,
+            SharedBody::Catalog(_) | SharedBody::RuntimeDistribution(_) | SharedBody::Setting(_) => None,
         }
     }
 

@@ -100,6 +100,10 @@ impl HeaderSource for CollectionDescription {
     fn operational_context(&self) -> Result<NativeReadContext> {
         self.snapshot_read_context()
     }
+
+    fn execution_context(&self) -> Option<&NativeReadContext> {
+        self.observation.execution_context()
+    }
 }
 
 fn invalid() -> culprit_model::Error {

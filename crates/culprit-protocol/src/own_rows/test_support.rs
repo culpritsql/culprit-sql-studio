@@ -116,6 +116,9 @@ impl<D: 'static> HeaderSource for SavedRead<D> {
     fn operational_context(&self) -> Result<NativeReadContext> {
         Ok(self.snapshot.read_context(&self.target, &self.partition, None))
     }
+    fn execution_context(&self) -> Option<&NativeReadContext> {
+        None
+    }
 }
 
 impl<D: Clone + PartialEq, Row> CapturedPopulation<Row> for SavedRead<D> {

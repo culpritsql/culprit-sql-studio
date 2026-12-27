@@ -34,6 +34,8 @@ pub trait HeaderSource {
     /// What was read, also while pages are still to come. `None` if the capture isn't the state of something at one time.
     fn state_read(&self) -> Option<StateRead<'_, DatasetFields<Self::NativeDataset>>>;
     fn operational_context(&self) -> Result<NativeReadContext>;
+    /// Where the read itself ran, if the capture recorded that apart from the place that its rows are about.
+    fn execution_context(&self) -> Option<&NativeReadContext>;
 }
 
 /// Operational coverage is defined only for the operational sample stream.

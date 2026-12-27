@@ -54,6 +54,7 @@ fn report(rows: &[NativeCounterSet], read: StateSourceCoverage) -> NodeResources
             observed_until: AT[1].into(),
             database_writable: None,
         },
+        execution: None,
         source: &ysql_operational_source(NODE),
         capture: &capture,
         dataset: DatasetFields::Operational,

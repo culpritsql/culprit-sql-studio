@@ -61,7 +61,7 @@ where
             Some(SharedBody::Catalog(point)) => {
                 accepts_catalog_counters(read.dataset, &point.catalog.object_type, point.counters.counters.len())
             }
-            Some(SharedBody::Gauge(_) | SharedBody::RuntimeDistribution(_)) | None => false,
+            Some(SharedBody::Gauge(_) | SharedBody::RuntimeDistribution(_) | SharedBody::Setting(_)) | None => false,
         };
         Ok((fits && row.row.sample().scope == MeasurementScope::Database).into())
     }

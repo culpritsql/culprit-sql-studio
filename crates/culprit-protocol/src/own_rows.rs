@@ -110,6 +110,7 @@ pub enum SharedBody<'a> {
     Catalog(&'a NativeCatalogCounters),
     Gauge(&'a NativeCounterSample),
     RuntimeDistribution(&'a StatementRuntimeDistribution),
+    Setting(&'a SettingObservation),
 }
 
 /// The host's row. The host says this once, for all engines.

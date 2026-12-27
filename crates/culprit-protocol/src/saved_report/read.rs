@@ -93,6 +93,8 @@ pub enum Kept<'a> {
 /// One saved capture, checked against its receipt. A report about some of its sources gets only what those delivered.
 pub struct SavedRead<'a, Fact, Dataset> {
     pub context: NativeReadContext,
+    /// Where the read itself ran, if the capture recorded that apart from the place that its rows are about.
+    pub execution: Option<&'a NativeReadContext>,
     /// What the read calls itself. Its `sources` can have names of their own.
     pub source: &'a str,
     pub capture: &'a DiagnosticCaptureRef,
@@ -143,6 +145,7 @@ impl<'a, Fact, Dataset: Copy + 'a> SavedRead<'a, Fact, Dataset> {
             .collect::<Result<Vec<_>>>()?;
         Ok(Self {
             context: source.operational_context()?,
+            execution: source.execution_context(),
             source: source.source_name(),
             capture,
             dataset: header.dataset,
@@ -180,6 +183,7 @@ impl<'a, Fact, Dataset: Copy + 'a> SavedRead<'a, Fact, Dataset> {
         });
         Ok(SavedRead {
             context: self.context.clone(),
+            execution: self.execution,
             source: self.source,
             capture: self.capture,
             dataset,

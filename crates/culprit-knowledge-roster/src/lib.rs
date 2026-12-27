@@ -622,6 +622,10 @@ macro_rules! engine_reports {
                 ::std::iter::empty().chain(<$crate::mssql::own_reports::MssqlReport as ::culprit_check_kit::own_reports::OwnReport>::ids()).chain(<$crate::yugabyte::own_reports::YugabyteReport as ::culprit_check_kit::own_reports::OwnReport>::ids()).chain(<$crate::mysql::own_reports::MysqlReport as ::culprit_check_kit::own_reports::OwnReport>::ids())
             }
 
+            fn into_labels(self) -> ::culprit_model::Result<Box<::culprit_model::GenericSection>, Self> {
+                match self { Self::Mssql(own) => ::culprit_check_kit::own_reports::OwnReport::into_labels(own).map_err(Self::Mssql), Self::Yugabyte(own) => ::culprit_check_kit::own_reports::OwnReport::into_labels(own).map_err(Self::Yugabyte), Self::Mysql(own) => ::culprit_check_kit::own_reports::OwnReport::into_labels(own).map_err(Self::Mysql), }
+            }
+
             fn id(&self) -> &'static str {
                 match self { Self::Mssql(own) => ::culprit_check_kit::own_reports::OwnReport::id(own), Self::Yugabyte(own) => ::culprit_check_kit::own_reports::OwnReport::id(own), Self::Mysql(own) => ::culprit_check_kit::own_reports::OwnReport::id(own), }
             }

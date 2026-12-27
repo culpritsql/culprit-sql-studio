@@ -72,6 +72,7 @@ impl Capture {
         });
         explain(&OwnRead {
             context: self.context.clone(),
+            execution: None,
             source: self.source,
             capture: &capture,
             dataset: DatasetFields::Native(self.dataset),

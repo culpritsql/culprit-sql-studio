@@ -8,8 +8,8 @@ use crate::{
     sections::DetailSection,
 };
 use culprit_model::{
-    DatabaseIdentity, Result, SectionHeader, ServerInfo, SourceOutcome, disclosure::SqlDisclosure,
-    engine_access::EngineAccess, error_detail::DeliveryProblem, i18n::Message, locate_error,
+    DatabaseIdentity, GenericSection, Result, SectionHeader, SectionProvenance, ServerInfo, SourceOutcome, UtcInstant,
+    disclosure::SqlDisclosure, engine_access::EngineAccess, error_detail::DeliveryProblem, i18n::Message, locate_error,
 };
 use serde::{Serialize, Serializer, ser::Error};
 use serde_json::Value;
@@ -31,6 +31,16 @@ impl<'a> ReportContext<'a> {
 
     pub fn database(&self) -> DatabaseIdentity {
         self.server.database_read(self.identity)
+    }
+
+    /// Where a section of labels and values comes from. The host adds which scan it was.
+    pub fn section_origin(&self) -> Result<SectionProvenance> {
+        Ok(SectionProvenance {
+            engine: self.server.engine.clone(),
+            scan_id: None,
+            database: self.identity.cloned(),
+            taken_at: UtcInstant::parse(self.taken_at)?,
+        })
     }
 }
 
@@ -139,8 +149,14 @@ impl From<Said<Value>> for Value {
 
 /// What a finished report says of itself. No answer has a default.
 pub trait OwnReport {
-    /// The name of every report. A name belongs to one report: no other engine and no other section may take it.
+    /// The name of every report with a form of its own. A name belongs to one report: no other engine and no other
+    /// section may take it. A section of labels and values has the name that its declaration gives it.
     fn ids() -> impl Iterator<Item = &'static str>
+    where
+        Self: Sized;
+    /// The report as a section of labels and values, if it is one. The host stores it as such a section, so nobody needs
+    /// a type, a text or a screen for it.
+    fn into_labels(self) -> Result<Box<GenericSection>, Self>
     where
         Self: Sized;
     /// Its name in a saved report and in every answer.
@@ -154,6 +170,11 @@ pub trait OwnReport {
     fn text(&self) -> Said<String>;
     /// The JSON for a reader with this disclosure.
     fn shown(&self, policy: SqlDisclosure) -> Said<Value>;
+}
+
+/// A section of labels and values brings its header itself, so it is never stored under one of its own.
+pub fn no_header_of_its_own() -> Result<SectionHeader> {
+    Err(locate_error!(DeliveryProblem::Integrity.error()))
 }
 
 /// The only one of a list, for [`own_reports!`](crate::own_reports!).
@@ -197,22 +218,24 @@ pub fn bind_reports<Own: OwnReports<Scan>, Scan: 'static, Fact, Report: 'static>
 /// Declare an engine's reports once: the name, the payload, and who words each of them.
 ///
 /// The payload is a `Box`, or a `Vec` if a scan can hold several captures of the kind. The header is about the whole
-/// payload. The text and the JSON are about one report, so a list needs no code of its own.
+/// payload. The text and the JSON are about one report, so a list needs no code of its own. Such a report says in
+/// `own_screen` what labels and values can't show.
 ///
-/// A section that is only labels and values is a [`GenericDecl`](crate::sections::GenericDecl) and needs nothing else.
-/// One that shows more says in `own_screen` what labels and values can't show.
+/// Everything else is a section of labels and values. It stands in the second list with its
+/// [`GenericDecl`](crate::sections::GenericDecl), which says all there is to say about it.
 #[macro_export]
 macro_rules! own_reports {
     ($(#[$meta:meta])* $vis:vis enum $reports:ident, kinds $kinds:ident { $(
         $id:ident => $kind:ident($held:ident<$body:ty>) {
             own_screen: $why:literal, header: $header:path, text: $text:path, shown: $shown:path $(,)?
         }
-    ),+ $(,)? }) => {
+    ),+ $(,)? } $(labels { $($label:ident => $decl:path),+ $(,)? })?) => {
         $(#[$meta])*
         #[derive(Clone, Debug, ::serde::Serialize, ::serde::Deserialize, ::ts_rs::TS)]
         #[serde(tag = "kind", content = "body", rename_all = "snake_case", deny_unknown_fields)]
         $vis enum $reports {
             $($kind($held<$body>),)+
+            $($($label(Box<::culprit_model::GenericSection>),)+)?
         }
 
         /// Which report it is, without what it says.
@@ -220,17 +243,24 @@ macro_rules! own_reports {
         #[serde(rename_all = "snake_case")]
         $vis enum $kinds {
             $($kind,)+
+            $($($label,)+)?
         }
 
         $(const _: &str = $why;)+
 
         impl $kinds {
-            pub const ALL: &'static [Self] = &[$(Self::$kind),+];
+            pub const ALL: &'static [Self] = &[$(Self::$kind,)+ $($(Self::$label,)+)?];
         }
 
         impl $reports {
+            /// The sections of labels and values.
+            pub const LABELS: &'static [&'static $crate::sections::GenericDecl] = &[$($(&$decl,)+)?];
+
             pub fn kind(&self) -> $kinds {
-                match self { $(Self::$kind(_) => $kinds::$kind,)+ }
+                match self {
+                    $(Self::$kind(_) => $kinds::$kind,)+
+                    $($(Self::$label(_) => $kinds::$label,)+)?
+                }
             }
         }
 
@@ -239,40 +269,69 @@ macro_rules! own_reports {
                 [$(stringify!($id)),+].into_iter()
             }
 
+            fn into_labels(self) -> ::culprit_model::Result<Box<::culprit_model::GenericSection>, Self> {
+                match self {
+                    $(Self::$kind(_) => Err(self),)+
+                    $($(Self::$label(section) => Ok(section),)+)?
+                }
+            }
+
             fn id(&self) -> &'static str {
-                match self { $(Self::$kind(_) => stringify!($id),)+ }
+                match self {
+                    $(Self::$kind(_) => stringify!($id),)+
+                    $($(Self::$label(_) => $decl.id,)+)?
+                }
             }
 
             fn header(
                 &self,
                 section: $crate::sections::DetailSection<'_>,
             ) -> ::culprit_model::Result<::culprit_model::SectionHeader> {
-                match self { $(Self::$kind(body) => $header(body, section),)+ }
+                match self {
+                    $(Self::$kind(body) => $header(body, section),)+
+                    $($(Self::$label(_) => $crate::own_reports::no_header_of_its_own(),)+)?
+                }
             }
 
             fn serialize_body<S: ::serde::Serializer>(
                 &self,
                 serializer: S,
             ) -> ::std::result::Result<S::Ok, S::Error> {
-                match self { $(Self::$kind(body) => ::serde::Serialize::serialize(body, serializer),)+ }
+                match self {
+                    $(Self::$kind(body) => ::serde::Serialize::serialize(body, serializer),)+
+                    $($(Self::$label(section) => ::serde::Serialize::serialize(section, serializer),)+)?
+                }
             }
 
             fn serialize_only<S: ::serde::Serializer>(
                 &self,
                 serializer: S,
             ) -> ::std::result::Result<S::Ok, S::Error> {
-                match self { $(Self::$kind(body) => $crate::own_reports!(@only $held body serializer),)+ }
+                match self {
+                    $(Self::$kind(body) => $crate::own_reports!(@only $held body serializer),)+
+                    $($(Self::$label(section) => ::serde::Serialize::serialize(section, serializer),)+)?
+                }
             }
 
             fn text(&self) -> $crate::own_reports::Said<String> {
-                match self { $(Self::$kind(body) => $crate::own_reports!(@said $held body, $text),)+ }
+                match self {
+                    $(Self::$kind(body) => $crate::own_reports!(@said $held body, $text),)+
+                    $($(Self::$label(section) => {
+                        $crate::own_reports::Said::Once($crate::presentation::section::brief_text(section))
+                    })+)?
+                }
             }
 
             fn shown(
                 &self,
                 policy: ::culprit_model::disclosure::SqlDisclosure,
             ) -> $crate::own_reports::Said<::serde_json::Value> {
-                match self { $(Self::$kind(body) => $crate::own_reports!(@said $held body, $shown, policy),)+ }
+                match self {
+                    $(Self::$kind(body) => $crate::own_reports!(@said $held body, $shown, policy),)+
+                    $($(Self::$label(section) => {
+                        $crate::own_reports::Said::Once($decl.shown(section, Some(policy)))
+                    })+)?
+                }
             }
         }
     };
@@ -289,8 +348,13 @@ macro_rules! own_reports {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::test_support::ScanFixture;
-    use culprit_model::{SourceId, SourceState, message};
+    use crate::{
+        sections::{GenericDecl, SectionTitle},
+        test_support::ScanFixture,
+    };
+    use culprit_model::{
+        EngineRefusal, SectionBody, SectionStatus, SourceId, SourceState, catalog_key, coverage::same_source, message,
+    };
     use serde_json::json;
 
     #[test]
@@ -336,7 +400,17 @@ mod tests {
             river => River(Box<Level>) { own_screen: "a map", header: no_header, text: text, shown: shown },
             gauges => Gauges(Vec<Level>) { own_screen: "a list", header: no_header, text: text, shown: shown },
         }
+        labels { Locks => LOCKS }
     }
+
+    /// The locks of the river are only labels and values.
+    const LOCKS: GenericDecl = GenericDecl {
+        id: "river_locks",
+        source: "river-locks",
+        title: SectionTitle::new(catalog_key!("view.native_failures.cause.unknown.title")),
+        invalid: catalog_key!("view.native_failures.cause.unknown.explanation"),
+        fields: &[],
+    };
 
     /// Its host's scan: the river, and what each saved read of a gauge said.
     struct Survey {
@@ -412,7 +486,7 @@ mod tests {
         let two = River::Gauges(vec![level(3), level(4)]);
         let body = |report| serde_json::to_value(ReportBody(report)).unwrap();
         let hidden = json!({ "metres": null });
-        assert_eq!(RiverKind::ALL, [river.kind(), one.kind()]);
+        assert_eq!(RiverKind::ALL, [river.kind(), one.kind(), RiverKind::Locks]);
 
         assert_eq!((body(&river), body(&one)), (json!({ "metres": 3 }), json!([{ "metres": 3 }])));
         assert_eq!(
@@ -430,5 +504,50 @@ mod tests {
             assert!(serde_json::to_value(SavedBody(&list)).is_err());
             assert!(list.shown(policy).only().is_err());
         }
+    }
+
+    #[test]
+    fn a_report_of_labels_and_values_is_stored_as_such_a_section_under_its_declared_name() {
+        let scan = ScanFixture::healthy().admit();
+        let server = &scan.base().fields().server;
+        let access = EngineAccess::admitted(scan.engine());
+        let policy = SqlDisclosure::redacted(scan.engine());
+        let outcome = |state| SourceOutcome { source: LOCKS.source_id(), state, reason: None };
+        let recorded = [outcome(SourceState::Empty)];
+        let context = ReportContext { server, identity: None, taken_at: "2026-10-11T12:00:00Z", sources: &[], access };
+        let origin = || context.section_origin().unwrap();
+        let open = LOCKS.section(origin(), &recorded[0], Some(0), Vec::new(), SectionBody::default());
+
+        let Explained { report: Some(section), refused } = LOCKS.explained(&context, Ok(Some(open.clone()))) else {
+            panic!("the read holds up")
+        };
+        assert!(refused.is_empty() && *section == open);
+        let report = River::Locks(section);
+        assert_eq!((report.id(), report.kind()), ("river_locks", RiverKind::Locks));
+        assert_eq!(River::LABELS.iter().map(|decl| decl.id).collect::<Vec<_>>(), ["river_locks"]);
+        assert!(!River::ids().any(|id| id == LOCKS.id), "nobody may ask for a type of its own");
+        assert!(report.header(DetailSection::new(report.id(), origin(), None)).is_err());
+        assert_eq!(serde_json::to_value(SavedBody(&report)).unwrap(), json!(open));
+        assert_eq!(report.shown(policy).only().unwrap()["entries"], json!({"available": 0, "presented": 0}));
+        assert_eq!(*report.into_labels().unwrap(), open);
+        assert!(River::River(Box::new(Level { metres: 3 })).into_labels().is_err());
+
+        // A read that doesn't hold up is refused, and the section stays and says so.
+        let broken = LOCKS.explained(&context, Err(EngineRefusal::InvalidSource.into()));
+        let [refused] = broken.refused.as_slice() else { panic!("one refusal: {:?}", broken.refused) };
+        assert!(same_source(&refused.source, LOCKS.source) && refused.reason == LOCKS.invalid());
+        let section = broken.report.unwrap();
+        assert_eq!(section.header.status, SectionStatus::Unavailable);
+        assert_eq!(section.header.unavailable_reasons[0].message, LOCKS.invalid().into());
+
+        // A scan without a read says how it ended, and nothing if it never asked.
+        let ended = |sources: &[SourceOutcome]| {
+            let told = LOCKS.explained(&ReportContext { sources, ..context }, Ok(None));
+            assert!(told.refused.is_empty());
+            told.report.map(|section| section.header.status)
+        };
+        assert_eq!(ended(&[]), None);
+        assert_eq!(ended(&[outcome(SourceState::Unavailable)]), Some(SectionStatus::Unavailable));
+        assert_eq!(ended(&recorded), Some(SectionStatus::Unknown), "the rows themselves are missing");
     }
 }
