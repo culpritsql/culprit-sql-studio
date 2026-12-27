@@ -93,3 +93,112 @@ fn a_saved_index_keeps_the_partitions_that_there_is_room_for_and_the_count() {
     assert_eq!(saved(&missing), missing);
     assert!(to_save("[]").is_none());
 }
+
+const PARTS: PartsAdvice =
+    PartsAdvice { profile: &PROFILE, table: &culprit_yugabyte_portable::partitioned::PARTITIONED, rebuild: None };
+
+/// Give the family policy the same admitted change that a caller asks the selected engine about.
+fn advice(index: &IndexStat) -> ExistingIndexAdvice {
+    use culprit_check_kit::{
+        engine_policy::{AnalysisPolicies, EngineAnalysisPolicy},
+        test_support::ScanFixture,
+    };
+    const DEFAULT: EngineAnalysisPolicy = EngineAnalysisPolicy::default_for(PROFILE.id);
+    static POLICY: EngineAnalysisPolicy = EngineAnalysisPolicy {
+        modify_existing_index: |change| {
+            PARTS.complete(change).unwrap_or_else(|| (DEFAULT.modify_existing_index)(change))
+        },
+        ..DEFAULT
+    };
+    let fixture = ScanFixture::of(&PROFILE).admit();
+    AnalysisPolicies::new([&POLICY]).unwrap().modify_existing_index(
+        &fixture.base().fields().server,
+        fixture.engine(),
+        index,
+        &[],
+    )
+}
+
+fn definition(listed: Vec<MissingIndexPart>) -> IndexStat {
+    let mut index = index(listed);
+    index.state = Some(IndexState::Incomplete);
+    index.definition = Some("CREATE INDEX events_kind ON ONLY public.events USING btree (kind)".into());
+    index
+}
+
+fn existing(kind: PartitionKind, attached: bool, valid: bool) -> MissingIndexPart {
+    let mut part = part("events_2026", kind, of_the_index());
+    part.present = Some(culprit_model::PresentIndexPart { name: "by_kind".into(), attached, valid });
+    part
+}
+
+#[test]
+fn the_catalog_bounds_the_named_partitions_starting_with_the_parent() {
+    let query = missing_sql();
+    assert!(query.contains("row_number() OVER (ORDER BY p.depth, p.partition) - 1 AS nth"));
+    assert!(query.contains(&format!("FILTER (WHERE g.nth < {MOST_PARTS})")));
+}
+
+#[test]
+fn only_an_incomplete_index_gets_a_script_for_its_missing_parts() {
+    use culprit_model::AdvicePart;
+    let branch = part("events_2026", PartitionKind::Partitioned, of_the_index());
+    let leaf = part("january", PartitionKind::Table, PartOwner::Listed(0));
+    let mut index = definition(vec![branch, leaf]);
+    let script = PARTS.finish(&index, index.missing_parts.as_ref().unwrap(), "17").unwrap();
+    let steps = [sql::ON_ONLY, sql::DDL_ON, sql::ATTACH_PARTITION].map(AdvicePart::fragment);
+    let writes: Vec<_> = script.parts().iter().filter(|part| steps.contains(part)).collect();
+    assert_eq!(writes, [&steps[0], &steps[2], &steps[1], &steps[2]]);
+    assert!(matches!(advice(&index), ExistingIndexAdvice::Applicable(fix) if fix.sql.is_some()));
+    index.state = Some(IndexState::Invalid);
+    assert!(matches!(advice(&index), ExistingIndexAdvice::Refused(_)));
+}
+
+#[test]
+fn a_failed_attached_build_is_lost_only_when_the_engine_cannot_rebuild_it() {
+    let index = definition(vec![existing(PartitionKind::Table, true, false)]);
+    let missing = index.missing_parts.as_ref().unwrap();
+    assert!(PARTS.lost(&index, missing).unwrap().contains("by_kind"));
+    assert!(PARTS.finish(&index, missing, "17").is_none());
+    let advice = advice(&index).into_fix();
+    assert!(advice.sql.is_none() && advice.summary.contains("failed"), "{:?}", advice.summary);
+}
+
+#[test]
+fn wait_for_a_leaf_build_but_attach_an_existing_partitioned_index() {
+    for (kind, valid, attach) in [
+        (PartitionKind::Table, false, false),
+        (PartitionKind::Table, true, true),
+        (PartitionKind::Partitioned, false, true),
+    ] {
+        let index = definition(vec![existing(kind, false, valid)]);
+        let missing = index.missing_parts.as_ref().unwrap();
+        assert_eq!(PARTS.lost(&index, missing), None);
+        let script = PARTS.finish(&index, missing, "17");
+        assert_eq!(script.is_some(), attach);
+        if let Some(script) = script {
+            assert!(script.parts().contains(&culprit_model::AdvicePart::fragment(sql::ATTACH_PARTITION)));
+        }
+    }
+}
+
+#[test]
+fn a_constraint_an_unnoticed_attachment_and_a_foreign_table_need_different_advice() {
+    let mut index = definition(vec![part("events_1", PartitionKind::Table, of_the_index())]);
+    index.missing_parts.as_mut().unwrap().of_a_constraint = true;
+    assert!(words(&index).contains("index of a constraint"));
+    assert!(advice(&index).into_fix().sql.is_none());
+
+    let mut missing = MissingIndexParts::default();
+    assert!(how_to_finish(&index, Some(&missing)).contains("doesn't say which partitions"));
+    missing.attach_again =
+        Some(culprit_model::AttachedIndexPart { part: named("by_kind"), part_of: named("events_kind") });
+    assert!(how_to_finish(&index, Some(&missing)).contains("has all its parts"));
+    missing.attach_again = None;
+    missing.foreign = Some(named("remote"));
+    let foreign = how_to_finish(&index, Some(&missing));
+    assert!(
+        foreign.contains("remote is a foreign table") && !foreign.contains("doesn't say which partitions"),
+        "{foreign}"
+    );
+}
