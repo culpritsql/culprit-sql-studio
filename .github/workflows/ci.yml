@@ -85,9 +85,15 @@ jobs:
   # for. Its own tests can turn that feature on too, so its code is also checked without them. Rules are tested in their
   # owner's package, so each must compile alone. The `app` job covers the app.
   alone:
-    name: Each package compiles alone
+    name: Each package compiles alone (${{ matrix.part }} of 3)
     runs-on: ubuntu-latest
     timeout-minutes: 60
+    strategy:
+      fail-fast: false
+      matrix:
+        part: [1, 2, 3]
+    env:
+      PART: ${{ matrix.part }}
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
@@ -96,9 +102,12 @@ jobs:
         with:
           toolchain: 1.100.1
       - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2
+        with:
+          key: part-${{ matrix.part }}
       - name: Check each package
         run: |
-          packages=$(cargo metadata --locked --no-deps --format-version 1 | jq -r '.packages[].name | select(. != "culprit-app")')
+          packages=$(cargo metadata --locked --no-deps --format-version 1 |
+            jq -r --argjson part "$PART" '[.packages[].name | select(. != "culprit-app")] | to_entries[] | select(.key % 3 == $part - 1) | .value')
           failed=()
           for package in $packages; do
             echo "::group::$package"
@@ -110,6 +119,7 @@ jobs:
             exit 1
           fi
       - name: TLS settings reach every driver as shown
+        if: matrix.part == 1
         run: |
           cargo test --locked -p culprit-workspace --features connection-tls-tests --lib -- connection:: import::
 
