@@ -195,9 +195,9 @@ impl DiagnosticOriginalEvidence {
         Ok(episode.scope == *self.scope && episode.is_valid() && self.groups.opens(&episode.signal, &episode.first)?)
     }
 
-    /// Without its earlier evidence, a known incident would look like a new one.
-    pub fn leave_out_unknown(&mut self, known: impl Fn(&str) -> bool) -> Result<bool> {
-        self.groups.leave_out_unknown(&self.scope, known)
+    /// Whether something of this read may belong to an earlier incident whose history nobody can say.
+    pub fn lacks_history(&self, known: impl Fn(&str) -> bool) -> Result<bool> {
+        self.groups.lacks_history(&self.scope, known)
     }
 
     pub fn group_keys(&self) -> Result<Vec<String>> {

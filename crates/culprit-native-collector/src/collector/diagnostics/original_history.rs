@@ -51,7 +51,7 @@ async fn reconcile_originals(
         check_archive_answers(store)?;
         let lookup = store.diagnostic_original_groups(&missing).await?;
         lookup.validate_for(&missing)?;
-        // The analysis leaves out a group that isn't listed, so the others are diagnosed without its evidence.
+        // What happens again without its history begins a new incident, and the diagnosis says that the history is missing.
         for group in lookup.lost() {
             reconciled.remove(group);
         }

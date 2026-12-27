@@ -439,27 +439,14 @@ impl<Signal: RevisionSignal, Verdict: Copy + PartialEq> OriginalGroups<Signal, V
         signal.key().ok().and_then(|key| self.groups.get(&key)).is_some_and(|group| group.report() == *report)
     }
 
-    /// Leave out the historical groups that `known` says nothing about. True when there are any. A moment stays: leaving it
-    /// out would keep quiet about each further time, and only one incident can come twice this way.
-    pub fn leave_out_unknown(
-        &mut self,
+    /// Whether there is a historical group that `known` says nothing about. It stays: leaving it out would keep quiet about
+    /// each further time, and only one incident can come twice this way.
+    pub fn lacks_history(
+        &self,
         scope: &DiagnosticScope<impl DiagnosticSource>,
         known: impl Fn(&str) -> bool,
     ) -> Result<bool> {
-        let mut unknown = Vec::new();
-        for (key, group) in &self.groups {
-            if matches!(group.signal.original_span(), Some(OriginalSpan::Historical))
-                && !known(&group_key(scope, &group.signal, key)?)
-            {
-                unknown.push(key.clone());
-            }
-        }
-        for key in &unknown {
-            if self.groups.get(key).is_some_and(|group| group.moments.is_empty()) {
-                self.groups.remove(key);
-            }
-        }
-        Ok(!unknown.is_empty())
+        Ok(self.historical_keys(scope)?.iter().any(|key| !known(key)))
     }
 
     /// The work that failed in this read, with its last failure and the source that lists all such work.
