@@ -83,21 +83,42 @@ impl FocusedAdmission {
     }
 }
 
-/// Which question about a live request goes first. The last one here does.
+/// Equally urgent questions rotate between pools, then between the databases of a pool.
+/// The first question there is chosen by its evidence alone. Later ones start just past
+/// the last database served and wrap around after the last eligible database.
 #[derive(PartialEq, Eq, PartialOrd, Ord)]
-enum LiveTurn {
+struct DatabaseTurn<'a> {
+    last_in_pool: Reverse<Option<u64>>,
+    ahead: bool,
+    next: Reverse<Option<&'a str>>,
+}
+
+impl<'a> DatabaseTurn<'a> {
+    fn after(last: Option<&QuestionTurn>, target: &'a str) -> Self {
+        Self {
+            last_in_pool: Reverse(last.map(|last| last.turn)),
+            ahead: last.is_some_and(|last| target > last.target.as_str()),
+            next: Reverse(last.map(|_| target)),
+        }
+    }
+}
+
+/// Choose the kind of evidence that expires first, then a database, then a request within it.
+#[derive(PartialEq, Eq, PartialOrd, Ord)]
+enum QuestionOrder<'a> {
+    Other(Reverse<bool>, DatabaseTurn<'a>),
     /// The same question has been asked about another request that runs the same statement.
-    Known(Reverse<DateTime<Utc>>),
+    Known(DatabaseTurn<'a>, Reverse<DateTime<Utc>>),
     /// The request that has run longest. It is the most likely to be there still when its turn comes.
-    Runs(Reverse<DateTime<Utc>>),
+    Runs(DatabaseTurn<'a>, Reverse<DateTime<Utc>>),
     /// The newest wait, because it can be over in seconds.
-    Waits(DateTime<Utc>),
+    Waits(DatabaseTurn<'a>, DateTime<Utc>),
 }
 
 /// The questions about live requests go first, then every other one in turn, and last what the server refused before.
 #[derive(PartialEq, Eq, PartialOrd, Ord)]
-pub(super) struct Precedence {
-    live: Option<LiveTurn>,
+pub(super) struct Precedence<'a> {
+    order: QuestionOrder<'a>,
     refused_before: Reverse<bool>,
     turn: Reverse<u64>,
 }
@@ -131,13 +152,20 @@ pub(super) struct FocusCompletion {
 }
 
 impl<N: Clone + Eq> Scheduler<N> {
-    pub(super) fn precedence(&self, pending: &FocusedAdmission, now: Duration) -> Precedence {
-        let live = pending.live().map(|live| match live.runs_since {
-            None => LiveTurn::Waits(live.first_seen_at),
-            Some(since) if self.is_known(pending, live, now) => LiveTurn::Known(Reverse(since)),
-            Some(since) => LiveTurn::Runs(Reverse(since)),
-        });
-        Precedence { live, refused_before: Reverse(pending.job.refused_before), turn: Reverse(pending.turn) }
+    pub(super) fn precedence<'a>(&self, pending: &'a FocusedAdmission, now: Duration) -> Precedence<'a> {
+        let job = &pending.job;
+        let last = self.resources.get(&job.resource).and_then(|pool| pool.last_question.as_ref());
+        let database = DatabaseTurn::after(last, &job.target);
+        let refused_before = Reverse(job.refused_before);
+        let order = match pending.live() {
+            None => QuestionOrder::Other(refused_before, database),
+            Some(live) => match live.runs_since {
+                None => QuestionOrder::Waits(database, live.first_seen_at),
+                Some(since) if self.is_known(pending, live, now) => QuestionOrder::Known(database, Reverse(since)),
+                Some(since) => QuestionOrder::Runs(database, Reverse(since)),
+            },
+        };
+        Precedence { order, refused_before, turn: Reverse(pending.turn) }
     }
     /// The next question of this kind goes to a statement that nobody has looked at.
     pub(super) fn answered_about(&mut self, key: &str, outcome: &Outcome, now: Duration) {
@@ -461,6 +489,7 @@ impl<N: Clone + Eq> Scheduler<N> {
         // A refused question has had its turn as well, or it would go before every poll that waited for the same load.
         if !kind.sent_nothing() {
             resource.last_reads.asked(now.saturating_sub(self.elapsed(now)?));
+            resource.last_question = Some(QuestionTurn { target: pending.job.target.clone(), turn: pending.turn });
             resource.question_rests_until = resource.batch_due;
         }
         if reached || matches!(kind, OutcomeKind::Pressure) {

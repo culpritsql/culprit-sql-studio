@@ -26,8 +26,8 @@ mod silent;
 use super::admission_state::{
     Delay, FocusFamilyMutation, FocusFamilyState, FocusMutation, FocusState, FocusStatus, FocusedJob, IntentIdentity,
     JobState, LiveRequest, MAX_FOCUSED_FAMILIES, MAX_FOCUSED_JOBS, MAX_SCHEDULE_FAMILIES, MAX_SCHEDULED_JOBS,
-    MIN_RESOURCE_GAP_SECONDS, NextBatch, ResourceState, ScheduleClock, ScheduleState, ScheduleUpdate, WorkKey,
-    focus_family_key, state_failed, valid_attempt, valid_wall,
+    MIN_RESOURCE_GAP_SECONDS, NextBatch, QuestionTurn, ResourceState, ScheduleClock, ScheduleState, ScheduleUpdate,
+    WorkKey, focus_family_key, state_failed, valid_attempt, valid_wall,
 };
 pub(super) use cadence::ScheduleClass;
 pub(super) use checkpoint::native_reservation;
@@ -334,6 +334,7 @@ impl Outcome {
 }
 #[derive(Clone, Default)]
 struct ResourceAdmission {
+    allowance: cadence::PoolAllowance,
     due: Duration,
     batch_due: Duration,
     /// What it rests for until `batch_due`.
@@ -348,6 +349,8 @@ struct ResourceAdmission {
     attempts: u64,
     max_reservation: Duration,
     last_reads: LastReads,
+    /// Resume the rotation independently of incident and family retirement.
+    last_question: Option<QuestionTurn>,
     /// Whether it was at its limit for the last question, and no other read but polls has had a turn since. Not saved.
     refused_question: bool,
 }
@@ -771,7 +774,7 @@ impl<N: Clone + Eq> Scheduler<N> {
         let mut resource =
             self.resource_completion(&pending.job.resource, now, for_pool, spacing, reservation, is_poll)?;
         if second_try.is_some() {
-            resource.poll_due = resource.poll_due.min(pending.due);
+            resource.poll_due = resource.poll_due.min(pending.due).max(resource.allowance.ready_at());
         }
         if !matches!(kind, OutcomeKind::Skipped { .. } | OutcomeKind::NoRoom | OutcomeKind::AdmissionExpired) {
             resource.last_reads.record(schedule, now.saturating_sub(elapsed));
@@ -890,35 +893,7 @@ impl<N: Clone + Eq> Scheduler<N> {
         resource.attempts = resource.attempts.checked_add(1).ok_or_else(|| locate_error!(state_failed()))?;
         resource.max_reservation = resource.max_reservation.max(reservation);
         if !matches!(outcome, OutcomeKind::Skipped { .. }) && !outcome.sent_nothing() {
-            let poll_delay = match outcome {
-                // The reads behind it wait for what it cost, and the polls no longer than after a good read. What shares
-                // a load that was too high also waits for that.
-                OutcomeKind::Complete | OutcomeKind::LocalFailure | OutcomeKind::NotReady | OutcomeKind::Pressure => {
-                    ScheduleClass::poll_gap()
-                }
-                OutcomeKind::Stopped if !is_poll => ScheduleClass::poll_gap(),
-                // Also what the state on disk says while a read runs, in case the process ends before the read does.
-                _ => RESOURCE_GAP,
-            };
-            resource.poll_due = now.checked_add(poll_delay).ok_or_else(|| locate_error!(state_failed()))?;
-            let slow_server = if matches!(outcome, OutcomeKind::Stopped) { RESOURCE_GAP } else { Duration::ZERO };
-            let batch_delay = poll_delay.max(slow_server).max(spacing.batch);
-            let focus_delay = batch_delay.max(spacing.focus);
-            let after = |delay: Duration| {
-                let rest = delay.checked_add(spacing.postponed);
-                rest.and_then(|rest| now.checked_add(rest)).ok_or_else(|| locate_error!(state_failed()))
-            };
-            resource.focus_due = resource.focus_due.max(after(focus_delay)?);
-            resource.due = resource.due.max(after(focus_delay.max(spacing.heavy))?);
-            let batch_due = after(batch_delay)?;
-            if batch_due > resource.batch_due {
-                // The longer part of the rest names the reason.
-                if batch_delay >= spacing.postponed {
-                    let is_measured = spacing.batch > poll_delay.max(slow_server);
-                    resource.batch_reason = if is_measured { spacing.reason } else { RestReason::Pause };
-                }
-                resource.batch_due = batch_due;
-            }
+            resource.rest_after_read(now, outcome, spacing, is_poll)?;
         }
         Ok(resource)
     }
@@ -959,7 +934,13 @@ impl ResourceAdmission {
         // The other deadlines are later only because of a fixed pause.
         let is_batch = rests_until == self.batch_due || !postponed.is_zero();
         let millis = |rest: Duration| u64::try_from(rest.as_millis()).unwrap_or(u64::MAX);
-        let reason = if is_batch { self.batch_reason } else { RestReason::Pause };
+        let reason = if rests_until == self.allowance.ready_at() && !rest.is_zero() {
+            RestReason::PoolAllowance
+        } else if is_batch {
+            self.batch_reason
+        } else {
+            RestReason::Pause
+        };
         Some(PoolRest { ms: millis(rest), postponed_ms: millis(postponed), reason })
     }
 }

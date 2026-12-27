@@ -264,3 +264,145 @@ fn a_restart_keeps_the_rest_that_was_put_off() {
     assert!(seconds(run.now) < rests_until, "it started at {} s", run.now);
     restored(&run);
 }
+
+/// A poll can pass a rest to save a short-lived observation. A succession of polls on
+/// different databases still has just one minute of work that can be brought forward.
+#[test]
+fn the_pool_pays_for_all_its_polls_even_after_a_restart() {
+    let cost = ReadCost { logical_reads: Some(150_000), ..ReadCost::default() };
+    let fleet = databases(5, &[ACTIVITY]);
+    let mut run = Run::new(&fleet);
+    let mut served = std::collections::BTreeSet::new();
+    for at in [0, 3, 6] {
+        let Work::Scheduled(poll) = run.start() else { panic!("no open incident") };
+        assert_eq!(run.now, at);
+        assert!(served.insert(poll.target));
+        run.end(Outcome::Complete, cost, &LoadCheck::default());
+    }
+    // Each read cost thirty seconds. Since the first one ended, six have already been repaid.
+    // The remaining 84 seconds exceed what can be brought forward by 24.
+    assert_eq!(run.scheduler.wait(seconds(run.now)), seconds(24));
+    let mut restored = Scheduler::new(&fleet, "one").unwrap();
+    restored.restore(run.state.clone(), Duration::ZERO, wall(run.now as i64)).unwrap();
+    assert_eq!(restored.wait(Duration::ZERO), seconds(24));
+    assert!(restored.take(seconds(23)).unwrap().is_none());
+
+    for at in [31, 61] {
+        let Work::Scheduled(poll) = run.start() else { panic!("no open incident") };
+        assert_eq!(run.now, at);
+        assert_eq!(run.scheduler.rested().unwrap().reason, RestReason::PoolAllowance);
+        assert!(served.insert(poll.target), "a database repeated while another waited");
+        run.end(Outcome::Complete, cost, &LoadCheck::default());
+    }
+    assert_eq!(served.len(), 5);
+}
+
+#[test]
+fn a_new_pool_owes_nothing_for_work_on_another_pool() {
+    let mut fleet = databases(5, &[ACTIVITY]);
+    fleet.targets[4].admission_group = "east".into();
+    let mut run = Run::new(&fleet);
+    let expensive = ReadCost { logical_reads: Some(200_000), ..ReadCost::default() };
+    let mut west = 0;
+    let mut east = 0;
+    while run.now < 360 {
+        let Work::Scheduled(poll) = run.start() else { panic!("no open incident") };
+        let cost = if poll.resource == POOL {
+            west += 1;
+            expensive
+        } else {
+            assert_eq!(poll.resource, "east");
+            if east > 0 {
+                assert!(run.now - east <= 61, "the second pool has no debt");
+            }
+            east = run.now;
+            ReadCost::default()
+        };
+        run.end(Outcome::Complete, cost, &LoadCheck::default());
+    }
+    assert!(east >= 300);
+    assert!((9..=12).contains(&west), "the first pool admits one read per forty seconds after its burst: {west}");
+}
+
+#[test]
+fn equally_urgent_questions_give_each_database_a_turn_even_across_restarts() {
+    let mut fleet = databases(3, &[ACTIVITY]);
+    for target in &mut fleet.targets {
+        target.schedules[0].every_seconds = 3_600;
+    }
+    let mut run = Run::new(&fleet);
+    for _ in &fleet.targets {
+        run.poll();
+    }
+    // The newest two waits are in the same database. All are eligible, including after
+    // restart, which forgets the local privilege to go before the next poll.
+    for (target, recipe, age) in [(0, "blocking", 1), (0, "lock-owner", 2), (1, "blocking", 3), (2, "blocking", 4)] {
+        run.found(&lock_wait(&fleet, target, recipe, run.now - age));
+    }
+    for (target, recipe) in [("0", "blocking"), ("1", "blocking"), ("2", "blocking"), ("0", "lock-owner")] {
+        let mut scheduler = Scheduler::new(&fleet, "one").unwrap();
+        scheduler.restore(run.state.clone(), seconds(run.now), wall(run.now as i64)).unwrap();
+        run.scheduler = scheduler;
+        let (_, _, question) = run.asked();
+        assert_eq!((question.target.as_str(), question.recipe_id.as_str()), (target, recipe));
+        run.answer(&question);
+        let update = run.scheduler.retire_focused(&question.key, seconds(run.now), wall(run.now as i64)).unwrap();
+        persist(&mut run.scheduler, &mut run.state, update);
+    }
+}
+
+#[test]
+fn metadata_only_stops_cannot_consume_the_pool_allowance() {
+    for outcome in [Outcome::NotStarted, Outcome::AdmissionExpired, Outcome::NoRoom, Outcome::Skipped { more: false }] {
+        let fleet = databases(2, &[ACTIVITY]);
+        let mut run = Run::new(&fleet);
+        let _ = run.start();
+        // A read that sends nothing may take time in the collector. None of that
+        // belongs to the source, even if a minute passes before the worker settles.
+        run.now += 60;
+        run.end(outcome, ReadCost::default(), &LoadCheck::default());
+        let pool = &run.scheduler.resources[POOL];
+        assert_eq!(pool.allowance.repaid_at(), Duration::ZERO);
+        assert_eq!(run.scheduler.wait(seconds(run.now)), Duration::ZERO);
+    }
+}
+
+#[test]
+fn a_newly_found_wait_cannot_bypass_an_exhausted_allowance() {
+    let fleet = databases(2, &[ACTIVITY]);
+    let mut run = Run::new(&fleet);
+    for _ in 0..2 {
+        assert!(matches!(run.start(), Work::Scheduled(_)));
+        run.end(Outcome::Complete, ReadCost { logical_reads: Some(200_000), ..COLD }, &LoadCheck::default());
+    }
+    run.found(&lock_wait(&fleet, 1, "blocking", run.now));
+    let (at, rest, _) = run.asked();
+    assert_eq!(at, 21, "two reads cost 80 seconds, and a minute can be brought forward");
+    assert_eq!(rest.unwrap().reason, RestReason::PoolAllowance);
+}
+
+#[test]
+fn sustained_load_is_bounded_by_the_pool_regardless_of_how_many_databases_are_due() {
+    for targets in [5, 10, 20] {
+        let fleet = databases(targets, &[ACTIVITY]);
+        let mut scheduler = Scheduler::new(&fleet, "one").unwrap();
+        let mut starts = std::collections::BTreeMap::new();
+        let mut now = Duration::ZERO;
+        let span = seconds(3_600);
+        let cost = ReadCost { logical_reads: Some(150_000), ..ReadCost::default() };
+        loop {
+            now += scheduler.wait(now);
+            if now >= span {
+                break;
+            }
+            let Some(Work::Scheduled(job)) = scheduler.take(now).unwrap() else { panic!("a poll is due") };
+            *starts.entry(job.target).or_insert(0_u64) += 1;
+            now += seconds(1);
+            scheduler.settle(now, Outcome::Complete, cost, &LoadCheck::default()).unwrap();
+        }
+        assert_eq!(starts.len(), targets);
+        let total: u64 = starts.values().sum();
+        assert_eq!(total, 122, "a minute of initial credit, then two reads per minute: {starts:?}");
+        assert!(starts.values().max().unwrap() - starts.values().min().unwrap() <= 1, "{starts:?}");
+    }
+}

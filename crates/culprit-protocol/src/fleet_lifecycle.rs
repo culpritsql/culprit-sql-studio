@@ -197,6 +197,8 @@ pub enum RestReason {
     /// The CPU time that the read used on the server.
     Cpu,
     LogicalReads,
+    /// Urgent reads have used the work that the whole pool can bring forward.
+    PoolAllowance,
 }
 
 /// Why no session of an activity poll can be followed to the next one.

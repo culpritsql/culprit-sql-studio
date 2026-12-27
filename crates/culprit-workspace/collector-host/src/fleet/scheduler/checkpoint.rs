@@ -34,6 +34,7 @@ impl LastReads {
 }
 fn resource_state(resource: &ResourceAdmission, now: Duration, wall: DateTime<Utc>) -> Result<ResourceState> {
     let deadlines = ResourceDeadlines {
+        repaid: resource.allowance.repaid_at(),
         heavy: resource.due,
         focus: resource.focus_due,
         batch: resource.batch_due,
@@ -45,6 +46,7 @@ fn resource_state(resource: &ResourceAdmission, now: Duration, wall: DateTime<Ut
         delays: deadlines.checkpoint(now, wall)?,
         rests: resource.pressure.state(now)?,
         waited: resource.last_reads.waited(now)?,
+        last_question: resource.last_question.clone(),
         attempts: resource.attempts,
         max_reservation_ms: resource
             .max_reservation

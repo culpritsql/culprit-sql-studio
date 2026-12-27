@@ -1914,6 +1914,27 @@ The charges are elapsed time, 100 ms per statement, one second per 8 MiB, and, w
 per 20 ms of CPU or 5,000 logical reads. This wait ranges from two to 60 seconds. Two investigations on
 the same pool start at least 60 seconds apart, except for first follow-ups, as described below.
 
+All the databases in one `admission_group` share one allowance. This also covers a poll, a first question
+that ran before the previous cooldown ended, and a read that went to the server and failed. A local refusal
+or a full outbox sends no work and costs nothing. Each second restores one second of allowance. A pool can
+bring forward up to 60 seconds of work. Once a completed read takes it over that amount, even the next poll
+waits until it recovers. The event names this delay `pool-allowance`. Waiting for a different restriction
+pays down the same balance.
+
+For the shared allowance, the collector takes the largest of the elapsed time, the statement charge and
+the measured byte, CPU and logical read charges. It uses the rates above except that each 100 ms of CPU
+costs one second across the pool. Ordinary cooldowns still use 20 ms. Each individual charge is capped at
+60 seconds. The collector learns the cost when a read ends, so the last read can exceed the remaining
+allowance. This controls the pace of subsequent reads. It cannot stop a database operation at an exact
+number of physical pages. The statement, page-size and time limits and the checks for server pressure
+continue to apply to every read.
+
+Among equally urgent investigations the collector rotates through eligible pools and databases. Within
+one database the newest lock wait comes first. The schedule journal keeps the pool's balance and its
+position in the rotation through a restart. Adding databases shares that same allowance among more readers.
+If the work exceeds it, intervals between polls can exceed 75 seconds. Check the recorded rest reason and
+`culprit_collector_schedule_overdue` before assigning more databases to a pool.
+
 For a long-running query the collector first asks what the query is doing. A SQL Server request that waits for its own
 workers is first asked what they wait for, as described under `page-task-holders`; the general question comes next and
 is still a first follow-up. On a PostgreSQL standby the collector first asks what holds up recovery, because the server

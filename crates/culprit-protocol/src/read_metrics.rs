@@ -18,7 +18,7 @@ pub enum NativeReadSettlement {
     Unconfirmed,
 }
 
-/// A settled operation's observed work, used only to extend background scheduling delays.
+/// A settled operation's observed work, charged once to its physical resource group.
 /// Missing counters cannot establish a zero-cost read or grant a native approval.
 #[derive(Clone, Copy, Default, Debug, PartialEq, Eq)]
 pub struct ReadCost {

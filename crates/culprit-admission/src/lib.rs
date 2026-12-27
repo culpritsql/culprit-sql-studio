@@ -11,4 +11,4 @@ pub use admission::{
     UnreadableFile, observation_identity,
 };
 pub use culprit_protocol::{RecoveryLabel, RecoveryTransport, SavedAdmissionTarget, SourceAdmissionStart};
-pub use rest::rest_after;
+pub use rest::{pool_charge, rest_after};

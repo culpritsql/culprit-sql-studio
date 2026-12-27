@@ -108,7 +108,7 @@ impl<N: Clone + Eq> Scheduler<N> {
         let focused_families = self.restore_focus_families(&state, interrupted.as_ref(), now, wall)?;
         let focused =
             self.restore_focus_jobs(&state, &focused_families, &mut resource_limits, &mut turns, now, wall)?;
-        let resources = restore_resources(&state, &resource_limits, interrupted.as_ref(), now, wall)?;
+        let resources = restore_resources(&state, &resource_limits, &self.routes, interrupted.as_ref(), now, wall)?;
         let mut families = BTreeMap::new();
         for (key, saved) in &state.families {
             let maximum = family_limits.get(key).copied().ok_or_else(|| locate_error!(state_failed()))?;
@@ -259,6 +259,7 @@ impl<N: Clone + Eq> Scheduler<N> {
 fn restore_resources<N>(
     state: &ScheduleState,
     limits: &BTreeMap<String, ResourceLimit>,
+    routes: &BTreeMap<String, Route>,
     interrupted: Option<&Work<N>>,
     now: Duration,
     wall: DateTime<Utc>,
@@ -270,7 +271,11 @@ fn restore_resources<N>(
             let limit = limits.get(key).ok_or_else(|| locate_error!(state_failed()))?;
             let reservation = Duration::from_millis(saved.max_reservation_ms);
             let max_reservation = if saved.attempts > 0 { reservation.max(limit.reservation) } else { reservation };
-            if saved.attempts < limit.attempts
+            let invalid_turn = saved.last_question.as_ref().is_some_and(|last| {
+                last.turn >= state.clock.sequence || routes.get(&last.target).is_none_or(|route| route.resource != *key)
+            });
+            if invalid_turn
+                || saved.attempts < limit.attempts
                 || !saved.has_valid_rests()
                 || max_reservation > native_reservation(&CollectionBudget::upper_limits())
                 || (saved.attempts == 0) != reservation.is_zero()
@@ -283,6 +288,8 @@ fn restore_resources<N>(
             Ok((
                 key.clone(),
                 ResourceAdmission {
+                    allowance: cadence::PoolAllowance::from_deadline(deadlines.repaid),
+                    last_question: saved.last_question.clone(),
                     due: deadlines.heavy,
                     focus_due: deadlines.focus,
                     batch_due: deadlines.batch,

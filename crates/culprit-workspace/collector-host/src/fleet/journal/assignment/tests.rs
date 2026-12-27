@@ -242,6 +242,26 @@ async fn the_open_questions_about_a_target_leave_with_it() {
         let FocusEnrollment::Enqueued(update) = enrolled else { panic!("a new question") };
         scheduler.persisted(journal.enqueue_focused(question(target), *update).await.unwrap()).unwrap();
     }
+    // Stop with a question admitted. Removing its database must forget its place in
+    // the rotation while preserving the charge for work that could still have run.
+    let mut now = Duration::ZERO;
+    let mut at = wall;
+    for _ in 0..=both.targets.len() {
+        let delay = scheduler.wait(now);
+        now += delay;
+        at += chrono::TimeDelta::from_std(delay).unwrap();
+        let work = scheduler.take(now).unwrap().unwrap();
+        let update = scheduler.admission_checkpoint(now, at).unwrap();
+        scheduler.persisted(journal.update_scheduler(update).await.unwrap()).unwrap();
+        if let Work::Focused(asked) = work {
+            assert_eq!(asked.target, "dead");
+            break;
+        }
+        finish(&journal, &mut scheduler, now, at).await;
+    }
+    let before = journal.scheduler().await.unwrap().unwrap();
+    let pool = &before.resources["pool"];
+    assert_eq!(pool.last_question.as_ref().unwrap().target, "dead");
     drop(journal);
 
     let rest = inventory(&[("kept", "pool")]);
@@ -251,7 +271,10 @@ async fn the_open_questions_about_a_target_leave_with_it() {
     assert_eq!(state.focused.keys().collect::<Vec<_>>(), [&kept.key]);
     assert_eq!(state.focused_families.keys().collect::<Vec<_>>(), [&kept.family]);
     assert_eq!(journal.focused_intents().await.unwrap(), [kept]);
-    start(&journal, &rest, wall).await;
+    let after = &state.resources["pool"];
+    assert!(after.last_question.is_none());
+    assert_eq!(serde_json::to_value(&after.delays).unwrap(), serde_json::to_value(&pool.delays).unwrap());
+    assert!(start(&journal, &rest, at).await.wait(Duration::ZERO) > Duration::ZERO);
 }
 
 #[tokio::test]

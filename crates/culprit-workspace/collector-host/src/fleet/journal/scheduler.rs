@@ -162,6 +162,11 @@ fn remove_rows(
     for (key, _) in saved.resources.extract_if(.., |key, _| !first.resources.contains_key(key)) {
         delete("admission_resources", &key)?;
     }
+    for pool in saved.resources.values_mut() {
+        if pool.last_question.as_ref().is_some_and(|last| gone.contains(last.target.as_str())) {
+            pool.last_question = None;
+        }
+    }
     // The start releases what the queue kept for these questions.
     for (key, _) in saved.focused.extract_if(.., |_, question| gone.contains(question.job.target.as_str())) {
         delete("admission_focused", &key)?;
@@ -202,6 +207,12 @@ fn add_first_rows(connection: &Connection, mut saved: ScheduleState, mut first: 
     }
     for (key, family) in &saved.families {
         update_state(connection, "UPDATE admission_families SET state_json=?1 WHERE id=?2", key, family)?;
+    }
+    for (key, pool) in &mut saved.resources {
+        if let Some(last) = &mut pool.last_question {
+            last.turn = later(last.turn)?;
+        }
+        update_resource(connection, key, pool)?;
     }
     for (key, focus) in &mut saved.focused {
         focus.turn = later(focus.turn)?;
@@ -258,12 +269,7 @@ pub(super) fn apply_update<D: ScheduleDomain>(connection: &Connection, state: &S
     if let Some(mutation) = &state.focused {
         apply_focus::<D>(connection, state, mutation)?;
     }
-    update_state(
-        connection,
-        "UPDATE admission_resources SET state_json=?1 WHERE id=?2",
-        &state.resource.0,
-        &state.resource.1,
-    )?;
+    update_resource(connection, &state.resource.0, &state.resource.1)?;
     if let Some((key, family)) = &state.family {
         update_state(connection, "UPDATE admission_families SET state_json=?1 WHERE id=?2", key, family)?;
     }
@@ -432,6 +438,10 @@ fn insert_states<T: Serialize>(
     }
     Ok(())
 }
+fn update_resource(connection: &Connection, key: &str, pool: &ResourceState) -> Result<()> {
+    update_state(connection, "UPDATE admission_resources SET state_json=?1 WHERE id=?2", key, pool)
+}
+
 fn update_state(connection: &Connection, query: &str, key: &str, state: &impl Serialize) -> Result<()> {
     let changed = connection
         .execute(query, params![encode(state)?, key])

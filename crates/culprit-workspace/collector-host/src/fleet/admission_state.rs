@@ -264,9 +264,18 @@ impl JobState {
 pub struct ResourceState {
     pub delays: ResourceDelays,
     pub waited: WaitedReads,
+    pub(super) last_question: Option<QuestionTurn>,
     pub rests: Vec<RestState>,
     pub attempts: u64,
     pub max_reservation_ms: u64,
+}
+
+/// One cursor per pool. This stays bounded even when all databases have active investigations.
+#[derive(Clone, Debug, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub(super) struct QuestionTurn {
+    pub target: String,
+    pub turn: u64,
 }
 
 /// How long ago a pool last read query history, and anything else but a poll. It owes both a turn from time to time.
@@ -318,6 +327,7 @@ pub struct RestState {
 #[serde(deny_unknown_fields)]
 pub struct ResourceDelays {
     observed_at: DateTime<Utc>,
+    repaid_ms: u64,
     poll_ms: u64,
     batch_ms: u64,
     batch_reason: RestReason,
@@ -327,6 +337,8 @@ pub struct ResourceDelays {
 }
 
 pub struct ResourceDeadlines {
+    /// When the shared allowance has recovered the cost of all earlier reads.
+    pub repaid: Duration,
     pub heavy: Duration,
     pub focus: Duration,
     pub batch: Duration,
@@ -341,6 +353,7 @@ impl ResourceDeadlines {
     pub fn checkpoint(self, now: Duration, wall: DateTime<Utc>) -> Result<ResourceDelays> {
         Ok(ResourceDelays {
             observed_at: wall,
+            repaid_ms: Delay::remaining_ms(self.repaid, now)?,
             poll_ms: Delay::remaining_ms(self.poll, now)?,
             batch_ms: Delay::remaining_ms(self.batch, now)?,
             batch_reason: self.batch_reason,
@@ -360,14 +373,22 @@ impl ResourceState {
         pending: bool,
         maximum: Duration,
     ) -> Result<ResourceDeadlines> {
-        let ResourceDelays { observed_at, poll_ms, batch_ms, batch_reason, focus_ms, heavy_ms, retry_ms } = self.delays;
+        let ResourceDelays { observed_at, repaid_ms, poll_ms, batch_ms, batch_reason, focus_ms, heavy_ms, retry_ms } =
+            self.delays;
         // Nobody knows how a read ended that was interrupted, so the polls wait for a whole gap too.
-        let is_failure = poll_ms >= u64::from(MIN_RESOURCE_GAP_SECONDS) * 1_000;
-        if poll_ms > batch_ms || batch_ms > focus_ms || focus_ms > heavy_ms || (pending && !is_failure) {
+        let gap_ms = u64::from(MIN_RESOURCE_GAP_SECONDS) * 1_000;
+        let is_failure = poll_ms >= gap_ms;
+        if repaid_ms.saturating_sub(gap_ms) > poll_ms
+            || poll_ms > batch_ms
+            || batch_ms > focus_ms
+            || focus_ms > heavy_ms
+            || (pending && !is_failure)
+        {
             return Err(locate_error!(state_failed()));
         }
         let restore = |remaining_ms| Delay { observed_at, remaining_ms }.restore(clock, now, wall, maximum, pending);
         Ok(ResourceDeadlines {
+            repaid: restore(repaid_ms)?,
             heavy: restore(heavy_ms)?,
             focus: restore(focus_ms)?,
             batch: restore(batch_ms)?,
