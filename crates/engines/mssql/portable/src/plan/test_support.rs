@@ -8,6 +8,9 @@ use super::{OwnerFacts, OwnerPlan, parser};
 pub(super) mod deadlocks;
 pub(super) const SAMPLE_EVENTS_XEL: &[u8] = include_bytes!("test_support/mssql-events.sample.xel");
 
+pub(super) const REUSED_LOOKUP: &str = include_str!("../../tests/data/scalar-reuse/lookup.sqlplan");
+pub(super) const SINGLE_SCAN: &str = include_str!("../../tests/data/scalar-reuse/scan.sqlplan");
+
 pub(super) fn finish(mut parsed: ParsedPlan<OwnerFacts>) -> Result<OwnerPlan> {
     if parsed.plan.kind == PlanKind::Actual {
         parsed.plan.root.flag_misestimates();

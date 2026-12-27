@@ -13,8 +13,8 @@ use culprit_workspace::{
 
 fn pair() -> (Plan, Plan) {
     (
-        parse_plan(include_str!("../../../engines/mssql/provider/tests/data/scalar-reuse/lookup.sqlplan")).unwrap(),
-        parse_plan(include_str!("../../../engines/mssql/provider/tests/data/scalar-reuse/scan.sqlplan")).unwrap(),
+        parse_plan(include_str!("../../../engines/mssql/portable/tests/data/scalar-reuse/lookup.sqlplan")).unwrap(),
+        parse_plan(include_str!("../../../engines/mssql/portable/tests/data/scalar-reuse/scan.sqlplan")).unwrap(),
     )
 }
 
