@@ -53,9 +53,10 @@ mod tests {
     use crate::test_support::{plan_of, step};
     use culprit_model::plan::NodeKind;
 
-    const TABLES: [(&str, &str, Option<f64>); 5] = [
+    const TABLES: [(&str, &str, Option<f64>); 6] = [
         ("app", "orders", Some(5_000.0)),
-        ("app", "states", Some(50.0)),
+        ("app", "states", Some(999.0)),
+        ("app", "batches", Some(1_000.0)),
         ("app", "events", None),
         ("app", "archive", Some(5_000.0)),
         ("app", "Archive", Some(5_000.0)),
@@ -72,9 +73,23 @@ mod tests {
     }
 
     #[test]
+    fn only_a_unique_unqualified_table_can_be_inferred_from_its_name() {
+        let ident = |name| Some(culprit_model::SqlIdent::new(name).unwrap());
+        let target = |catalog, schema| {
+            let named = PlanRelationName { catalog, schema, relation: culprit_model::SqlIdent::new("orders").unwrap() };
+            table_of_step(TABLES.iter().map(|(schema, name, _)| (*schema, *name)), "shop", &named)
+        };
+        assert_eq!(target(None, None), Some(0));
+        assert_eq!(target(None, ident("archive")), None);
+        assert_eq!(target(ident("elsewhere"), None), None);
+        assert_eq!(target(ident("shop"), ident("app")), Some(0));
+    }
+
+    #[test]
     fn a_condition_needs_its_table_the_size_and_the_share_that_the_server_expected() {
         assert!(known("orders", Some(10.0)) && !known("orders", None));
         assert!(known("states", None), "it is small");
+        assert!(!known("batches", None), "one thousand rows already needs a selectivity estimate");
         assert!(!known("events", Some(10.0)), "nobody knows how large it is");
         assert!(!known("customers", Some(10.0)), "the scan has no such table");
         assert!(!known("archive", Some(10.0)), "two tables have this name");

@@ -56,3 +56,15 @@ fn contended_time_takes_twenty_observed_hours_to_say_anything_about_a_day() {
     assert!(matches!(assess(19), CheckEvidence::Insufficient(_)));
     assert!(matches!(assess(20), CheckEvidence::Available));
 }
+
+#[test]
+fn reading_histograms_does_not_judge_queries_whose_plans_were_missing() {
+    let mut planned = query("planned");
+    planned.plan = Some(portable_plan());
+    let mut capture = fields();
+    capture.workload = Some(workload(vec![planned, query("unknown")]));
+    capture.histograms = Some(Vec::new());
+    let requirements = [Requirement::Query(QueryMeasure::Histograms)];
+    let evidence = assess_in(&requirements, &assemble(capture), EngineAccess::admitted(profile::engine()));
+    assert!(matches!(evidence, CheckEvidence::Queries { assessed, reason: Some(_) } if assessed == ["planned"]));
+}
