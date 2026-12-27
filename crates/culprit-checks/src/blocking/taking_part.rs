@@ -165,6 +165,11 @@ pub fn taking_part<N: NativeSessionDetails + Clone, L: ActivityLock + Clone>(
     largest_that_fits(|most| case.listing(most))
 }
 
+/// Compare the native work and its query hash before borrowing one waiter's SQL for the others.
+fn work_version<N, L>(row: &RequestPoint<N, L>) -> (RequestWork<'_>, Option<&str>) {
+    (row.work(), row.query_hash.as_deref())
+}
+
 /// The others that a follow-up asks about: those of the chain, those who wait for the same, and those who had much of what
 /// ran short. Those who blocked or used it up come first, because one question has room for few of them. Of those who only wait and all run the same, one is enough: its text is the text of all.
 ///
@@ -176,12 +181,13 @@ pub fn rest_of_the_chain<N: NativeSessionDetails + Clone, L: ActivityLock + Clon
 ) -> AskedChain {
     let waits = Waits::for_anything(seen.index, seen.sees_every_waiter);
     let (_, candidates) = candidates(seen, &waits, key, contended);
-    let mut known: Vec<_> = seen.index.by_key().get(key).map(|row| row.work()).into_iter().collect();
+    let mut known: Vec<_> = seen.index.by_key().get(key).map(|row| work_version(row)).into_iter().collect();
     let mut others = Vec::new();
     for one in &candidates {
         let Some(row) = one.row.filter(|row| row.key != *key) else { continue };
-        let is_new = row.work() == RequestWork::Unnamed || !known.contains(&row.work());
-        known.push(row.work());
+        let work = work_version(row);
+        let is_new = work.0 == RequestWork::Unnamed || !known.contains(&work);
+        known.push(work);
         let forgets = row.session_context.as_ref().is_some_and(|session| !session.remembers_ended_work());
         if !forgets && (one.waiters > 0 || is_new) {
             others.push(ChainMember::of(row));

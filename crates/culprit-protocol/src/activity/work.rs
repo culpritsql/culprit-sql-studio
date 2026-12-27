@@ -34,7 +34,7 @@ impl<'a> RequestWork<'a> {
     }
 }
 
-/// What a row recorded of its work, in short. Two rows with the same name ran the same.
+/// The native location of the work. For a statement, compare the recorded query hash as well.
 #[derive(Serialize, Deserialize, TS, Clone, Debug, PartialEq, Eq)]
 #[serde(deny_unknown_fields)]
 #[derive(culprit_model::EngineOwners)]

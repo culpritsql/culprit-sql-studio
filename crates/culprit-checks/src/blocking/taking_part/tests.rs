@@ -775,6 +775,23 @@ fn a_text_never_belongs_to_another_statement_of_the_same_session() {
     assert_eq!((shown(&taken, "61"), shown(&taken, "51")), (None, None));
 }
 
+#[test]
+fn a_reused_statement_location_cannot_lend_new_sql_to_an_older_request() {
+    let mut opened = [without_text(behind("60", session("51"), 900)), without_text(request("51"))];
+    opened[1].query_hash = Some("0000000000000001".into());
+    let mut later = opened.clone();
+    later[1].query_hash = Some("0000000000000002".into());
+    let answer = asked(&later, &[(&later[1], "DELETE orders")]);
+    let changed = read_with(&opened, &answer);
+    assert_eq!(shown(&changed, "51"), None);
+    later[1].statement = DefinitionPayload::from_redacted_text("DELETE orders".into());
+    let observed = read_after(&opened, &[(&asked(&later, &[]), &later)]);
+    assert_eq!(shown(&observed, "51"), None);
+    let valid = asked(&opened, &[(&opened[1], "UPDATE orders")]);
+    let taken = read_after(&opened, &[(&answer, &[]), (&valid, &[])]);
+    assert_eq!(shown(&taken, "51"), Some("UPDATE orders"));
+}
+
 /// The first question found the head and the second one others. What it said of the head doesn't get lost.
 #[test]
 fn a_later_answer_adds_to_the_first_and_never_takes_a_text_away() {
@@ -1121,6 +1138,25 @@ fn a_question_asks_only_once_about_waiters_that_run_the_same() {
     assert_eq!(ids(&rows), ["51", "62", "61", "70", "95"]);
     rows[0].statement_identity = Some(NativeIdentity::new("the same update"));
     assert_eq!(ids(&rows), ["51", "62", "61", "95"], "the request that the question is about runs it too");
+}
+
+#[test]
+fn the_same_statement_location_requires_a_separate_lookup_for_each_query_hash() {
+    let waiter = |id, hash: &str| {
+        let mut row = without_text(behind(id, session("51"), 900));
+        row.statement_identity = Some(NativeIdentity::new("procedure:offset"));
+        row.query_hash = Some(hash.into());
+        row
+    };
+    let rows = [waiter("60", "first"), waiter("61", "second"), waiter("62", "first"), request("51")];
+    let chain = seen(&rows, true, |seen| rest_of_the_chain(&seen, &rows[0].key, None));
+    let asked_ids: Vec<_> = chain.members.iter().map(|member| member.key.session.id.as_str()).collect();
+    assert_eq!(asked_ids, ["51", "61"]);
+    let evidence = asked(&rows, &[(&rows[0], "UPDATE orders")]);
+    let taken = read_with(&rows, &evidence);
+    assert_eq!(shown(&taken, "60"), Some("UPDATE orders"));
+    assert_eq!(shown(&taken, "61"), None);
+    assert_eq!(shown(&taken, "62"), Some("UPDATE orders"));
 }
 
 /// Whoever used up the log rate has to show its SQL, however many wait. So does a large transaction that waits for nothing.

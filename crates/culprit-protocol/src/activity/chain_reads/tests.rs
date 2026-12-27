@@ -3,7 +3,7 @@ use crate::{
     DiagnosticEvidenceRef, NativeRecordIdentity, SourcePartition, TelemetryStream,
     activity::{
         ActivityBlockingFocusResult, ActivityRequestFocus, BlockingClosureDescription, BlockingClosureStatus,
-        LockTaker, MissingReason,
+        LockTaker, MissingReason, RequestWork,
     },
     custody::EvidenceOrigin,
     derived_diagnosis::participants::DerivedUnproven,
@@ -51,6 +51,36 @@ fn answer() -> ChainAnswer {
         waited_for: None,
         object_lookup: None,
     }
+}
+
+#[test]
+fn the_location_and_query_hash_must_both_match_before_an_answer_can_be_reused() {
+    let name = |id| WorkName::of(RequestWork::Statement(&NativeIdentity::new(id)), None).unwrap();
+    let key = answer().key;
+    let work = RecordedWork { key: &key, name: name("statement"), query_hash: Some("first") };
+    let mut reply = ChainAnswer { ran: Some(work.name.clone()), ..answer() };
+    assert!(!work.answered_by(&reply));
+    reply.query_hash = Some("later".into());
+    assert!(!work.answered_by(&reply));
+    assert!(!work.own_answer(&reply));
+    reply.query_hash = Some("first".into());
+    assert!(work.own_answer(&reply));
+    reply.key.session.id = "another session".into();
+    assert!(work.answered_by(&reply));
+    assert!(work.allows_shared_text());
+    assert!(!work.own_answer(&reply));
+    reply.ran = Some(name("another"));
+    assert!(!work.answered_by(&reply));
+    reply.ran = None;
+    assert!(!work.answered_by(&reply));
+}
+
+#[test]
+fn the_previous_requests_text_stays_with_its_own_session() {
+    let name = WorkName::of(RequestWork::Unnamed, Some(("10:00", "10:01"))).unwrap();
+    let key = answer().key;
+    let previous = RecordedWork { key: &key, name, query_hash: None };
+    assert!(!previous.allows_shared_text());
 }
 
 fn with_object(name: &str) -> ChainAnswer {
