@@ -235,7 +235,7 @@ fn diagnostic_investigation_events_publish_safe_receipts_without_private_intents
 
         let projected = wire(schema::facts::operational(&[]).unwrap(), &prepared);
         let details: Value = serde_json::from_str(projected["Details"].as_str().unwrap()).unwrap();
-        assert_eq!(details, expected);
+        assert_eq!(with_every_row(details), expected);
         assert_eq!(projected["DetailState"], "inline");
         assert_private_values_absent(&projected);
         assert_eq!(

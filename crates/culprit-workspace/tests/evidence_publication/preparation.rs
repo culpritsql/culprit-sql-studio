@@ -172,6 +172,7 @@ fn diagnostic_details_reference_private_scopes_while_native_recovery_evidence_st
         assert_eq!(expected["episode"]["scope"]["target"], serde_json::to_value(&source.target).unwrap());
         expected["episode"]["scope"] = reference;
         assert_diagnostic_projection(&prepared, record, &expected);
+        let details = with_every_row(details);
         assert_eq!(details, expected, "warehouse Details retain only the exact private scope reference");
         let encoded = serde_json::to_string(&prepared).unwrap();
         assert!(!encoded.contains("private-diagnostic"));
@@ -202,7 +203,37 @@ fn assert_diagnostic_projection(prepared: &schema::ProjectedRow, record: &Teleme
     assert_eq!(prepared.get("MeasurementScope").unwrap(), &json!(scope));
     assert_eq!(prepared.get("FactKind").unwrap(), &json!(body)["kind"]);
     assert_eq!(prepared.get("ObservationEnvelope").unwrap(), &envelope);
-    assert_eq!(prepared.get("Details").unwrap(), expected_details);
+    assert_eq!(&with_every_row(prepared.get("Details").unwrap().clone()), expected_details);
+}
+
+/// The archive names each row of the evidence once, among the inputs. Here every place that refers to one has it again.
+fn with_every_row(mut details: Value) -> Value {
+    fn put_back(value: &mut Value, rows: &[Value]) {
+        match value {
+            Value::Object(fields) => match fields.get("$input") {
+                Some(at) => *value = rows[usize::try_from(at.as_u64().unwrap()).unwrap()].clone(),
+                None => fields.values_mut().for_each(|field| put_back(field, rows)),
+            },
+            Value::Array(items) => items.iter_mut().for_each(|item| put_back(item, rows)),
+            _ => {}
+        }
+    }
+    let inputs = details["inputs"].take();
+    let rows: Vec<_> = inputs["rows"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .cloned()
+        .map(|mut row| {
+            let fields = row.as_object_mut().unwrap();
+            let batch = usize::try_from(fields.remove("batch").unwrap().as_u64().unwrap()).unwrap();
+            fields.extend(inputs["batches"][batch].as_object().unwrap().clone());
+            row
+        })
+        .collect();
+    put_back(&mut details, &rows);
+    details["inputs"] = rows.into();
+    details
 }
 
 fn wire(schema: schema::LogicalSchema, input: &schema::ProjectedRow) -> Value {
