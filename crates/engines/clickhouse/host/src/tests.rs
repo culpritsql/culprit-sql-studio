@@ -574,7 +574,8 @@ fn native_plan_binding_requires_the_driver_owner() {
 fn archive_sources_match_provider_coverage() {
     let owner = culprit_portable_roster::builtin_roster().require(&engine_ids::CLICKHOUSE).unwrap();
     let declared: BTreeSet<_> = culprit_core::own_policies(&owner.id()).sources.archive.iter().copied().collect();
-    let mut expected = BTreeSet::from(["tables", "columns", "workload"]);
+    use culprit_model::coverage::sources::{COLUMNS, FILE_LATENCY, TABLES, WORKLOAD};
+    let mut expected = BTreeSet::from([TABLES, COLUMNS, WORKLOAD, FILE_LATENCY]);
     assert!(
         expected.iter().all(|name| culprit_clickhouse_provider::sources::ALL.iter().any(|entry| entry.name == *name))
     );
