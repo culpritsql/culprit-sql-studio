@@ -70,12 +70,18 @@ impl NativeRow {
     }
 
     pub fn str(&self, name: &str) -> Option<String> {
+        self.text_view(name).map(std::borrow::Cow::into_owned)
+    }
+
+    /// Keep large text in the native row until a consumer needs to retain it.
+    pub(crate) fn text_view(&self, name: &str) -> Option<std::borrow::Cow<'_, str>> {
+        use std::borrow::Cow;
         match self.get(name)? {
-            Val::Text(v) => Some(v.clone()),
-            Val::Int(v) => Some(v.to_string()),
-            Val::Float(v) => Some(v.to_string()),
-            Val::Bool(v) => Some(if *v { "1".into() } else { "0".into() }),
-            Val::Bytes(v) => Some(hex(v)),
+            Val::Text(v) => Some(Cow::Borrowed(v)),
+            Val::Int(v) => Some(Cow::Owned(v.to_string())),
+            Val::Float(v) => Some(Cow::Owned(v.to_string())),
+            Val::Bool(v) => Some(Cow::Borrowed(if *v { "1" } else { "0" })),
+            Val::Bytes(v) => Some(Cow::Owned(hex(v))),
             Val::Null => None,
         }
     }

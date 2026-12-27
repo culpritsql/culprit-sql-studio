@@ -55,7 +55,7 @@ async fn metadata(
     limit: usize,
 ) -> ReadResult<Vec<NativeRow>> {
     let rows = read_payload(session, ids, kind, PayloadRead::Header(limit), Some(layout)).await?;
-    if rows.iter().any(|row| row.str("payload").is_some_and(|s| !s.is_empty())) {
+    if rows.iter().any(|row| row.text_view("payload").is_some_and(|s| !s.is_empty())) {
         return Err(malformed().into());
     }
     Ok(rows)
