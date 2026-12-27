@@ -101,6 +101,8 @@ Live combines `information_schema.PROCESSLIST` (including MariaDB's sub-second `
 
 The collector's poll reads `INNODB_TRX` as well, because the process list calls a session that waits for a row "updating". Without `PROCESS` the server refuses that list: the poll goes on, but it can't tell who waits for a row or who has a transaction open, and says so.
 
+Culprit asks `SHOW GRANTS` once per connection what its login may do. Rights that a role gives count if the role is active, and a new connection starts with the default role of its login. So after `GRANT monitoring TO 'culprit_reader'@'%'`, also run `SET DEFAULT ROLE monitoring FOR 'culprit_reader'@'%'`. If the server doesn't answer, Culprit says that nobody knows whether it sees all sessions.
+
 - **Read-only transaction ID guard**: MariaDB 10.x assigns `trx_id = 0` to transactions that have not yet modified rows; Culprit matches waiting sessions through their requested lock descriptors rather than falsely linking unrelated `trx_id = 0` sessions.
 - **Running query plans (`SHOW ANALYZE`)**: On MariaDB **10.9+**, Live can inspect an executing statement's live plan via `SHOW ANALYZE FORMAT=JSON <id>`. Outside `prod` connections, `KILL QUERY` and `KILL` are available.
 - **Scheduled events (`mysql.jobs`)**: On MariaDB releases exposing `server_uid`, `--collect-native-failures` and `--collection jobs` capture up to 128 `information_schema.EVENTS` schedules without reading event bodies.

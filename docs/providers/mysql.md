@@ -110,6 +110,8 @@ After `FLUSH TABLES` on MySQL, and on 5.7 also after `ANALYZE TABLE`, whoever op
 
 The collector's poll reads `INNODB_TRX` as well, because the process list calls a session that waits for a row "updating". Without `PROCESS` the server refuses that list: the poll goes on, but it can't tell who waits for a row or who has a transaction open, and says so.
 
+Culprit asks `SHOW GRANTS` once per connection what its login may do. Rights that a role gives count if the role is active, and a new connection starts with the default roles of its login. So after `GRANT monitoring TO 'culprit_reader'@'%'`, also run `SET DEFAULT ROLE monitoring TO 'culprit_reader'@'%'`. If the server doesn't answer, Culprit says that nobody knows whether it sees all sessions.
+
 InnoDB renews `INNODB_TRX` only after nobody has read it for 100 ms, so another tool that reads it all the time keeps it old. MySQL 8.0 and later also count at every moment how many wait for a row. If that is more than the list has, the poll asks up to 20 requests that have run for at least a second, each by its own thread, whether they wait. Before MySQL 8.3, the count can stay too high for good. After three polls in vain, only every tenth poll asks about the same difference.
 
 The list also ends at 16 MiB. It has every waiter together with everybody ahead of them, so one long queue for a row fills it: with 1,000 waiters, MySQL 8.0 listed 364 of them. The answer then says how many are missing.
