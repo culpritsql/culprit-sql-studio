@@ -140,3 +140,31 @@ fn a_scan_with_many_limits_keeps_the_fullest() {
     let kept = fullest((0..=60).map(|used| reading(f64::from(used))).chain([reading(f64::NAN)]).collect());
     assert_eq!((kept.len(), kept[0].used, kept[39].used), (40, 60.0, 21.0));
 }
+
+#[test]
+fn the_forecast_uses_only_complete_weeks_of_finite_past_observations() {
+    let course = course_of(Goes::Up, 100.0, 1..=21 * 24, |before| 60.0 - before as f64 * 2.0 / 24.0);
+    let Course::Full { watched_days, .. } = course else { panic!("{course:?}") };
+    assert_eq!(watched_days, 14.0, "a 30-day warning needs the last two weeks");
+
+    let level = |age, last, highest| EarlierLevel { at: UtcHour(NOW - age), last, highest };
+    let observations = vec![
+        level(0, 61.0, 62.0),
+        level(-1, 62.0, 63.0),
+        level(1, f64::NAN, 61.0),
+        level(2, 60.0, f64::INFINITY),
+        level(3, 59.0, 60.0),
+    ];
+    let levels = EarlierLevels::new(UtcHour(NOW), [(file(), observations)].into());
+    let kept = &levels.levels[&file()];
+    assert_eq!(kept.len(), 1);
+    assert_eq!(kept[0].at, UtcHour(NOW - 3));
+}
+
+#[test]
+fn growth_must_continue_in_both_halves_and_not_accelerate_more_than_threefold() {
+    let projection = |middle| course(&[(0.0, 10.0), (24.0, middle), (48.0, 14.0)], 2.0, 30.0);
+    assert!(matches!(projection(11.0), Course::Full { .. }));
+    assert!(matches!(projection(10.8), Course::Uneven { .. }));
+    assert!(matches!(projection(10.0), Course::Uneven { .. }));
+}

@@ -87,6 +87,19 @@ mod tests {
     use culprit_model::workload::{QueryCosts, QueryStat, StatementTemporaryWork, StatementWorkBaseline};
 
     #[test]
+    fn slower_calls_need_both_run_counts_and_both_the_relative_and_absolute_increase() {
+        use super::got_slower;
+
+        assert!(got_slower(20.0, 2.0, 10.0, 4.0));
+        assert!(!got_slower(19.0, 2.0, 10.0, 4.0));
+        assert!(!got_slower(20.0, 2.0, 9.0, 4.0));
+        assert!(!got_slower(20.0, 0.0, 10.0, 4.0));
+        assert!(!got_slower(20.0, 10.0, 10.0, 15.0), "less than double");
+        assert!(!got_slower(20.0, 0.5, 10.0, 1.0), "less than two milliseconds slower");
+        assert!(!got_slower(20.0, 2.0, 10.0, f64::INFINITY));
+    }
+
+    #[test]
     fn a_shared_comparison_keeps_its_timestamps() {
         let baseline = StatementWorkBaseline {
             from: "2020-01-01T10:00:00Z".into(),

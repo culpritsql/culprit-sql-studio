@@ -169,6 +169,7 @@ mod tests {
             (unknown, None, None, (unknown, None)),
             (restart, Some(30.0), Some(30.0), (restart, Some(30.0))),
             (restart, Some(30.0), Some(30.0 - seconds(59.0)), (restart, Some(30.0))),
+            (restart, Some(30.0), Some(30.0 - seconds(61.0)), (counted, Some(30.0 - seconds(61.0)))),
             (restart, Some(30.0), Some(9.0), (counted, Some(9.0))),
             (restart, Some(30.0), None, (restart, Some(30.0))),
         ] {

@@ -47,3 +47,24 @@ impl ConnectionEvidence<'_> {
         has_same_start.then_some(length.value)
     }
 }
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::test_support::ScanFixture;
+    use culprit_model::resources::SignalUnit;
+
+    #[test]
+    fn a_session_length_needs_the_same_counter_start_as_the_connection_rate() {
+        let scan = ScanFixture::healthy().total(signal_id::SESSION_LENGTH, 12.5, SignalUnit::Seconds).admit();
+        let pressure = scan.base().fields().pressure.as_ref().unwrap();
+        let mut evidence = ConnectionEvidence {
+            pressure,
+            settings: &[],
+            counted_since: UtcInstant::parse(ScanFixture::WINDOW_START).unwrap(),
+        };
+        assert_eq!(evidence.session_length(), Some(12.5));
+        evidence.counted_since = UtcInstant::parse(ScanFixture::TAKEN_AT).unwrap();
+        assert_eq!(evidence.session_length(), None);
+    }
+}

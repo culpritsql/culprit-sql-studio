@@ -343,6 +343,61 @@ mod tests {
     use super::*;
 
     #[test]
+    fn an_unknown_or_invalid_duration_cannot_be_a_counter_window() {
+        assert_eq!(counter_days(Some(0.0)), Some(0.0));
+        assert_eq!(counter_days(Some(12.0)), Some(0.5));
+        for hours in [None, Some(-1.0), Some(f64::INFINITY), Some(f64::NAN)] {
+            assert_eq!(counter_days(hours), None);
+        }
+    }
+
+    #[test]
+    fn only_a_late_digest_start_on_an_engine_that_shares_the_reset_puts_table_counters_in_doubt() {
+        use crate::test_support::{ScanFixture, profile};
+        use culprit_model::profile::ReportingProfile;
+
+        static SHARED: ReportingProfile =
+            ReportingProfile { statement_digests_reset_with_table_counters: true, ..profile::reporting() };
+        static OWNER: Profile = Profile { reporting: &SHARED, ..profile::PROFILE };
+        let fixture = ScanFixture::healthy().workload(|_| {}).admit();
+        let fields = fixture.base().fields();
+        let server = &fields.server;
+        let mut workload = fields.workload.clone().unwrap();
+        workload.kind = Some(WorkloadKind::PerformanceSchema);
+        workload.window_start = Some("2026-10-01T12:10:00Z".into());
+        assert_eq!(digests_begin_with_the_server(server, Some(&workload)), Some(true));
+        assert!(!statement_counters_may_have_reset(server, Some(&workload), &OWNER));
+        workload.window_start = Some("2026-10-01T12:10:01Z".into());
+        assert_eq!(digests_begin_with_the_server(server, Some(&workload)), Some(false));
+        assert!(statement_counters_may_have_reset(server, Some(&workload), &OWNER));
+        assert!(!statement_counters_may_have_reset(server, Some(&workload), &profile::PROFILE));
+        workload.kind = Some(WorkloadKind::SlowLog);
+        assert_eq!(digests_begin_with_the_server(server, Some(&workload)), None);
+        assert!(!statement_counters_may_have_reset(server, Some(&workload), &OWNER));
+    }
+
+    #[test]
+    fn an_owner_fallback_does_not_replace_a_measured_counter_start() {
+        use crate::test_support::{ScanFixture, counted_for, profile};
+        use culprit_model::{CounterStart, CounterStartOverride, key, profile::ReportingProfile};
+
+        static WITH_FALLBACK: ReportingProfile = ReportingProfile {
+            counter_start_override: |_| Some(CounterStartOverride::WhenDurationUnknown(key!("support.since.userstat"))),
+            ..profile::reporting()
+        };
+        static OWNER: Profile = Profile { reporting: &WITH_FALLBACK, ..profile::PROFILE };
+        let scan = ScanFixture::of(&OWNER).admit();
+        let fields = scan.base().fields();
+        let observed = |from| {
+            CounterClock::observed(&fields.server, fields.workload.as_ref(), from, ScanFixture::TAKEN_AT, &OWNER)
+                .period()
+        };
+        let known = counted_for(12.0, ScanFixture::TAKEN_AT, CounterStart::ServerStart);
+        assert_eq!(observed(None).start, key!("support.since.userstat"));
+        assert_eq!(observed(known.as_ref()).days, Some(0.5));
+    }
+
+    #[test]
     fn counter_period_only_includes_a_duration_for_a_measured_start() {
         use culprit_model::{
             CounterStart::{ServerStart, StatisticsReset},

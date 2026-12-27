@@ -59,3 +59,16 @@ pub fn up_to_its_statements(table: &TableStat, taken_at: &str) -> bool {
             weight_of_full_reads(scans / days, rows / days) == FullReadWeight::UpToTheirStatements
         })
 }
+
+#[cfg(test)]
+mod tests {
+    use super::{FullReadWeight::*, weight_of_full_reads};
+
+    #[test]
+    fn daily_full_reads_need_enough_scans_and_enough_rows() {
+        assert_eq!(weight_of_full_reads(49.0, 100_000_000.0), Little);
+        assert_eq!(weight_of_full_reads(50.0, 4_999_999.0), Little);
+        assert_eq!(weight_of_full_reads(50.0, 5_000_000.0), UpToTheirStatements);
+        assert_eq!(weight_of_full_reads(50.0, 100_000_000.0), Much);
+    }
+}

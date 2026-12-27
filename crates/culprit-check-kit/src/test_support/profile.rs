@@ -264,7 +264,7 @@ pub const fn capabilities(requires_sharding_for_index_catalog: bool) -> Capabili
 
 static REPORTING: ReportingProfile = reporting();
 
-const fn reporting() -> ReportingProfile {
+pub(crate) const fn reporting() -> ReportingProfile {
     ReportingProfile {
         unavailable_wait_categories: None,
         query_family_grouping: Some(QueryFamilyGrouping::CachedStatements),
