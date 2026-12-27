@@ -89,8 +89,9 @@ impl Queue {
         }
     }
 
+    /// The change comes last. As soon as it's gone, the others don't wait any more.
     async fn kill_the_waiters(&mut self, control: &mut Conn) {
-        for id in self.waiters.drain(..) {
+        for id in self.waiters.drain(..).rev() {
             control.query_drop(format!("KILL {id}")).await.unwrap();
         }
         tokio::time::sleep(Duration::from_secs(1)).await;
