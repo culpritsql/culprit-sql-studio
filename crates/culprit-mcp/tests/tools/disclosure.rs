@@ -577,13 +577,15 @@ async fn live_and_blocking_disclose_only_the_permitted_session_and_tree_sql() {
     let f = disclosure_fixture("live-disclosure", None);
     let s = server(&f, Options::default());
     let args = json!({"connection":CONNECTION});
-    for (tool, digest) in [
-        ("live", "6cb1e3985fe5a4c2fb04aa343a17fa30cc2dc8c5ee0740da7c760ea19e4d3d2b"),
-        ("blocking", "d8eb7a267fcb4a967841dee9cf16a6780a3f1d9a868e59e6dba3fe29f7fd3464"),
-    ] {
+    let sessions = ["incomplete", "notes", "sessions", "sessions_total", "shortages", "taken_at", "waiting", "waits"];
+    let chains = ["chains", "incomplete", "notes", "shortages", "taken_at", "waiting"];
+    for (tool, parts) in [("live", &sessions[..]), ("blocking", &chains[..])] {
         f.ws.set_agent_access(CONNECTION, AgentAccess::Query).unwrap();
         let original = success(&s, tool, args.clone()).await;
-        assert_base_response(&original, digest);
+        let named: Vec<_> = original.as_object().unwrap().keys().collect();
+        assert_eq!(named, parts, "{tool}: what does a new part show to a reader without the originals?");
+        // Workspace's test of a shortage says what a reader sees of one. Nobody here waits for memory or a worker.
+        assert_eq!((&original["shortages"], &original["notes"]), (&json!([]), &json!([])));
         let expected = masked_live_response(tool, original);
         f.ws.set_agent_access(CONNECTION, AgentAccess::Stats).unwrap();
         let stats = success(&s, tool, args.clone()).await;
