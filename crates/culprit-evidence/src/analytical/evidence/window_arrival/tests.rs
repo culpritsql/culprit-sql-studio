@@ -77,6 +77,13 @@ fn nobody_waits_for_history_that_is_there_or_not_over_or_not_collected() {
 }
 
 #[test]
+fn three_closed_intervals_are_enough_to_estimate_when_to_check_again() {
+    let arrival = WindowArrival { history: hours(11, &[5, 6, 4]), ..Default::default() };
+    let gap = history(&arrival, &asked("11:00:00", "12:00:00", "12:02:00"));
+    assert_eq!(gap, Some((at("11:00:00").canonical(), Some(at("12:07:00").canonical()), false)));
+}
+
+#[test]
 fn two_hours_of_history_say_nothing_about_what_is_usual() {
     let arrival = WindowArrival { history: hours(11, &[5, 6]), ..Default::default() };
     let gap = history(&arrival, &asked("11:00:00", "12:00:00", "12:30:00"));

@@ -167,3 +167,94 @@ fn derived_header_selection_is_protocol_typed_and_cursor_bound_without_changing_
     assert!(PublishedResourceHint::from_values(&contract(), &selected, &ordinary).is_err());
     assert!(request().content.accepts_publication(&ordinary));
 }
+
+#[test]
+fn window_parts_require_a_database_a_window_and_a_bounded_set_of_catalog_times() {
+    use crate::analytical::evidence::WindowPartsQuery;
+    let mut query = WindowPartsQuery {
+        window: request(),
+        catalogs_as_of: vec![culprit_model::UtcInstant::parse("2026-11-22T11:00:00Z").unwrap()],
+    };
+    let interval =
+        PublishedResourceWindow { from: "2026-11-22T10:00:00Z".into(), until: "2026-11-22T11:00:00Z".into() };
+    let database = IncidentDatabaseSelector::from_key(&"a".repeat(64)).unwrap();
+    let accepted = |q: &WindowPartsQuery| q.validate(&contract()).is_ok();
+    assert!(!accepted(&query));
+    query.window.database = Some(database.clone());
+    assert!(!accepted(&query));
+    query.window.selection.window = Some(interval);
+    query.window.database = None;
+    assert!(!accepted(&query));
+    query.window.database = Some(database);
+    assert!(accepted(&query));
+    let time = query.catalogs_as_of.pop().unwrap();
+    assert!(!accepted(&query));
+    query.catalogs_as_of = vec![time.clone(); culprit_protocol::MAX_COLLECTED_WINDOW_INPUTS];
+    assert!(accepted(&query));
+    query.catalogs_as_of.push(time);
+    assert!(!accepted(&query));
+}
+
+#[test]
+fn the_warehouse_uses_only_the_week_of_arrivals_before_the_window_to_estimate_delay() {
+    use crate::analytical::test_support::window_arrival;
+    let mut query = request();
+    query.selection.window =
+        Some(PublishedResourceWindow { from: "2026-11-22T10:00:00Z".into(), until: "2026-11-22T11:00:00Z".into() });
+    let interval = |day: u32| {
+        let mut record = values(day);
+        record.insert("SourceDescription".into(), json!({"observation":{"kind":"query-history"}}));
+        record.insert("IntervalFrom".into(), json!(format!("2026-11-{day}T08:00:00Z")));
+        record.insert("IntervalUntil".into(), json!(format!("2026-11-{day}T09:00:00Z")));
+        record.insert("CollectedUntil".into(), json!(format!("2026-11-{day}T10:00:00Z")));
+        record
+    };
+    let page = window_arrival(&[interval(14), interval(15)], &query);
+    let known = super::super::window_arrival::decode(&page.rows[0]).unwrap();
+    assert_eq!(known.history.len(), 1);
+    assert_eq!(known.history[0].until, culprit_model::UtcInstant::parse("2026-11-15T09:00:00Z").unwrap());
+}
+
+#[test]
+fn a_publication_hint_cannot_turn_an_observation_into_a_diagnosis() {
+    use crate::analytical::publication::PublishedSource;
+    use culprit_model::SourceContinuity;
+    use culprit_protocol::{
+        DatasetFields, SourcePartition, StateSnapshotDescription, source_observation::SourceObservationEnvelope,
+    };
+
+    type Observation<'a> = SourceObservationEnvelope<'a, DatasetFields<()>, ()>;
+    struct Publication<'a>(Observation<'a>);
+    impl PublishedSource for Publication<'_> {
+        type NativeDataset = ();
+        type DiagnosticScope = ();
+
+        fn observation_envelope(&self) -> Observation<'_> {
+            self.0
+        }
+        fn source_name(&self) -> &str {
+            "fixture"
+        }
+        fn continuity(&self) -> &SourceContinuity {
+            &SourceContinuity::Unverified
+        }
+        fn partition(&self) -> &SourcePartition {
+            &SourcePartition::Target
+        }
+    }
+
+    let analysis = crate::analytical::test_support::diagnosis();
+    let snapshot = StateSnapshotDescription {
+        dataset: DatasetFields::Tables,
+        observed_from: analysis.observed_from.clone(),
+        observed_until: analysis.observed_until.clone(),
+        records: 0,
+        sources: vec![],
+    };
+    let original = Publication(Observation::StateSnapshot(&snapshot));
+    let derived = Publication(Observation::DerivedDiagnosis(&analysis));
+    for content in [PublishedResourceContent::DerivedDiagnosis, PublishedResourceContent::EarlyWarnings] {
+        assert!(content.accepts_source(&derived));
+        assert!(!content.accepts_source(&original));
+    }
+}

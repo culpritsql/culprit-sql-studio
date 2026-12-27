@@ -1,6 +1,6 @@
-use super::{MAX_PREVIEW_BYTES, PayloadInventory, PayloadRetention::Preview, PreparedPayloads, Reference};
+use super::{MAX_PREVIEW_BYTES, PayloadInventory, PayloadRetention::Preview, PreparedPayloads, Reference, whole_text};
 use crate::analytical::schema::ProjectedRow;
-use culprit_model::plan::{DefinitionPayload, PayloadUnavailable};
+use culprit_model::plan::{DefinitionPayload, PayloadUnavailable, digest};
 use culprit_protocol::{DecodedProjection as Decoded, DefinitionContentKind, DefinitionReference, EvidenceGapReason};
 use serde_json::{Map, Value, json};
 
@@ -148,4 +148,22 @@ fn an_activity_row_restores_each_text_where_the_row_keeps_it() {
     }
     let elsewhere = values("/code/content/other");
     assert!(PayloadInventory::from_row(&elsewhere, Preview).unwrap().activity_facts().is_err());
+}
+
+#[test]
+fn only_a_complete_preview_with_the_original_digest_can_stand_for_the_sql() {
+    let text = "SELECT 'é'";
+    let complete =
+        json!({"preview": text, "preview_truncated":false, "bytes":text.len(), "sha256":digest(text.as_bytes())});
+    assert_eq!(whole_text(&complete).unwrap(), Some(text));
+    let mut changed = complete.clone();
+    changed["preview"] = json!("SELECT 'á'");
+    assert!(whole_text(&changed).is_err());
+    let mut truncated = complete;
+    truncated["preview_truncated"] = json!(true);
+    assert!(whole_text(&truncated).is_err());
+    truncated["preview"] = json!("SELECT");
+    assert_eq!(whole_text(&truncated).unwrap(), None);
+    truncated["preview_truncated"] = json!(false);
+    assert!(whole_text(&truncated).is_err());
 }

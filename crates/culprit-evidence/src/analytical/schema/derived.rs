@@ -324,24 +324,15 @@ pub fn project_change<N: serde::Serialize>(
 mod tests {
     use super::*;
     use culprit_model::{
-        CaptureIdentity, CaptureRevision, ComponentVersion, EngineId, MeasurementScope, UtcInstant,
-        analysis_provenance::AnalysisOrigin,
-        derived_diagnosis::{
-            DerivedAttributionStatus, DerivedDiagnosisCounts, DerivedDisplayContext, DerivedInputRole,
-            DerivedOutputCoverage, DerivedOutputCoverageSet,
-        },
-        finding::Confidence,
-        i18n::MessageValue,
-        identity::DatabaseIdentity,
-        plan::digest,
+        EngineId, MeasurementScope, UtcInstant, derived_diagnosis::DerivedAttributionStatus, finding::Confidence,
+        i18n::MessageValue, identity::DatabaseIdentity, plan::digest,
     };
     use culprit_protocol::{
-        DiagnosticAnalysisStatus, DiagnosticCaptureRef, DiagnosticEvidenceRef, DiagnosticLifecycle, EpisodeRevision,
+        DiagnosticAnalysisStatus, DiagnosticEvidenceRef, DiagnosticLifecycle, EpisodeRevision,
         IncidentDatabaseSelector, NativeRecordIdentity, REPRESENTATION_VERSION, TelemetryStream, batch_id,
         collector_fleet::DiagnosticAnalysisIssue,
         derived_diagnosis::{
-            CaseVerdict, DerivedConfidence, DerivedDiagnosisDescription, DerivedImpact, DerivedIncident,
-            DerivedInputReference, messages::DerivedIncidentMessages,
+            CaseVerdict, DerivedConfidence, DerivedImpact, DerivedIncident, messages::DerivedIncidentMessages,
         },
         reports::incident_history_report::IncidentHistoryEntry,
     };
@@ -349,57 +340,9 @@ mod tests {
 
     #[test]
     fn complete_incident_and_digest_match_the_retained_dto() {
-        let capture = DiagnosticCaptureRef {
-            capture: CaptureIdentity {
-                observation_id: "original".into(),
-                revision: Some(CaptureRevision {
-                    outbox_id: "controlled-owner".into(),
-                    owner_epoch: "1".into(),
-                    sequence: "1".into(),
-                }),
-            },
-            manifest_sha256: digest(b"original").into(),
-            source_scope_id: digest(b"controlled-scope"),
-        };
-        let display = DerivedDisplayContext {
-            connection_alias: "Production alias".into(),
-            environment: Some("prod".into()),
-            database_name: None,
-        };
-        let mut description = DerivedDiagnosisDescription {
-            analysis_id: String::new(),
-            analyzer: ComponentVersion {
-                component: "controlled-analyzer".into(),
-                version: Some("1".into()),
-                revision: None,
-            },
-            rules_version: "rules-1".into(),
-            language: "en".into(),
-            display: display.clone(),
-            recorded_at: "2026-11-21T11:00:00Z".into(),
-            observed_from: "2026-11-21T10:00:00Z".into(),
-            observed_until: "2026-11-21T10:01:00Z".into(),
-            judged_read_from: "2026-11-21T10:00:00Z".into(),
-            judged_read_until: "2026-11-21T10:01:00Z".into(),
-            inputs: vec![DerivedInputReference {
-                capture: capture.clone(),
-                role: DerivedInputRole::Revision,
-                catalog: None,
-            }],
-            origin: AnalysisOrigin::Collected,
-            finding_evaluations: Default::default(),
-            change_evaluations: vec![],
-            context_issues: vec![],
-            left_out: None,
-            input_read_complete: true,
-            counts: DerivedDiagnosisCounts { incidents: 1, findings: 0, changes: 0 },
-            output_coverage: DerivedOutputCoverageSet {
-                incidents: DerivedOutputCoverage::Evaluated,
-                findings: DerivedOutputCoverage::Evaluated,
-                changes: DerivedOutputCoverage::Evaluated,
-            },
-        };
-        description.analysis_id = description.expected_analysis_id().unwrap();
+        let mut description = crate::analytical::test_support::diagnosis();
+        let display = description.display.clone();
+        let capture = description.inputs[0].capture.clone();
         let db = DatabaseIdentity::server(EngineId::from_static("mssql"), "app", "fixture.invalid", 1433, None);
         let reference = DiagnosticEvidenceRef {
             origin: Default::default(),

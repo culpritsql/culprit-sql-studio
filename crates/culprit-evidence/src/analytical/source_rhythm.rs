@@ -35,3 +35,18 @@ pub fn numbers() -> [(&'static str, String); 5] {
     ]
     .map(|(name, number)| (name, number.to_string()))
 }
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use std::collections::BTreeMap;
+
+    #[test]
+    fn warehouse_templates_use_four_ten_minute_samples_and_allow_three_intervals_before_warning() {
+        let policy = BTreeMap::from(numbers());
+        assert_eq!(policy["$MOMENT_SECONDS"], "600");
+        assert_eq!(policy["$ENOUGH_MOMENTS"], "4");
+        assert_eq!(policy["$LATE_AFTER"], "3");
+        assert_eq!(policy["$UNREAD_AFTER_DAYS"], "7");
+    }
+}

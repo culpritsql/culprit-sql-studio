@@ -207,11 +207,11 @@ fn only_what_was_there_in_the_window_is_listed() {
 #[test]
 fn a_long_list_ends_and_says_how_many_there_are() {
     let many = |n: usize| listed((0..n).map(|at| reading(Kind::Finding, &at.to_string(), at as f64, [10, 20])));
-    let full = many(MOST_ANSWERS);
-    assert_eq!((full.cases as usize, full.worst.len()), (MOST_ANSWERS, MOST_ANSWERS));
-    let cut = many(MOST_ANSWERS + 1);
-    assert_eq!((cut.cases as usize, cut.worst.len()), (MOST_ANSWERS + 1, MOST_ANSWERS));
-    assert_eq!(cut.worst[0].case_id, MOST_ANSWERS.to_string());
+    let full = many(50);
+    assert_eq!((full.cases, full.worst.len()), (50, 50));
+    let cut = many(51);
+    assert_eq!((cut.cases, cut.worst.len()), (51, 50));
+    assert_eq!(cut.worst[0].case_id, "50");
 }
 
 #[test]
@@ -292,4 +292,16 @@ fn an_incident_that_another_page_still_saw_in_the_window_is_listed() {
         of_the_window(unrelated(std::slice::from_ref(&ended)), [ended.clone()], &window(), page).unwrap().worst.len()
     };
     assert_eq!((page(9), page(12)), (0, 1));
+}
+
+#[test]
+fn the_readers_rules_must_match_both_the_build_and_rules_version() {
+    let source = crate::analytical::test_support::diagnosis();
+    let mut rules = super::AnalysisRules { analyzer: source.analyzer.clone(), version: source.rules_version.clone() };
+    assert!(rules.made(&source));
+    rules.version.push_str("-next");
+    assert!(!rules.made(&source));
+    rules.version = source.rules_version.clone();
+    rules.analyzer.revision = Some("different-build".into());
+    assert!(!rules.made(&source));
 }

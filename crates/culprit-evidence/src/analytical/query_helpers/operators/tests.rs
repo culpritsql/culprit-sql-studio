@@ -76,5 +76,8 @@ fn the_incident_rule_tells_operators_when_both_clocks_matter_and_when_news_expir
     let guidance = incident["annotations"]["description"].as_str().unwrap();
     assert!(guidance.contains("more than 10 minutes before it arrived"), "{guidance}");
     assert!(guidance.contains("older than 24 hours when it arrives"), "{guidance}");
+    assert_eq!(OperatorAlert::IncidentRecorded.looks_back_seconds(), 300);
+    assert!(guidance.contains("last 5 minutes"), "{guidance}");
+    assert!(guidance.contains("10 worst incidents"), "{guidance}");
     assert_eq!(OperatorAlert::DataUnavailable.looks_back_seconds(), 86_400);
 }

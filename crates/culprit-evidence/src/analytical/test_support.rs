@@ -1,5 +1,9 @@
 //! Engine-free transport and analytical projection doubles.
 mod capture;
+#[cfg(test)]
+mod diagnosis;
+#[cfg(test)]
+pub(crate) use diagnosis::diagnosis;
 pub mod delivered;
 mod fleet_candidates;
 mod projection;
