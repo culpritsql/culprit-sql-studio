@@ -3,7 +3,9 @@
 use crate::{ANALYSIS_POLICY, SCAN_SOURCES, SOURCES};
 use culprit_check_kit::{
     evidence::requirements::EvidencePolicy,
-    own_policies::{CounterPolicy, DashboardPolicy, OwnEngine, OwnPolicies, SettingPolicy, is_named_after},
+    own_policies::{
+        CounterPolicy, CounterSharing, DashboardPolicy, OwnEngine, OwnPolicies, SettingPolicy, is_named_after,
+    },
     sql_lint::SqlLintContribution,
     wait_policy::WaitPolicy,
 };
@@ -19,6 +21,7 @@ pub static ENGINE: OwnEngine = OwnEngine {
             per_node_index_usage_source: None,
             counts_cancelled_runs: false,
             plan_cache_source: None,
+            room_for_requests: None,
         },
         sources: &SCAN_SOURCES,
         editor_catalog: None,
@@ -49,7 +52,7 @@ pub static ENGINE: OwnEngine = OwnEngine {
         cleanup: None,
         worker_pressure: None,
         connection_outcomes: None,
-        counters: CounterPolicy { owns: None, admits: None, known_property: None },
+        counters: CounterPolicy { owns: None, admits: None, sharing: CounterSharing::Known(|_| false) },
         statement_error: None,
         statement_member: None,
         replication: None,
