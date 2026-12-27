@@ -8,7 +8,9 @@ use crate::collector::{
         CompletedCaptureBudget,
         tests::synthesis::automatic::{
             answers::{SeenIncidents, real_rules},
-            install, turn,
+            install,
+            later_history::reopen,
+            turn,
         },
     },
     synthesis::{AutomaticSynthesis, Synthesis, SynthesisInput, SynthesisTurn, Synthesizer},
@@ -54,11 +56,12 @@ impl Asked {
     async fn new() -> Self {
         let mut fixture = fixture(false, true).await;
         fixture.inventory.targets[0].schedules[0].every_seconds = 24 * 60 * 60;
-        let mut runtime = Runtime::from_fixture(fixture).await;
         let (seen, fail) = (SeenIncidents::default(), Arc::<AtomicBool>::default());
         let rules = Rules { real: real_rules(&seen), fail: fail.clone() };
         let analysis = AutomaticSynthesis::new(Arc::new(rules), CompletedCaptureBudget::default()).unwrap();
-        install(&mut runtime.fixture.outbox, &analysis).await;
+        let queue = fixture._directory.path().join("outbox");
+        fixture.outbox = reopen(fixture.outbox, &queue, &analysis).await;
+        let mut runtime = Runtime::from_fixture(fixture).await;
         assert!(runtime.enroll().await);
         let [incident] = owed(&runtime).await.try_into().expect("one incident");
         let mut asked = Self { runtime, incident: incident.id.clone(), seen, fail, analysis, published: Vec::new() };

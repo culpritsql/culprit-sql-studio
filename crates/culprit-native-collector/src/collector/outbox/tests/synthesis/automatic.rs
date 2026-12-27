@@ -1195,7 +1195,7 @@ mod failures;
 mod held_up_hour;
 mod hours;
 mod informational;
-mod later_history;
+pub(in crate::collector) mod later_history;
 mod machines;
 mod no_room;
 mod out_of_time;
