@@ -1905,8 +1905,9 @@ hour gets its SQL and plans. With five databases some hours miss a part of them.
 read times from an elastic pool where they were measured and one second for every other read.
 An investigation still waits for a read that is already running and for the rest its pool needs. Only the first question
 about a lock wait that a poll has just found doesn't wait for all of it. A poll for which the server has no cached plan,
-for example after a failover, asks for ten seconds of rest and more, and the lock wait can be over by then. So the
-question starts two seconds after the poll, and what is left of the rest is added to the one after the question. The
+for example after a failover, asks for ten seconds of rest and more, and the lock wait can be over by then. The
+question can start two seconds after the poll if the pool has allowance and the load permits it. The
+remaining cooldown carries over to the next read. The
 other reads of the pool start no earlier than otherwise. The next question of the pool waits for the whole rest.
 Admission reserves the full execution and shutdown time and protects long-running jobs.
 On a healthy pool, the next short background read waits for the largest charge from the previous read.
@@ -1934,6 +1935,22 @@ one database the newest lock wait comes first. The schedule journal keeps the po
 position in the rotation through a restart. Adding databases shares that same allowance among more readers.
 If the work exceeds it, intervals between polls can exceed 75 seconds. Check the recorded rest reason and
 `culprit_collector_schedule_overdue` before assigning more databases to a pool.
+
+For a SQL Server lock wait, the poll records who waited for whom, when it happened and the available
+request and session identifiers. The collector saves this observation before it asks for SQL. The
+first lookup uses the recorded handles of the waiter and its chain. A request elsewhere in the same
+poll cannot stand in for one of them. A session number alone cannot identify a request after it ends.
+
+The collector saves any statements it can verify, even if other statements are missing. A separate
+read can then check locks and object names and look up missing statements. It keeps every participant
+in the chain and can skip a text lookup only for the same recorded work. Once the first lookup has
+saved SQL, the lock read waits its turn behind due polls. A timeout, a missing right or a disappeared
+request can leave the case incomplete. The original observation still stands. Knowing who blocked a
+request does not by itself prove which statement acquired the lock.
+
+The full cost of a lookup includes opening the session and verifying the source and current load.
+Under storage pressure the collector holds both follow-ups, even if the statement query alone would
+be cheap. A later successful check can let the investigation continue while the evidence is available.
 
 For a long-running query the collector first asks what the query is doing. A SQL Server request that waits for its own
 workers is first asked what they wait for, as described under `page-task-holders`; the general question comes next and
