@@ -562,10 +562,10 @@ fn save_marked_report(server: &CulpritMcp, engine: &culprit_model::EngineId) -> 
     save_scan(server, snapshot)
 }
 
-fn save_scan(server: &CulpritMcp, mut snapshot: culprit_core::SnapshotDraft) -> Report {
+/// Saves the connection "shop", which an agent may read.
+fn save_connection(server: &CulpritMcp, engine: &culprit_model::EngineId) {
     use culprit_model::AuthKind;
     use culprit_portable_roster::engine_ids;
-    let engine = &snapshot.server.engine.clone();
     let (input, auth) = if engine == &engine_ids::SQLITE {
         ("sqlite:///offline/fixture.sqlite".to_owned(), AuthKind::NONE)
     } else {
@@ -583,6 +583,11 @@ fn save_scan(server: &CulpritMcp, mut snapshot: culprit_core::SnapshotDraft) -> 
         })
         .unwrap();
     server.ws.set_agent_access("shop", AgentAccess::Stats).unwrap();
+}
+
+fn save_scan(server: &CulpritMcp, mut snapshot: culprit_core::SnapshotDraft) -> Report {
+    let engine = &snapshot.server.engine.clone();
+    save_connection(server, engine);
     snapshot.connection = "shop".into();
     let roster = server.roster();
     let owner = roster.require(engine).unwrap();
@@ -799,14 +804,16 @@ async fn an_agent_that_cancels_a_read_waits_until_the_server_has_ended_it() {
     let asked = std::sync::Arc::new(tokio::sync::Notify::new());
     let confirmed = std::sync::Arc::new(std::sync::atomic::AtomicBool::new(false));
     let (begun, ended) = (asked.clone(), confirmed.clone());
-    let server = server_with_provider(&host, &disclosure_snapshot::engines()[0], move |engine| EndsWhenAsked {
+    let engine = &disclosure_snapshot::engines()[0];
+    let server = server_with_provider(&host, engine, move |engine| EndsWhenAsked {
         engine,
         asked: begun.clone(),
         confirmed: ended.clone(),
     });
+    save_connection(&server, engine);
     let input = json!({"connection":"shop"}).as_object().unwrap().clone();
     let cancelled = server.handle_cancellable("contract", ToolId::Live.name(), input, asked.notified()).await;
-    assert!(confirmed.load(std::sync::atomic::Ordering::SeqCst));
+    assert!(confirmed.load(std::sync::atomic::Ordering::SeqCst), "{}", body(&cancelled));
     assert_eq!(body(&cancelled)["error"]["detail"]["collection-stopped"], "cancelled");
 }
 
