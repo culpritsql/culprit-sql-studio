@@ -132,7 +132,7 @@ fn a_scan_prints_how_full_the_first_files_are_and_leaves_the_catalog_to_the_json
 
     let value = shown(&report, redacted_policy());
     let entries = value["entries"].as_array().unwrap();
-    assert_eq!((entries.len(), &value["entries_retained"]), (ENTRY_LIMIT, &json!(10)));
+    assert_eq!((entries.len(), &value["entries_available"]), (ENTRY_LIMIT, &json!(10)));
     assert_eq!(value["entries_limited"], true);
     assert_eq!(entries[0]["fields"].as_array().unwrap().len(), report.entries[0].fields.len());
 }
