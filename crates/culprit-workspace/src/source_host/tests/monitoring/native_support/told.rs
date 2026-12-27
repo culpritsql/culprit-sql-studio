@@ -19,7 +19,13 @@ pub(in crate::source_host::tests::monitoring) fn names_who_has_the_lock(
     assert_eq!((&case.revision_reference, &case.case), (&stored.revision_reference, &stored.case));
 
     let headline = answer.headline.as_deref().unwrap();
-    assert!(headline.starts_with(&format!("Session {} kept 1 request waiting. ", holder.session.id)), "{headline}");
+    let who = format!("Session {} kept 1 request waiting.", holder.session.id);
+    // Two polls can prove a recurring wait without proving how long it lasted.
+    if victim.wait.as_ref().and_then(|wait| wait.elapsed_ms).is_some() {
+        assert!(headline.starts_with(&format!("{who} The longest had waited ")), "{headline}");
+    } else {
+        assert_eq!(headline, who);
+    }
     let (whose, kind) = holder.first_statement(&victim.key.session.id);
     assert_eq!((answer.status, role(answer)), (holder.status(), Some(kind)), "{answer:#?}");
     let first = case.session(whose).statements.first().map(|known| &known.statement().sql);
