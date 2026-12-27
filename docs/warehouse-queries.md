@@ -338,9 +338,9 @@ the collector held back is therefore told when it arrives, however late that is,
 What counts is the first arrival of the incident or the finding itself, in an analysis by any rules. After an
 update, Culprit analyzes the stored reads again, and the same read can be delivered twice. Both stay silent if the case
 was already there. If the first analysis of a read couldn't see it, the later analysis that can is news.
-Only what the views show counts as arrived. A copy that contradicts another one and an analysis with rows missing are
-shown nowhere, so the case is told with the first analysis that is shown. If a contradicting copy arrives only after the
-case was told, the next analysis can tell it a second time.
+Only a complete analysis with consistent copies counts as arrived. A retry or restart sends the same rows for the
+same range. If a manual change to the tables creates a conflicting copy, the views hide that analysis. A later
+analysis can then announce the same case again.
 Rows whose time of arrival isn't known, such as those from before the upgrade to 0.7.4, count as having arrived long ago.
 
 - **An incident** is told once, however late it arrives.
