@@ -156,10 +156,8 @@ fn who_held_up<'a>(
 /// Whether it did the work that it is named for.
 fn did_the_work(recorded: &FindingStatement) -> bool {
     let work = recorded.statement.work();
-    let waited = work
-        .elapsed_ms
-        .zip(work.totals.waits)
-        .is_some_and(|(elapsed, waits)| mostly_waited(elapsed, waits.known_ms.into_iter()));
+    let waited =
+        work.elapsed_ms.zip(work.totals.waits).is_some_and(|(elapsed, waits)| mostly_waited(elapsed, waits.known_ms));
     // Without a main share its check looked at its run time.
     (recorded.shares.is_empty() && is_own_work(WorkMeasure::Elapsed, waited))
         || recorded.shares.iter().any(|share| is_own_work(share.measure, waited))

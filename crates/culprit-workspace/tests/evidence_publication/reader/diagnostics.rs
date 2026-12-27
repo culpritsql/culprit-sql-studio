@@ -183,7 +183,8 @@ async fn source_read_answers_publish_only_closed_consistency_metadata_and_requir
             ));
         }
         let unknown = json!("something that this release doesn't know");
-        let changes: [(&str, &dyn Fn(&mut Value)); 4] = [
+        type Change<'c> = &'c dyn Fn(&mut Value);
+        let changes: [(&str, Change<'_>); 4] = [
             ("an answer without its capture", &|details| details["episode"]["source_reads"][0]["result"] = Value::Null),
             ("a row that isn't there", &|details| {
                 details["episode"]["source_reads"][0]["asked_from"] = json!([u32::MAX]);

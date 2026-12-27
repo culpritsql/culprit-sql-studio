@@ -34,7 +34,6 @@ use tokio_util::sync::CancellationToken;
 mod selection;
 
 #[derive(Subcommand)]
-#[expect(clippy::large_enum_variant, reason = "a start of the program has one command")]
 pub(crate) enum EvidenceCommand {
     #[command(about=culprit_model::t!("evidence.cli.read"))]
     Read(ReadArgs),

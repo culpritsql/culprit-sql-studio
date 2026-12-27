@@ -412,7 +412,7 @@ mod tests {
 
     crate::own_reports! {
         enum River, kinds RiverKind {
-            river => River(Box<Level>) { own_screen: "a map", header: no_header, text: text, shown: shown },
+            river => Level(Box<Level>) { own_screen: "a map", header: no_header, text: text, shown: shown },
             gauges => Gauges(Vec<Level>) { own_screen: "a list", header: no_header, text: text, shown: shown },
         }
         labels { Locks => LOCKS }
@@ -442,7 +442,7 @@ mod tests {
 
     fn river(_: &ReportContext<'_>, survey: &Survey) -> Explained<River> {
         let level = survey.metres.map(|metres| if metres == 0 { Err(dry("river")) } else { Ok(Level { metres }) });
-        Explained::from(level).map(|level| River::River(Box::new(level)))
+        Explained::from(level).map(|level| River::Level(Box::new(level)))
     }
 
     fn gauges(_: &ReportContext<'_>, survey: &Survey) -> Explained<River> {
@@ -496,7 +496,7 @@ mod tests {
     fn a_report_of_a_scan_is_a_list_as_soon_as_a_scan_can_hold_several_captures_of_its_kind() {
         let policy = SqlDisclosure::redacted(ScanFixture::healthy().admit().engine());
         let level = |metres| Level { metres };
-        let river = River::River(Box::new(level(3)));
+        let river = River::Level(Box::new(level(3)));
         let one = River::Gauges(vec![level(3)]);
         let two = River::Gauges(vec![level(3), level(4)]);
         let body = |report| serde_json::to_value(ReportBody(report)).unwrap();
@@ -546,7 +546,7 @@ mod tests {
         assert_eq!(report.shown(policy).only().unwrap()["entries"], json!({"available": 0, "presented": 0}));
         assert!(report.labels().is_some_and(|(decl, section)| decl.id == LOCKS.id && *section == open));
         assert_eq!(*report.into_labels().unwrap(), open);
-        let river = River::River(Box::new(Level { metres: 3 }));
+        let river = River::Level(Box::new(Level { metres: 3 }));
         assert!(river.labels().is_none() && river.into_labels().is_err());
 
         // A read that doesn't hold up is refused, and the section stays and says so.

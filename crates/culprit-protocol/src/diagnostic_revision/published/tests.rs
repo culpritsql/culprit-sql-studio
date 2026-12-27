@@ -120,7 +120,8 @@ fn a_reader_can_have_any_earlier_revision_and_no_later_one() {
 fn a_public_copy_whose_parts_contradict_each_other_is_refused() {
     let good = public(&original());
     let result = evidence("answer").capture_ref();
-    let changes: [(&str, &dyn Fn(&mut Public)); 15] = [
+    type Change<'c> = &'c dyn Fn(&mut Public);
+    let changes: [(&str, Change<'_>); 15] = [
         ("no controller", &|copy| copy.controller_version = 0),
         ("no revision ID", &|copy| copy.id = "one".into()),
         ("no incident ID", &|copy| copy.episode.id = "one".into()),

@@ -13,6 +13,9 @@ type Recorded = Finding<FindingFacts>;
 /// How many events came to the first finding after the scan that made the second one.
 pub(crate) type EventsSince<'s> = Box<dyn Fn(&Recorded, &Recorded, &ScanReference) -> Option<f64> + 's>;
 
+/// How far an earlier scan goes for each group of an engine's counters.
+pub(crate) type CountsOf<'s> = Box<dyn Fn(&SnapshotDraft) -> Vec<CountedSince> + 's>;
+
 pub(crate) trait EngineHistory {
     /// Whether an earlier scan can give anything of the engine's own its start.
     fn compares(&self, later: &SnapshotDraft) -> bool;
@@ -21,7 +24,7 @@ pub(crate) trait EngineHistory {
     /// The earlier scans that the engine's own facts were compared with.
     fn baselines(&self, snapshot: &SnapshotDraft) -> Vec<BaselineReference>;
     /// How far an earlier scan goes for each group of the engine's counters.
-    fn counted_since<'s>(&'s self, later: &'s SnapshotDraft) -> Box<dyn Fn(&SnapshotDraft) -> Vec<CountedSince> + 's>;
+    fn counted_since<'s>(&'s self, later: &'s SnapshotDraft) -> CountsOf<'s>;
     /// Writes down where each group of counters starts. A group without an earlier scan has no start.
     fn start_counters<'e>(&self, later: &mut SnapshotDraft, starts: &dyn Fn(usize) -> Option<&'e SnapshotDraft>);
     /// Reads the earlier scans, newest first, until every fact that starts at one of them has its start.
@@ -85,7 +88,7 @@ where
         Own::baselines(&self.facts(snapshot))
     }
 
-    fn counted_since<'s>(&'s self, later: &'s SnapshotDraft) -> Box<dyn Fn(&SnapshotDraft) -> Vec<CountedSince> + 's> {
+    fn counted_since<'s>(&'s self, later: &'s SnapshotDraft) -> CountsOf<'s> {
         let later = self.compared(later);
         Box::new(move |earlier| {
             let earlier = self.compared(earlier);

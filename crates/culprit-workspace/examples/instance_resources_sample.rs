@@ -36,7 +36,7 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
 
 /// What a scan keeps of a read of the server.
 fn kept(source: &CollectionDescription, rows: &[TelemetryRecord]) -> culprit_model::Result<InstanceResourceRead> {
-    let points = rows.iter().filter_map(|row| {
+    let mut points = rows.iter().filter_map(|row| {
         let TelemetryRecord::Operational(row) = row else { panic!("only rows of the engine") };
         match row.resource_point() {
             Some(ResourcePoint::Instance(point)) => Some(Box::new(point.clone())),
@@ -50,7 +50,7 @@ fn kept(source: &CollectionDescription, rows: &[TelemetryRecord]) -> culprit_mod
             context: Box::new(SourceObservation::snapshot_read_context(source)?),
         },
         source: coverage.expect("a read of the server asks for the server").clone(),
-        observation: points.last(),
+        observation: points.next_back(),
         read_complete: true,
     })
 }
