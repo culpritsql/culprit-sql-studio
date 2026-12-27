@@ -50,10 +50,10 @@ impl CatalogWindow {
 }
 
 /// Which objects of these types there are, behind the one in `@P2`. `sys.objects` answers in two thirds of the time that
-/// `sys.tables` needs.
+/// `sys.tables` needs. Every row of a catalog says which database it's from, these too.
 pub(crate) fn object_numbers(types: &str) -> String {
     format!(
-        "SELECT TOP (@P1) o.object_id FROM sys.objects o
+        "SELECT TOP (@P1) DB_ID() AS database_id,o.object_id FROM sys.objects o
 WHERE o.is_ms_shipped=0 AND o.type IN({types}) AND o.object_id>CONVERT(int,@P2)
 ORDER BY o.object_id OPTION(MAXDOP 1)"
     )

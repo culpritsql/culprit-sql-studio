@@ -135,7 +135,7 @@ impl Server {
 }
 
 /// Only the question which objects there are begins like this.
-const WHICH_OBJECTS: &str = "SELECT TOP (@P1) o.object_id FROM sys.objects o";
+const WHICH_OBJECTS: &str = "SELECT TOP (@P1) DB_ID() AS database_id,o.object_id FROM sys.objects o";
 
 pub(in crate::telemetry) type Answer = (&'static [&'static str], Vec<Rec>);
 
