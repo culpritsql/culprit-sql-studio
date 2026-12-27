@@ -18,12 +18,13 @@ use crate::analytical::read_store::AnalyticalReadPage;
 use crate::analytical::read_store::AnalyticalReadStore;
 use crate::delivery::contract::Contract;
 use crate::delivery::object_store::TypedRecoveryReader;
+use crate::delivery::object_store::plans::{MAX_PAGE_ROWS, PlanBatch, PlanLine, page_key};
 use crate::delivery::object_store::state::CommitIndex;
 use crate::delivery::object_store::state::Root;
 use crate::delivery::object_store::transport::ObjectReadTransport;
 use crate::delivery::range::RangeManifest;
-use crate::delivery::recovery::RangeProof;
 use crate::delivery::recovery::reopen;
+use crate::delivery::recovery::{PayloadObject, RangeProof};
 use async_trait::async_trait;
 use culprit_model::Result;
 use culprit_protocol::{ExportedRecord, TelemetryStream};
@@ -48,6 +49,31 @@ pub struct ReadOnlyStore {
     fleet_queries: AtomicUsize,
     row_queries: AtomicUsize,
 }
+/// The warehouse consumes logical NDJSON. The object reader expects a plan index and its pages.
+/// Inline the fixture rows so reading them needs no writer or mutable deduplication directory.
+fn store_original(objects: &Blobs, batch: PayloadObject, bytes: Vec<u8>) {
+    let mut stored = objects.objects.lock().unwrap();
+    let Some(scope) = batch.plan_scope() else {
+        stored.insert(batch.object, bytes);
+        return;
+    };
+    let lines = String::from_utf8(bytes).unwrap();
+    let rows = lines
+        .split_inclusive('\n')
+        .map(|line| PlanLine { prefix: line.to_owned(), body: None, suffix: String::new() })
+        .collect::<Vec<_>>();
+    let pages = rows
+        .chunks(MAX_PAGE_ROWS)
+        .map(|page| {
+            let bytes = serde_json::to_vec(page).unwrap();
+            let hash = culprit_model::plan::digest(&bytes);
+            stored.insert(page_key(scope, &hash), bytes);
+            hash
+        })
+        .collect();
+    stored.insert(batch.object, serde_json::to_vec(&PlanBatch { pages }).unwrap());
+}
+
 impl<F: FixtureBinding> ReadOnlyFixture<F> {
     /// Build a deliberately misbound original for rejection tests only.
     pub async fn capture_selected_for_foreign_owner_refusal(
@@ -223,7 +249,6 @@ impl<F: FixtureBinding> ReadOnlyFixture<F> {
             stored.insert(index.manifest_key(), serde_json::to_vec(&manifest).unwrap());
             stored.insert(index.range_key(), serde_json::to_vec(&index).unwrap());
             stored.insert(index.order_key(), serde_json::to_vec(&index).unwrap());
-            stored.extend(native.objects);
         }
         // Every store-bound proof uses the same committed namespace as the actual read-only owner.
         let recovery =
@@ -236,7 +261,7 @@ impl<F: FixtureBinding> ReadOnlyFixture<F> {
                 continue;
             }
             let schema = catalog.get(batch.stream).unwrap();
-            let bytes = objects.objects.lock().unwrap().get(&batch.object).unwrap().clone();
+            let bytes = &native.objects[&batch.object];
             let native = bytes
                 .split(|byte| *byte == b'\n')
                 .filter(|line| !line.is_empty())
@@ -260,6 +285,11 @@ impl<F: FixtureBinding> ReadOnlyFixture<F> {
                 .unwrap();
             let returned = projected.iter().map(|row| physical_values(schema, row)).collect();
             rows.insert(batch.batch_id.clone(), returned);
+        }
+        let mut payloads = native.objects;
+        for batch in manifest.batches.iter().filter(|batch| batch.bytes != 0) {
+            let bytes = payloads.remove(&batch.object).expect("a sealed original for each nonempty batch");
+            store_original(&objects, PayloadObject::from(batch), bytes);
         }
         let publication =
             catalog.publication().project(&publication::input(catalog.as_ref(), &range).unwrap()).unwrap();
