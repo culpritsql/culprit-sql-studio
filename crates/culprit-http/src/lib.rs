@@ -610,7 +610,7 @@ mod tests {
     use rustls::ServerConfig;
     use rustls_pki_types::{CertificateDer, PrivateKeyDer, pem::PemObject};
     use std::io::{Read, Write};
-    use std::net::TcpListener;
+    use std::net::{TcpListener, TcpStream};
     use std::sync::{
         Arc,
         atomic::{AtomicUsize, Ordering},
@@ -702,16 +702,30 @@ MIGHAgEAMBMGByqGSM49AgEGCCqGSM49AwEHBG0wawIBAQQgtbM+UC2rjjmIKEB+\n\
         })
     }
 
-    /// Accept one connection, read what comes first and close it after `reply`.
-    fn answer_once(reply: &'static str) -> u16 {
+    fn answer_after(read_request: fn(&mut TcpStream), reply: &'static str) -> u16 {
         let listener = TcpListener::bind("127.0.0.1:0").unwrap();
         let port = listener.local_addr().unwrap().port();
         std::thread::spawn(move || {
             let (mut tcp, _) = listener.accept().unwrap();
-            let _ = tcp.read(&mut [0u8; 4096]);
+            tcp.set_read_timeout(Some(Duration::from_secs(3))).unwrap();
+            read_request(&mut tcp);
             let _ = tcp.write_all(reply.as_bytes());
         });
         port
+    }
+
+    /// The one-byte POST body can arrive separately. Closing with unread bytes can reset the connection.
+    fn answer_post(reply: &'static str) -> u16 {
+        answer_after(
+            |tcp| {
+                let request = read_http_head(tcp);
+                let (_, body) = request.split_once("\r\n\r\n").expect("complete request headers");
+                let mut byte = [0];
+                body.as_bytes().chain(tcp).read_exact(&mut byte).unwrap();
+                assert_eq!(byte, *b"x");
+            },
+            reply,
+        )
     }
 
     #[test]
@@ -719,19 +733,25 @@ MIGHAgEAMBMGByqGSM49AgEGCCqGSM49AwEHBG0wawIBAQQgtbM+UC2rjjmIKEB+\n\
         let marking = HttpClientOptions::direct(Duration::from_secs(5)).https_only(false).marks_unserved().build();
         let send = |agent: &ureq::Agent, address: String| take_unserved(agent.post(address).send("x").unwrap_err());
         let refused = TcpListener::bind("127.0.0.1:0").unwrap().local_addr().unwrap().port();
+        let plain_server = answer_after(
+            |tcp| {
+                let _ = tcp.read(&mut [0; 4096]);
+            },
+            "HTTP/1.1 400 Bad Request\r\n\r\n",
+        );
         for (address, why) in [
             // RFC 6761 keeps this ending free of hosts.
             ("http://culprit-fixture.invalid:1/".to_owned(), "nobody has this name"),
             (format!("http://127.0.0.1:{refused}/"), "nobody listens"),
-            (format!("https://127.0.0.1:{}/", answer_once("HTTP/1.1 400 Bad Request\r\n\r\n")), "it doesn't speak TLS"),
-            (format!("http://127.0.0.1:{}/", answer_once("J\0\0\0\n26.8.1.1\0")), "it doesn't speak HTTP"),
+            (format!("https://127.0.0.1:{plain_server}/"), "it doesn't speak TLS"),
+            (format!("http://127.0.0.1:{}/", answer_post("J\0\0\0\n26.8.1.1\0")), "it doesn't speak HTTP"),
         ] {
             assert!(send(&marking, address).0, "{why}");
         }
         for reply in
             ["", "HT", "\r\nHTTP/1.1 2", "HTTP/1.1 200 OK\r\nContent-Le", "HTTP/1.1 200 OK\r\nno header\r\n\r\n"]
         {
-            let (unserved, error) = send(&marking, format!("http://127.0.0.1:{}/", answer_once(reply)));
+            let (unserved, error) = send(&marking, format!("http://127.0.0.1:{}/", answer_post(reply)));
             assert!(!unserved, "{reply:?} may come from whoever took the request: {error}");
         }
         let plain = direct_agent(false, Duration::from_secs(5));
@@ -750,10 +770,10 @@ MIGHAgEAMBMGByqGSM49AgEGCCqGSM49AwEHBG0wawIBAQQgtbM+UC2rjjmIKEB+\n\
         let (mut opened, _) = listener.accept().unwrap();
         assert_eq!(opened.read(&mut [0; 16]).unwrap(), 0, "the connection was closed without a byte");
 
-        let served = format!("http://127.0.0.1:{}/", answer_once("HTTP/1.1 200 OK\r\ncontent-length: 0\r\n\r\n"));
-        assert!(send_if(|| true, || marking.post(&served).send("x")).is_ok());
-        let served = format!("http://127.0.0.1:{}/", answer_once("HTTP/1.1 200 OK\r\ncontent-length: 0\r\n\r\n"));
-        assert!(marking.post(&served).send("x").is_ok(), "the question belongs to one request");
+        let served = format!("http://127.0.0.1:{}/", answer_post("HTTP/1.1 200 OK\r\ncontent-length: 0\r\n\r\n"));
+        send_if(|| true, || marking.post(&served).send("x")).expect("the request was permitted");
+        let served = format!("http://127.0.0.1:{}/", answer_post("HTTP/1.1 200 OK\r\ncontent-length: 0\r\n\r\n"));
+        marking.post(&served).send("x").expect("the question belongs to one request");
     }
 
     #[test]
