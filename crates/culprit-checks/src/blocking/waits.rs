@@ -9,11 +9,12 @@ use culprit_model::{
     wait_resources::WaitResourceKind,
 };
 use culprit_protocol::{
-    ActivityBlockingStatus, ActivityWaitOwner, TransactionWaitOwner,
+    ActivityBlockingStatus, ActivityWaitOwner, TransactionWaitOwner, UnknownWaitOwner,
     activity::{ActivityFrameEntry, ActivityIndex, ActivityLock, ActivityPoint, ActivitySession, CountedWaiters},
     blocking::{BlockingClassifier, SeenQueue, WaitHead, WaitNode, WaitPlace, WaitPosition},
     capture_digest,
 };
+use serde::Serialize;
 use std::cmp::Reverse;
 use std::collections::{BTreeMap, BTreeSet};
 
@@ -170,7 +171,7 @@ fn groups<'a, S: ActivitySession, L: ActivityLock>(
     let mut nameless = Vec::new();
     let mut named: BTreeMap<usize, usize> = BTreeMap::new();
     let mut said: BTreeMap<usize, &DerivedUnseen> = BTreeMap::new();
-    let mut locks: BTreeMap<&NativeIdentity, usize> = BTreeMap::new();
+    let mut locks: BTreeMap<AwaitedLock<'_>, usize> = BTreeMap::new();
     for (key, &waiter) in index.by_key() {
         if key.request.is_none() || !index.has_session_generation_authority(&key.session) || !waits(waiter) {
             continue;
@@ -338,8 +339,31 @@ impl<'a, S: ActivitySession, L: ActivityLock> WaitGroup<'a, ActivityPoint<S, L>>
 
     /// What names the lock for which whoever waited longest waits. `None` if the read doesn't say.
     pub(super) fn lock(&self) -> Option<OriginalDigest> {
-        let lock = self.affected.iter().find_map(|row| locks_waited_for(row).next())?;
-        capture_digest(&("lock-waited-for-v1", lock)).ok().map(OriginalDigest::from)
+        self.affected.iter().find_map(|row| locks_waited_for(row).next())?.digest()
+    }
+
+    /// Whether nobody knows more about them than about a queue that an earlier read recognized by `lock`.
+    pub(super) fn may_still_wait_for(&self, lock: &OriginalDigest) -> bool {
+        self.heads().is_empty() && self.lock().is_none_or(|now| now == *lock)
+    }
+
+    /// Whether they wait in the same way as a queue that an earlier read recognized by `lock`, while the server said that it
+    /// didn't list such locks. This read can know more about them.
+    pub(super) fn waits_like(&self, lock: &OriginalDigest) -> bool {
+        let waits = self.affected.iter().filter(|row| waits_for_lock(row)).filter_map(|row| row.wait.as_ref());
+        let kinds: BTreeSet<_> = waits.filter_map(|wait| wait.native_type.as_deref()).collect();
+        kinds.into_iter().any(|kind| AwaitedLock::NotListed(kind).digest().as_ref() == Some(lock))
+    }
+
+    /// Whom the chains end with, as far as a later read can recognize them. The one with the most direct waiters comes
+    /// first, and of several the one whose transaction has been open longest: when the others end, it is most likely the one
+    /// that is left. The order says nothing about who is responsible. Sessions that wait for each other in a circle have none.
+    pub(super) fn heads(&self) -> Vec<&WaitHead> {
+        let open_for =
+            |node: &WaitNode<'_, ActivityPoint<S, L>>| node.rows.iter().filter_map(|row| row.transaction_age_ms).max();
+        let mut ends: Vec<_> = self.ends().filter(|node| node.identity.is_some()).collect();
+        ends.sort_by_key(|node| (Reverse(node.waiters), Reverse(open_for(node))));
+        ends.into_iter().filter_map(|node| node.identity.as_ref()).collect()
     }
 
     /// Whom they wait for. `None` if the read doesn't say, or if they wait for each other.
@@ -375,14 +399,6 @@ impl<'a, Row> WaitGroup<'a, Row> {
 
     fn ends(&self) -> impl Iterator<Item = &WaitNode<'a, Row>> {
         self.nodes.iter().filter(|node| node.position != WaitPosition::Waits)
-    }
-
-    /// Whom the chains end with, as far as a later read can recognize them. The one with the most direct waiters comes
-    /// first. Sessions that wait for each other in a circle have none.
-    pub(super) fn heads(&self) -> Vec<&WaitHead> {
-        let mut ends: Vec<_> = self.ends().filter(|node| node.identity.is_some()).collect();
-        ends.sort_by_key(|node| Reverse(node.waiters));
-        ends.into_iter().filter_map(|node| node.identity.as_ref()).collect()
     }
 
     /// The session at the end of which the server said only the number. The one with the most direct waiters counts.
@@ -457,10 +473,35 @@ pub(super) fn is_still(before: &WaitHead, now: &WaitHead) -> bool {
         && before.transaction.as_ref().zip(now.transaction.as_ref()).is_none_or(|(before, now)| before == now)
 }
 
-fn locks_waited_for<S, L>(row: &ActivityPoint<S, L>) -> impl Iterator<Item = &NativeIdentity> {
-    let resources = row.wait.iter().filter(|_| waits_for_lock(row)).flat_map(|wait| &wait.identified_resources);
-    let locks = resources.filter(|resource| resource.kind == WaitResourceKind::DataLock);
-    locks.map(|lock| &lock.native)
+/// What tells those who wait for the same lock from those who wait for another one.
+#[derive(Clone, Copy, Serialize, PartialEq, Eq, PartialOrd, Ord)]
+enum AwaitedLock<'r> {
+    Named(&'r NativeIdentity),
+    /// The server says that it doesn't list locks of this kind, so nobody can tell two of them apart. This is what it calls
+    /// such a wait.
+    NotListed(&'r str),
+}
+
+impl AwaitedLock<'_> {
+    /// What a later read compares.
+    fn digest(self) -> Option<OriginalDigest> {
+        capture_digest(&("lock-waited-for-v1", self)).ok().map(OriginalDigest::from)
+    }
+}
+
+fn locks_waited_for<S, L>(row: &ActivityPoint<S, L>) -> impl Iterator<Item = AwaitedLock<'_>> {
+    let wait = row.wait.as_ref().filter(|_| waits_for_lock(row));
+    let named = move || {
+        let resources = wait.into_iter().flat_map(|wait| &wait.identified_resources);
+        resources
+            .filter(|resource| resource.kind == WaitResourceKind::DataLock)
+            .map(|lock| AwaitedLock::Named(&lock.native))
+    };
+    let is_not_listed = |owner: &ActivityWaitOwner| {
+        matches!(owner, ActivityWaitOwner::Unknown { reason: UnknownWaitOwner::NotListed, .. })
+    };
+    let not_listed = wait.filter(|wait| named().next().is_none() && wait.owners.iter().any(is_not_listed));
+    named().chain(not_listed.and_then(|wait| wait.native_type.as_deref()).map(AwaitedLock::NotListed))
 }
 
 pub(crate) fn waited_ms<S, L>(row: &ActivityPoint<S, L>) -> Option<culprit_model::Counter> {

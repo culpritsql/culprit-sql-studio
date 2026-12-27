@@ -86,6 +86,21 @@ fn chains_with_different_heads_are_different_groups_and_a_shared_waiter_joins_th
     assert_eq!(group.heads(), [&head("52", None), &head("51", None)], "the one with more waiters comes first");
 }
 
+/// An `ALTER` waits until all of them have ended, and a transaction that somebody forgot is the last one.
+#[test]
+fn of_several_with_equally_many_waiters_the_oldest_transaction_comes_first() {
+    let open = |id: &str, age_ms: Option<u64>| {
+        let mut row = idle(id, &format!("90{id}"));
+        row.transaction_age_ms = age_ms.map(Counter::new);
+        row
+    };
+    let change = waiting("60", 1, vec![session("51"), session("52"), session("53")]);
+    let rows = [change, open("51", None), open("52", Some(2_000)), open("53", Some(600_000))];
+    let group = only(&rows);
+    let ids: Vec<_> = group.heads().into_iter().map(|head| head.owner.session().unwrap().id).collect();
+    assert_eq!(ids, ["53", "52", "51"]);
+}
+
 #[test]
 fn everybody_who_waits_for_one_lock_is_one_group_although_only_one_of_them_names_its_owner() {
     let waits_for = |id: &str, kind, native: &str, owners| {

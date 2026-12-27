@@ -102,12 +102,9 @@ pub enum UnknownWaitOwner {
     LongQueue,
     /// The same, and this login lacks the right to read what else says it.
     LongQueueAndNoRight,
-}
-impl UnknownWaitOwner {
-    /// Whether nobody asked for the holder because so many wait.
-    pub fn is_long_queue(self) -> bool {
-        matches!(self, Self::LongQueue | Self::LongQueueAndNoRight)
-    }
+    /// The server says that it doesn't list locks of this kind, or that this one isn't in its list. Whoever waits for one
+    /// looks the same, so all of them are in one case. A read that failed or was cut off doesn't say this.
+    NotListed,
 }
 
 #[derive(Serialize, Deserialize, TS, Clone, Debug, PartialEq, Eq, PartialOrd, Ord, Hash)]

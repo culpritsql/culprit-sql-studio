@@ -160,6 +160,44 @@ fn whoever_stands_in_line_is_not_responsible_if_nobody_saw_who_had_the_lock() {
     assert!(reasons.iter().any(|reason| reason.starts_with("No reading shows who had the lock.")), "{reasons:?}");
 }
 
+/// Whoever has had a transaction open for longest only comes first. That alone doesn't make it responsible.
+#[test]
+fn of_two_who_keep_a_change_waiting_both_are_named_however_old_their_transactions_are() {
+    let of_ages = |ages: [u64; 2]| {
+        let mut change = behind("52", session("50"), 9_000);
+        change.wait.as_mut().unwrap().owners.push(session("51"));
+        let mut rows = vec![change];
+        for (id, age_ms) in ["50", "51"].into_iter().zip(ages) {
+            let row = in_transaction(idle_session(id), &format!("90{id}"));
+            rows.push(Point { transaction_age_ms: Some(Counter::new(age_ms)), ..row });
+        }
+        let taken = read(&rows, true, &rows[0].key, None);
+        assert_eq!(roles(&taken, Role::HeadBlocker).len(), 2);
+        verdict(taken)
+    };
+    let (status, headline) = of_ages([600_000, 1_000]);
+    assert_eq!(status, Status::ActorOnly);
+    assert!(headline.contains("Session 50") && headline.contains("Session 51"), "{headline}");
+    assert_eq!(of_ages([1_000, 600_000]).0, status);
+}
+
+/// Nobody is named, and it doesn't sound as if all of them waited for one lock.
+#[test]
+fn a_server_that_does_not_list_such_locks_leaves_a_number_and_the_reason() {
+    let owner = || ActivityWaitOwner::Unknown { native_id: "waits".into(), reason: UnknownWaitOwner::NotListed };
+    let rows: Vec<_> = (60..64).map(|id| behind(&id.to_string(), owner(), 9_000)).collect();
+    let mut case = WholeCase::default();
+    case.merge(read(&rows, true, &rows[0].key, None)).unwrap();
+    let verdict = case.judge(ANYBODY).verdict;
+    assert_eq!(verdict.status, Status::Unestablished);
+    assert_eq!(
+        verdict.headline.unwrap().render(),
+        "4 sessions wait for locks that the server doesn't list, so it isn't known who has them. The longest had waited 9.0 s."
+    );
+    let reasons: Vec<_> = verdict.confidence.reasons.iter().map(ToString::to_string).collect();
+    assert!(reasons.iter().any(|reason| reason.ends_with("that can be for more than one table.")), "{reasons:?}");
+}
+
 #[test]
 fn a_running_head_shows_its_statement_as_what_it_ran_then_and_not_as_the_cause() {
     let rows = [behind("60", session("51"), 900), request("51")];

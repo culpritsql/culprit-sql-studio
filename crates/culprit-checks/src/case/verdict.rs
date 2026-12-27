@@ -115,8 +115,7 @@ fn reasons(case: &Case, status: Status, waits: &Waits, rule: Responsibility) -> 
             vec![message!("view.case.who.unnamed_prepared")]
         }
         (Status::Unestablished, Responsibility::OneOf { unknown, .. }) => {
-            let not_asked = not_asked_for_the_holder(&case.participants).map(words::long_queue);
-            vec![words::status(status), not_asked.unwrap_or_else(unknown)]
+            vec![words::status(status), why_nobody_is_named(&case.participants).map_or_else(unknown, |(_, why)| why)]
         }
         (Status::Unestablished, Responsibility::Nobody { reason }) => vec![reason()],
         // Its title names what has to change.
@@ -345,8 +344,10 @@ fn headline(judged: &Case, status: Status, waits: &Waits) -> Option<Message> {
         return case.last_ring().map(|(when, ring)| words::ring(&ring, when, names(&ring, exactly(ring.len()))));
     }
     let ends = judged.ends();
-    if ends.is_empty() && not_asked_for_the_holder(case).is_some() {
-        return long_queue(waits);
+    if ends.is_empty()
+        && let Some((reason, _)) = why_nobody_is_named(case)
+    {
+        return unnamed_queue(waits, reason);
     }
     let place = |role: Role| match role {
         Role::HeadBlocker => 3,
@@ -491,8 +492,8 @@ fn waited_for(who: Message, had_a_part: bool, waiting: Option<(u32, bool)>, long
     }
 }
 
-/// Why nobody asked who has the lock, if that is so because very many wait.
-fn not_asked_for_the_holder(case: &DerivedParticipants) -> Option<UnknownWaitOwner> {
+/// Why nobody can say who has the lock, if that is the same for everybody who waits for it.
+fn why_nobody_is_named(case: &DerivedParticipants) -> Option<(UnknownWaitOwner, Message)> {
     let of_waits = case.edges.iter().filter_map(|edge| match &edge.blocker {
         DerivedWaitBlocker::Unknown { reason, .. } => Some(*reason),
         DerivedWaitBlocker::Participant { .. } => None,
@@ -501,20 +502,21 @@ fn not_asked_for_the_holder(case: &DerivedParticipants) -> Option<UnknownWaitOwn
         Contended::Unnamed(reason) => Some(*reason),
         Contended::Resource(_) | Contended::Shortage(_) | Contended::Client(_) => None,
     });
-    of_waits.chain(of_counts).filter(|reason| reason.is_long_queue()).max()
+    let reason = of_waits.chain(of_counts).max()?;
+    Some((reason, words::unnamed_holder(reason)?))
 }
 
-/// How many wait, if nobody could be asked for whom.
-fn long_queue(waits: &Waits) -> Option<Message> {
-    let most = waits.moments.values().max_by_key(|moment| moment.requests)?;
-    Some(match waits.longest_ms {
-        Some(longest) => message!(
-            "view.case.headline.long_queue_for",
-            n = most.requests,
-            count = most.requests,
-            longest = MessageValue::Duration(longest.get() as f64)
-        ),
-        None => message!("view.case.headline.long_queue", n = most.requests, count = most.requests),
+/// How many wait, if nobody can say for whom. If the server doesn't list such locks, they can be several.
+fn unnamed_queue(waits: &Waits, reason: UnknownWaitOwner) -> Option<Message> {
+    let n = waits.moments.values().map(|moment| moment.requests).max()?;
+    let longest = waits.longest_ms.map(|longest| MessageValue::Duration(longest.get() as f64));
+    Some(match (reason, longest) {
+        (UnknownWaitOwner::NotListed, Some(longest)) => {
+            message!("view.case.headline.not_listed_for", n = n, count = n, longest = longest)
+        }
+        (UnknownWaitOwner::NotListed, None) => message!("view.case.headline.not_listed", n = n, count = n),
+        (_, Some(longest)) => message!("view.case.headline.long_queue_for", n = n, count = n, longest = longest),
+        (_, None) => message!("view.case.headline.long_queue", n = n, count = n),
     })
 }
 

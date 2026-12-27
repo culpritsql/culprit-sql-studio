@@ -708,13 +708,17 @@ fn being_changed(changed: Option<bool>) -> Option<Message> {
     (changed == Some(true)).then(|| message!("view.case.wait.being_changed"))
 }
 
-/// Why nobody asked who has the lock while so many waited.
-pub(super) fn long_queue(reason: UnknownWaitOwner) -> Message {
-    let not_asked = message!("view.case.who.long_queue");
-    if reason == UnknownWaitOwner::LongQueueAndNoRight {
-        return Message::paragraph(vec![not_asked, message!("view.case.who.long_queue_no_right")]);
+/// Why nobody can say who has the lock for which a whole queue waits. `None` if the reason is only about one wait.
+pub(super) fn unnamed_holder(reason: UnknownWaitOwner) -> Option<Message> {
+    let not_asked = || message!("view.case.who.long_queue");
+    match reason {
+        UnknownWaitOwner::LongQueue => Some(not_asked()),
+        UnknownWaitOwner::LongQueueAndNoRight => {
+            Some(Message::paragraph(vec![not_asked(), message!("view.case.who.long_queue_no_right")]))
+        }
+        UnknownWaitOwner::NotListed => Some(message!("view.case.who.not_listed")),
+        UnknownWaitOwner::LatchTransition | UnknownWaitOwner::UntrackedLatch | UnknownWaitOwner::Other => None,
     }
-    not_asked
 }
 
 /// How many waited for one thing at one moment.

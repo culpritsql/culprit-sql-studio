@@ -44,6 +44,17 @@ fn for_lock(id: &str, lock: &str) -> Point {
     row
 }
 
+/// The server says that it doesn't list the locks of which it calls the wait `kind`.
+fn not_listed(id: &str, kind: &str) -> Point {
+    let owner = ActivityWaitOwner::Unknown { native_id: kind.into(), reason: UnknownWaitOwner::NotListed };
+    in_state(waiter(id, Some(owner), 1_000), kind)
+}
+
+fn in_state(mut row: Point, kind: &str) -> Point {
+    row.wait.as_mut().unwrap().native_type = Some(kind.into());
+    row
+}
+
 /// What stays of a case between two reads.
 #[derive(Clone, Debug, PartialEq)]
 struct Case {
@@ -281,6 +292,54 @@ fn whoever_waits_for_the_same_lock_is_one_case_although_nobody_knows_who_has_it(
     assert_eq!(next.iter().map(|case| (case.id, case.joined.len())).collect::<Vec<_>>(), [(1, 0), (2, 0)]);
 }
 
+const TABLE: &str = "waits for a table";
+
+#[test]
+fn whoever_waits_for_a_lock_of_a_kind_that_the_server_does_not_list_is_in_one_case_for_that_kind() {
+    let waits = |from: u32, kind| (from..from + 40).map(move |id| not_listed(&id.to_string(), kind));
+    let first = read(&waits(100, TABLE).chain(waits(200, "waits for a backup")).collect::<Vec<_>>(), &[]);
+    let told: Vec<_> = first.iter().map(|case| (case.id, case.head.is_some())).collect();
+    assert_eq!(told, [(1, false), (2, false)]);
+    // Nobody who waited then waits now.
+    let next = read(&waits(300, TABLE).collect::<Vec<_>>(), &first);
+    assert_eq!((only(&next).id, only(&next).joined.len()), (1, 0));
+    let nobody = index::<std::convert::Infallible>(&[]);
+    assert!(Waits::for_locks(&nobody, true).exclude(&open(only(&next))));
+
+    // The table is known, so two of them are two cases, although nobody knows who has either.
+    let mut known = [not_listed("60", TABLE), not_listed("61", TABLE)];
+    for (row, table) in known.iter_mut().zip(["shop.items", "shop.orders"]) {
+        row.wait.as_mut().unwrap().identified_resources =
+            vec![ObservedWaitResource { kind: WaitResourceKind::DataLock, native: NativeIdentity::new(table) }];
+    }
+    assert_eq!(read(&known, &[]).len(), 2);
+}
+
+/// Somebody turns the list on while they wait. It has only the locks that were asked for since then.
+#[test]
+fn a_case_goes_on_when_the_server_begins_to_list_the_locks_and_opens_no_second_one() {
+    let unlisted: Vec<_> = (100..140).map(|id| not_listed(&id.to_string(), TABLE)).collect();
+    let first = read(&unlisted, &[]);
+    let listed = |from: u32| (from..from + 3).map(|id| in_state(for_lock(&id.to_string(), "shop.items"), TABLE));
+    let both = read(&unlisted[10..].iter().cloned().chain(listed(200)).collect::<Vec<_>>(), &first);
+    assert_eq!((only(&both).id, only(&both).queue.as_ref()), (1, first[0].queue.as_ref()), "most of them are unlisted");
+
+    let only_listed = read(&listed(300).collect::<Vec<_>>(), &both);
+    assert_eq!(only(&only_listed).id, 1);
+    assert_ne!(only(&only_listed).queue, first[0].queue, "now it's known by its table");
+    let other = in_state(for_lock("400", "shop.orders"), TABLE);
+    assert_eq!(read(&listed(300).chain([other]).collect::<Vec<_>>(), &only_listed).len(), 2);
+
+    let behind = (300..340).map(|id| in_state(behind(&id.to_string(), "51"), TABLE)).chain([idle("51", "9001")]);
+    let named = read(&behind.clone().collect::<Vec<_>>(), &first);
+    assert_eq!(only(&named).id, 1);
+    assert_eq!(only(&named).queue.as_ref().unwrap().head.as_ref().unwrap().owner, session("51"));
+    // Whoever asked before the list began can't wait for a lock that somebody has taken since then.
+    let apart = read(&behind.chain(unlisted[..1].iter().cloned()).collect::<Vec<_>>(), &first);
+    let told: Vec<_> = apart.iter().map(|case| (case.id, case.head.as_ref().map(|head| &head.owner))).collect();
+    assert_eq!(told, [(1, None), (2, Some(&session("51")))]);
+}
+
 #[test]
 fn cases_that_turn_out_to_have_one_head_become_one_and_the_oldest_goes_on() {
     let first = read(&[waiter("60", None, 1), waiter("61", None, 2), waiter("62", None, 3)], &[]);
@@ -370,6 +429,9 @@ fn whoever_only_waited_is_covered_and_whoever_ran_for_long_is_not() {
     let mut build = waiter("65", Some(session("51")), 1_000);
     build.elapsed_ms = Some(Counter::new(400_000));
     build.statement_maintenance = Some(StatementMaintenance::Maintenance { kind: MaintenanceKind::IndexCreate });
+    let mut since_when = own.clone();
+    since_when.key.session.id = "66".into();
+    since_when.wait.as_mut().unwrap().elapsed_ms = None;
     let rows = [
         waiter("60", Some(session("51")), 400_000),
         own,
@@ -379,6 +441,7 @@ fn whoever_only_waited_is_covered_and_whoever_ran_for_long_is_not() {
         idle("51", "9001"),
         idle("55", "9004"),
         build,
+        since_when,
     ];
     let index = index(&rows);
     let waits = Waits::for_locks(&index, true);
@@ -391,6 +454,7 @@ fn whoever_only_waited_is_covered_and_whoever_ran_for_long_is_not() {
     assert!(covered(LongRunning, 0) && !covered(LongRunning, 1) && !covered(LongRunning, 3));
     assert!(!covered(LongRunning, 2), "nobody measured how long it ran");
     assert!(covered(LongRunning, 7), "an index build takes as long as it takes");
+    assert!(covered(LongRunning, 8), "all of it can have been this wait, which has a case already");
     assert!(covered(IdleBlocker, 5));
     assert!(!covered(IdleBlocker, 6), "only sessions of another database wait for it");
 }

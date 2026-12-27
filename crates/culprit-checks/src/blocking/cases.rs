@@ -1,6 +1,6 @@
 //! One case for everybody who waits behind the same session, whoever of them a read sees.
 use super::waits::{Counts, WaitEdge, WaitGroup, Waits, is_still, waited_ms, waits_for_lock};
-use culprit_model::{ActivityKey, UtcInstant};
+use culprit_model::{ActivityKey, OriginalDigest, UtcInstant};
 use culprit_protocol::{
     ActivityCondition, ActivityWaitOwner,
     activity::{ActivityLock, ActivityPoint, ActivitySession, CountedWaiters},
@@ -83,7 +83,7 @@ impl<'a, S: ActivitySession, L: ActivityLock> Waits<'a, ActivityPoint<S, L>> {
             (None, None) => {
                 let lock = case.queue.and_then(|queue| queue.lock_digest.as_ref());
                 let may_go_on = |group: &WaitGroup<'_, ActivityPoint<S, L>>| {
-                    lock.is_none() || group.heads().is_empty() && group.lock().is_none_or(|now| Some(&now) == lock)
+                    lock.is_none_or(|lock| group.may_still_wait_for(lock) || group.waits_like(lock))
                 };
                 // The others can wait on a node that this read doesn't have.
                 let sees_every_node = !matches!(self.counts, Counts::NobodyWaitsFor(_));
@@ -149,8 +149,14 @@ impl<'a, S: ActivitySession, L: ActivityLock> Waits<'a, ActivityPoint<S, L>> {
         let mut missing = Vec::new();
         // Whoever waits for something unknown can belong to a case whose queue this read doesn't recognize any more.
         let mut may_be_theirs = false;
+        // The locks of the cases about which this read found out nothing new.
+        let mut still_unknown = Vec::new();
         for case in open {
             let shown = self.shown(&case, &places);
+            let lock = case.queue.and_then(|queue| queue.lock_digest.as_ref());
+            let knows_no_more =
+                |lock: &&OriginalDigest| shown.is_none_or(|(at, _)| self.groups[at].may_still_wait_for(lock));
+            still_unknown.extend(lock.filter(knows_no_more));
             may_be_theirs |= !case.is_about_one_waiter()
                 && match shown {
                     Some((at, _)) => self.groups[at].is_about_one_waiter(),
@@ -189,6 +195,10 @@ impl<'a, S: ActivitySession, L: ActivityLock> Waits<'a, ActivityPoint<S, L>> {
                 continue;
             }
             let head = group.known_head();
+            // The server lists some of these locks by now, and they can be the ones that others have waited for since before.
+            if head.is_none() && still_unknown.iter().any(|lock| group.waits_like(lock)) {
+                continue;
+            }
             let queue = if head.is_none() { group.recognized_by(None) } else { None };
             let (waiting, counted) = (group.affected.clone(), group.counted());
             cases.push(WaitCase { continues: None, head, shown_by, waiting, counted, queue, joined: Vec::new() });
@@ -247,19 +257,27 @@ impl<'a, S: ActivitySession, L: ActivityLock> Waits<'a, ActivityPoint<S, L>> {
     }
 
     /// The group without a known head in which the request that showed the case last still waits, or which waits for the
-    /// same lock.
+    /// same lock. If the server didn't list that lock then, it's the group that it can be now.
     fn unnamed<Id>(
         &self,
         case: &OpenCase<'_, Id>,
         places: &Places<'_, 'a, ActivityPoint<S, L>>,
     ) -> Option<(usize, &'a ActivityPoint<S, L>)> {
         let last = case.last_shown_by.and_then(|key| places.waiters.get(key)).copied();
-        let same_lock = || {
-            let lock = case.queue?.lock_digest.as_ref()?;
+        let lock = case.queue.and_then(|queue| queue.lock_digest.as_ref());
+        let same_lock = |lock: &OriginalDigest| {
             let at = self.groups.iter().position(|group| group.lock().as_ref() == Some(lock))?;
             Some((at, self.groups[at].shown_by()?))
         };
-        last.or_else(same_lock).filter(|(at, _)| self.groups[*at].heads().is_empty())
+        // The server lists such locks by now. Most of those who waited are in the biggest group, and it can have a head.
+        let listed_since = |lock: &OriginalDigest| {
+            let groups = self.groups.iter().enumerate().filter(|(_, group)| group.waits_like(lock));
+            let rank = |group: &WaitGroup<'_, _>| (group.waiters(), !group.heads().is_empty());
+            let (at, group) = groups.max_by_key(|(at, group)| (rank(group), Reverse(*at)))?;
+            Some((at, group.shown_by()?))
+        };
+        let unnamed = last.or_else(|| same_lock(lock?)).filter(|(at, _)| self.groups[*at].heads().is_empty());
+        unnamed.or_else(|| listed_since(lock?))
     }
 
     fn goes_on<Id>(
@@ -288,11 +306,18 @@ impl<'a, S: ActivitySession, L: ActivityLock> Waits<'a, ActivityPoint<S, L>> {
                 let mut heads = self.groups.iter().flat_map(WaitGroup::heads);
                 heads.any(|head| head.owner.session().as_ref() == Some(&row.key.session))
             }
-            // It ran for long only because it waited.
+            // It ran for long only because it waited. If nobody knows how long it waited, a read after the wait says it.
             ActivityCondition::LongRunning => {
-                let waited = row.wait.as_ref().filter(|_| waits_for_lock(row)).and_then(|wait| wait.elapsed_ms);
-                let own = row.elapsed_ms.zip(waited).map(|(whole, waited)| whole.get().saturating_sub(waited.get()));
-                own.is_some_and(|own| running_limit_ms.is_none_or(|limit| own < u64::from(limit)))
+                let wait = row.wait.as_ref().filter(|_| waits_for_lock(row));
+                let is_in_a_group =
+                    || self.groups.iter().any(|group| group.affected.iter().any(|one| one.key == row.key));
+                wait.zip(row.elapsed_ms).is_some_and(|(wait, whole)| match wait.elapsed_ms {
+                    Some(waited) => {
+                        let own = whole.get().saturating_sub(waited.get());
+                        running_limit_ms.is_none_or(|limit| own < u64::from(limit))
+                    }
+                    None => is_in_a_group(),
+                })
             }
         }
     }

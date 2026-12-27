@@ -164,6 +164,45 @@ fn whoever_only_waited_opens_no_second_case_and_whoever_ran_for_long_does() {
     assert_eq!(open.unwrap().lifecycle, DiagnosticLifecycle::Active);
 }
 
+/// A change of a table can copy rows for an hour before it waits. The server doesn't say since when it waits.
+#[test]
+fn a_long_request_whose_wait_nobody_measured_has_a_case_for_its_wait_or_for_its_work_and_never_both() {
+    let row = |elapsed_ms, waits: bool| {
+        let mut row = waiter("60", Some(session("51")), 0);
+        row.elapsed_ms = Some(Counter::new(elapsed_ms));
+        if waits {
+            row.wait.as_mut().unwrap().elapsed_ms = None;
+        } else {
+            (row.waiting_on_lock, row.wait) = (None, None);
+        }
+        vec![row, idle("51", "9001")]
+    };
+    let before = observe(&frame(1, row(250_000, false), true), None);
+    let once = observe(&frame(2, row(310_000, true), true), Some(&before.checkpoint));
+    assert!(once.checkpoint.episodes.is_empty(), "all of it can have been this wait, and the wait can be short");
+    let after = |waits| observe(&frame(3, row(370_000, waits), true), Some(&once.checkpoint)).checkpoint.episodes;
+    assert!(matches!(only(&after(true)).signal, DiagnosticSignal::LockWait { .. }));
+    let long = only(&after(false)).signal.clone();
+    assert!(matches!(long, DiagnosticSignal::Activity { condition: ActivityCondition::LongRunning, .. }));
+}
+
+/// Somebody turns on the list of such locks while many wait for one. Whoever comes later is in the list.
+#[test]
+fn a_case_without_a_name_goes_on_when_the_server_begins_to_list_the_locks_and_names_the_holder() {
+    let unlisted = |id: u32| {
+        let owner = ActivityWaitOwner::Unknown { native_id: "a table".into(), reason: UnknownWaitOwner::NotListed };
+        waiter(&id.to_string(), Some(owner), 30_000)
+    };
+    let first = observe(&frame(1, (60..90).map(unlisted).collect(), true), None);
+    let opened = only(&first.checkpoint.episodes);
+    assert_eq!((head(opened), first.focuses.len()), (None, 1));
+    let rows = (100..130).map(|id| behind(&id.to_string(), "51")).chain([idle("51", "9001")]);
+    let next = observe(&frame(2, rows.collect(), true), Some(&first.checkpoint));
+    let case = only(&next.checkpoint.episodes);
+    assert_eq!((&case.id, case.lifecycle), (&opened.id, DiagnosticLifecycle::Active));
+    assert_eq!(case.queue.as_ref().unwrap().head.as_ref().unwrap().owner, session("51"));
+}
+
 #[test]
 fn sessions_that_one_blocks_without_a_lock_are_one_case_as_well() {
     let blocked = |id: &str, owner: &str, waited_ms: u64| {
