@@ -50,7 +50,6 @@ async fn fleet(analyses_of_each: u32) -> (Fixture, WarehouseWindowQuery) {
     let (fixture, mut request) = fixture().await;
     request.view = WarehouseWindowView::PublishedAnswers;
     let (found, observed) = (current_findings(&fixture).await, observed_source(&fixture).await);
-    publish_current_findings(&fixture, 200_000, PublishedCase::Genuine).await;
     let window = culprit_model::parse_utc_instant(&request.window.from).unwrap();
     for number in 0..DATABASES * analyses_of_each {
         let (database, analysis) = (number % DATABASES, i64::from(number / DATABASES));
@@ -67,6 +66,11 @@ async fn fleet(analyses_of_each: u32) -> (Fixture, WarehouseWindowQuery) {
         };
         publish_analysis(&fixture, observed, quiet(&found, &alias, looked_at), 100_001 + u64::from(number)).await;
     }
+    // A name resolves through the newest publication. Keep that proof identical in both archives.
+    // If all publications tie on time, the source and range IDs can choose a different manifest.
+    let latest = ["2020-01-01T12:00:02Z", "2020-01-01T12:00:03Z"];
+    let source = analysis_source(observed, &found);
+    fixture.append_collected(source, found.into_records().collect(), 200_000, latest).await;
     (fixture, request)
 }
 

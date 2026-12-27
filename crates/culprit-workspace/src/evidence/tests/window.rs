@@ -355,19 +355,23 @@ async fn observed_source(fixture: &Fixture) -> CollectionDescription {
     session.read(&fixture.request.range_id, &[EvidenceFamily::QueryRuntime]).await.unwrap().source().clone()
 }
 /// The analysis is about the database of `observed`.
+fn analysis_source(observed: CollectionDescription, diagnosis: &DerivedDiagnosis) -> CollectionDescription {
+    diagnosis.validate().unwrap();
+    CollectionDescription {
+        source: DERIVED_DIAGNOSIS_SOURCE.into(),
+        continuity: SourceContinuity::Unverified,
+        observation: SourceObservation::DerivedDiagnosis(Box::new(diagnosis.description.clone())),
+        ..observed
+    }
+}
+
 async fn publish_analysis(
     fixture: &Fixture,
     observed: CollectionDescription,
     diagnosis: DerivedDiagnosis,
     sequence: u64,
 ) -> CommittedRange {
-    diagnosis.validate().unwrap();
-    let source = CollectionDescription {
-        source: DERIVED_DIAGNOSIS_SOURCE.into(),
-        continuity: SourceContinuity::Unverified,
-        observation: SourceObservation::DerivedDiagnosis(Box::new(diagnosis.description.clone())),
-        ..observed
-    };
+    let source = analysis_source(observed, &diagnosis);
     fixture.append_capture(source, diagnosis.into_records().collect(), sequence).await
 }
 
