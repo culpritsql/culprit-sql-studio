@@ -187,13 +187,17 @@ fn the_history_of_an_incident_names_who_had_the_memory() {
     assert_eq!(words, ["Session 56 had 1.0 MB of query memory reserved."]);
 }
 
+/// The plan with what the server expected each step to cost.
+fn with_costs(plan: &str) -> String {
+    plan.replace(r#"NodeId="0""#, r#"NodeId="0" EstimatedTotalSubtreeCost="10""#)
+        .replace(r#"NodeId="1""#, r#"NodeId="1" EstimatedTotalSubtreeCost="8""#)
+}
+
 /// The case about a request that was gone, with this plan and the last run that the server counted.
 fn about_time(change: impl FnOnce(&mut MssqlStatementPlan)) -> IncidentExplanation {
     let mut found = plan(0, 0);
-    let DefinitionPayload::Available { text, .. } = &mut found.plan.payload else { panic!("the plan was read") };
-    *text = text
-        .replace(r#"NodeId="0""#, r#"NodeId="0" EstimatedTotalSubtreeCost="10""#)
-        .replace(r#"NodeId="1""#, r#"NodeId="1" EstimatedTotalSubtreeCost="8""#);
+    let DefinitionPayload::Available { text, .. } = &found.plan.payload else { panic!("the plan was read") };
+    found.plan.payload = DefinitionPayload::for_native_display(with_costs(text));
     change(&mut found);
     let (answer, rows) = answer_with(vec![over()], vec![found], SourceState::Collected);
     let rows: Vec<_> = rows.iter().map(|(receipt, plan)| (receipt, plan)).collect();
@@ -218,7 +222,7 @@ fn counted(began: &str) -> Option<FinishedRuns> {
     Some(FinishedRuns { runs, most_reserved_kibibytes: None, most_used_kibibytes: None, last: Some(last) })
 }
 
-const OVER: &str = "The request of session 42 had run for 12 s and was at this statement. When Culprit looked closer, the \
+const OVER: &str = "The request of session 42 had run for 12.0 s and was at this statement. When Culprit looked closer, the \
                     request was no longer there.";
 
 /// Nobody knows why it ended, so no word may say it.
@@ -248,7 +252,7 @@ fn a_request_that_is_over_shows_where_the_server_expected_the_work_and_never_say
 /// The decoder already hides the values of a plan. The words wouldn't show one either if it didn't.
 #[test]
 fn no_value_of_the_query_is_in_the_words_about_its_steps() {
-    let raw = PLAN.replace(r#"NodeId="1""#, r#"NodeId="1" EstimatedTotalSubtreeCost="8""#);
+    let raw = with_costs(PLAN);
     assert!(raw.contains("private-value"));
     let (words, _) = about_the_steps(&raw, &over().had).unwrap();
     let words = rendered(&words).join(" ");
@@ -258,8 +262,8 @@ fn no_value_of_the_query_is_in_the_words_about_its_steps() {
 #[test]
 fn the_numbers_of_a_run_are_shown_only_if_it_began_with_the_request() {
     let own = only_claim(&about_time(|plan| plan.finished_runs = counted("2020-01-01T10:00:00.0300000")));
-    let numbers = "A run with this plan began together with this request and ended by itself. Its numbers: 14 s in total, \
-                   13 s of CPU time, 900 pages read, 1 of them from disk and 1 row returned.";
+    let numbers = "A run with this plan began together with this request and ended by itself. Its numbers: 14.0 s in total, \
+                   13.0 s of CPU time, 900 pages read, 1 of them from disk and 1 row returned.";
     assert!(own.ends_with(numbers), "{own}");
 
     // Session 43 ran the same statement at the same time, and the server keeps the numbers of the run that began last.
