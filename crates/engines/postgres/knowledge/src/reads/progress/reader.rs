@@ -276,3 +276,6 @@ fn binding(
 pub(super) fn optional(error: &Error) -> bool {
     error.detail.is_none() && matches!(error.code, ErrorCode::PermissionDenied | ErrorCode::Unsupported)
 }
+
+#[cfg(test)]
+mod tests;
