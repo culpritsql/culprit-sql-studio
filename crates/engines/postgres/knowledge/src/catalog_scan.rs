@@ -608,6 +608,15 @@ mod index_tests {
 mod tests {
     use super::*;
 
+    #[test]
+    fn only_a_server_with_declarative_partitioning_can_name_a_tables_parent() {
+        for (version, supported) in [(90_600, false), (100_000, true)] {
+            let query = table_query(version, SizeRead::CatalogEstimate, None);
+            assert_eq!(query.contains("c.relispartition"), supported);
+            assert_eq!(query.contains("NULL::text AS partition_of"), !supported);
+        }
+    }
+
     /// An index of a partitioned table is created and dropped with other statements than any other.
     #[test]
     fn a_table_with_partitions_says_so() {

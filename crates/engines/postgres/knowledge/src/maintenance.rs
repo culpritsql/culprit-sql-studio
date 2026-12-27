@@ -564,6 +564,19 @@ mod tests {
     }
 
     #[test]
+    fn checkpoint_counts_follow_the_move_to_the_checkpointer_view_in_version_17() {
+        for (version, view, timed, requested) in [
+            (160_000, "pg_stat_bgwriter", "checkpoints_timed", "checkpoints_req"),
+            (170_000, "pg_stat_checkpointer", "num_timed", "num_requested"),
+        ] {
+            let query = checkpoints_sql(version);
+            assert!(query.contains(&format!("FROM pg_catalog.{view}")));
+            assert!(query.contains(&format!("{timed}::text AS timed")));
+            assert!(query.contains(&format!("{requested}::text AS requested")));
+        }
+    }
+
+    #[test]
     fn postgresql_18_gets_wal_flushes_and_bytes_from_io_without_old_wal_columns() {
         let legacy = file_io_sql(170_000);
         assert!(legacy.contains("op_bytes"));
