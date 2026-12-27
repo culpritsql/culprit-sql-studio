@@ -228,12 +228,14 @@ fn a_commit_report_keeps_the_native_row_that_explains_the_log() {
             panic!("{fact:?} explains the log")
         };
         assert_eq!(&kept, fact);
+        assert!(fact.log_file_reset().is_none(), "a row that explains log writes is not a file counter");
         assert!(fact.commit_words().is_some_and(|words| !words.summary.as_str().is_empty()), "{fact:?}");
     }
     assert!(matches!(io.commit_observation(original()), Some(CommitPipelineFact::FileIo { point, .. })
         if point.kind == FileKind::Log));
     assert_eq!(io.log_file_reset(), Some(&culprit_model::time::ResetMarker::Unknown));
     assert!(multixact().commit_observation(original()).is_none());
+    assert!(multixact().log_file_reset().is_none());
     let shows_maintenance = |fact: &EngineFact| ask!(maintenance, fact, |own| own.maintenance_point().is_some(), false);
     assert!(shows_maintenance(&postgres) && shows_maintenance(&yugabyte));
     assert!(!shows_maintenance(&multixact()));

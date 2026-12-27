@@ -9,6 +9,7 @@ use culprit_check_kit::{
 };
 use culprit_model::{Error, Result, locate_error, t, time::ResetMarker};
 use culprit_protocol::reports::commit_pipeline::CommitPipelineOriginal;
+use std::borrow::Cow;
 
 impl EngineFact {
     /// What the fact says about the health of its server, in the words of its engine. `None` if it's about something else.
@@ -16,30 +17,34 @@ impl EngineFact {
         ask!(health, self, |own| own.health_text(), None)
     }
 
-    /// The row of the report on commits that this fact is, if its engine puts it there.
-    pub(crate) fn commit_observation(&self, original: CommitPipelineOriginal) -> Option<CommitPipelineFact> {
+    /// Both report projections use the same answer. Only a file counter has a reset marker.
+    fn commit_row(&self) -> Option<CommitRow<'_, Self>> {
         ask!(
             commits,
             self,
             |own| Some(match own.commit_row()? {
-                CommitRow::FileIo(point) => CommitPipelineFact::FileIo { original, point: Box::new(point.clone()) },
-                CommitRow::Own(row) => CommitPipelineFact::Engine { original, fact: row.into_owned().into() },
+                CommitRow::FileIo(file) => CommitRow::FileIo(file),
+                CommitRow::Own(Cow::Borrowed(row)) if std::ptr::eq(row, own) => CommitRow::Own(Cow::Borrowed(self)),
+                CommitRow::Own(row) => CommitRow::Own(Cow::Owned(row.into_owned().into())),
             }),
             None
         )
     }
 
+    /// The row of the report on commits that this fact is, if its engine puts it there.
+    pub(crate) fn commit_observation(&self, original: CommitPipelineOriginal) -> Option<CommitPipelineFact> {
+        Some(match self.commit_row()? {
+            CommitRow::FileIo(point) => CommitPipelineFact::FileIo { original, point: Box::new(point.clone()) },
+            CommitRow::Own(row) => CommitPipelineFact::Engine { original, fact: row.into_owned() },
+        })
+    }
+
     /// Since when the server counts the reads and writes of a file with the log in it.
     pub(crate) fn log_file_reset(&self) -> Option<&ResetMarker> {
-        ask!(
-            commits,
-            self,
-            |own| match own.commit_row()? {
-                CommitRow::FileIo(file) => Some(&file.reset),
-                CommitRow::Own(_) => None,
-            },
-            None
-        )
+        match self.commit_row()? {
+            CommitRow::FileIo(file) => Some(&file.reset),
+            CommitRow::Own(_) => None,
+        }
     }
 
     /// What a row of that report says that only its engine can explain.
