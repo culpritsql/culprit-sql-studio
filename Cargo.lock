@@ -1134,6 +1134,7 @@ dependencies = [
  "clap",
  "culprit-admission",
  "culprit-auth",
+ "culprit-check-kit",
  "culprit-checks",
  "culprit-core",
  "culprit-evidence",

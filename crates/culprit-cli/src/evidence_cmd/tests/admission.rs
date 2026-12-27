@@ -2,6 +2,7 @@ use super::*;
 use crate::test_support::disclosure_probe;
 use culprit_admission::recovery_config::{RecoveryConfig, RecoveryOptions};
 use culprit_auth::CredentialProfile;
+use culprit_check_kit::presentation::retained_failures::retained_failures;
 use culprit_model::{
     advice_sql::for_any_reader,
     coverage::StateSourceCoverage,
@@ -789,7 +790,7 @@ async fn command_admits_failures_compilation_and_maintenance_before_presentation
                 let report = culprit_workspace::collected_resources::native_failures(&original).unwrap();
                 saved
                     .for_source(full.roster(), original.source())
-                    .emit(&report, || native::retained(&report.report))
+                    .emit(&report, || retained_failures(&report.report))
                     .unwrap();
             } else {
                 let report = culprit_workspace::collected_resources::compilation_in(

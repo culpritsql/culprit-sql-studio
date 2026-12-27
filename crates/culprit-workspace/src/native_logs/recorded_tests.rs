@@ -82,7 +82,7 @@ fn answers(input: &[u8], format: NativeLogFormat, limits: NativeLogLimits) -> Va
     let analysis = analyze_bytes_with(input, format, limits, &guard.handle()).unwrap();
     let complete = analysis.is_read_complete();
     let analysis = without_clocks(&analysis);
-    let text = crate::presentation::native::retained(&analysis.report);
+    let text = culprit_check_kit::presentation::retained_failures::retained_failures(&analysis.report);
     let roster = culprit_portable_roster::builtin_roster();
     let shared = prepare_presentation(analysis.clone(), &roster, AdviceDisclosure::Redacted).unwrap();
     json!({"complete": complete, "read": analysis, "shared": shared.0, "text": text})

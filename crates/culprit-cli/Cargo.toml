@@ -47,6 +47,7 @@ zeroize.workspace = true
 serde_json.workspace = true
 
 [dev-dependencies]
+culprit-check-kit.workspace = true
 culprit-process = { workspace = true, features = ["test-support"] }
 culprit-mssql.workspace = true
 culprit-mssql-portable = { path = "../engines/mssql/portable", default-features = false }
