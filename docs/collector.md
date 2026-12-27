@@ -1782,9 +1782,9 @@ share it wait.
   The first two reads after flushing the caches can load plans and system pages. The receipt records those separately
   from repeated reads. Admission uses the higher observed cost for both physical reads and log writes. In a
   forced cold replay, the participant SQL lookup needed up to 553 pages, the worker investigation up to 704
-  and the full lock investigation up to 766. These numbers include the source and load checks. These
-  measurements cannot stop a running query. The collector defers all three when storage reads are
-  under pressure. These tests do not cover elastic pools.
+  and the full lock investigation up to 766. Each count includes the source and load checks.
+  The collector uses those measurements before starting a read. It defers all three under storage pressure.
+  Once a query starts, it can read more pages than the test recorded. These tests do not cover elastic pools.
 - A read that goes out in spite of a shortage doesn't end the wait of the others.
 - One investigation goes out during the wait for a busy CPU: what the running requests have done so far. It reads
   counters that the server keeps in memory, and somebody has to say what keeps the CPU busy. On a test server that was 54
