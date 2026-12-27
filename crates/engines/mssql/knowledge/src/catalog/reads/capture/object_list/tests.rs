@@ -1,6 +1,7 @@
 use super::super::fixture::known_objects;
 use super::*;
 use crate::row::{Val, replace};
+use std::collections::BTreeSet;
 
 const LISTS: [CatalogRead; 9] = [
     CatalogRead::Tables,
@@ -81,6 +82,22 @@ fn every_list_finds_the_object_of_its_rows_and_a_few_objects_need_two_statements
         assert_eq!((list.complete(QUICK), list.part()), (None, None), "{read:?}");
     }
     assert!(ObjectList::new(CatalogRead::IndexOperations, &CollectionBudget::default()).is_none());
+}
+
+/// Every scripted server answers with these rows, whatever the statement asks for. A column that no statement names would
+/// be missing only on a real server.
+#[test]
+fn a_scripted_row_has_only_columns_that_its_statement_names() {
+    for read in LISTS {
+        let row = a_row(read);
+        let object = known_objects(read, [&row]).unwrap().remove(0);
+        let statements = crate::safety::streams::catalog(read, &CollectionBudget::upper_limits());
+        for (row, sql) in [object, row].iter().zip(&statements) {
+            let named: BTreeSet<_> = sql.split(|c: char| !c.is_ascii_alphanumeric() && c != '_').collect();
+            let unknown: Vec<_> = row.columns().map(|(name, _)| name).filter(|name| !named.contains(name)).collect();
+            assert!(unknown.is_empty(), "{read:?}: {unknown:?}");
+        }
+    }
 }
 
 #[test]
