@@ -37,12 +37,28 @@ pub(crate) fn accepts<N: RequestSession, L: ActivityLock>(
     accepts_focus(focus) && focus.accepts_chain(chain)
 }
 
+/// The host checks the chain selection. Here every identity, including unnamed and skipped work,
+/// must be exactly what the original poll recorded.
+pub(crate) fn poll_named<N: RequestSession, L: ActivityLock, Source: culprit_protocol::activity::ActivityFocusSource>(
+    chain: &AskedChain,
+    poll: &ActivityFrameEvidence<'_, RequestPoint<N, L>, Source>,
+) -> bool
+where
+    RequestPoint<N, L>: Clone + PartialEq,
+{
+    chain
+        .members
+        .iter()
+        .all(|member| poll.established_row(&member.key).is_some_and(|(row, _)| ChainMember::of(row) == *member))
+}
+
 /// The read has no activity rows of its own. Its answers belong to the requests of the earlier poll.
 #[derive(Serialize, Deserialize, TS, Clone, Debug, PartialEq, Eq, culprit_model::EngineOwners)]
 #[serde(deny_unknown_fields)]
 #[engine_owners(api = culprit_model, id = culprit_model::EngineId, fixed = crate::ID)]
 pub struct BlockingStatements<Row> {
     pub focus: ActivityRequestFocus<Row>,
+    pub asked: AskedChain,
     pub observed_from: String,
     pub observed_until: String,
     pub statements: ChainAnswers,
@@ -61,18 +77,20 @@ impl<N: RequestSession, L: ActivityLock> BlockingStatements<RequestPoint<N, L>> 
         let statements = focus.take_answers(chain, texts.answers, texts.missing);
         let result = Self {
             focus,
+            asked: chain.clone(),
             observed_from: context.observed_from.clone(),
             observed_until: context.observed_until.clone(),
             statements,
         };
-        if !result.is_valid() || !result.focus.is_answered_by(chain, &result.statements) {
+        if !result.is_valid() {
             return Err(CollectionStop::InvalidPage.error());
         }
         Ok(result)
     }
 
-    fn is_valid(&self) -> bool {
-        accepts_focus(&self.focus)
+    pub(crate) fn is_valid(&self) -> bool {
+        accepts(&self.focus, &self.asked)
+            && self.focus.is_answered_by(&self.asked, &self.statements)
             && ObservationBounds::new(&self.focus.original_observed_at, &self.observed_from).is_some()
             && ObservationBounds::new(&self.observed_from, &self.observed_until).is_some()
             && self.statements.is_valid()
@@ -93,18 +111,7 @@ impl<N: RequestSession, L: ActivityLock> BlockingStatements<RequestPoint<N, L>> 
     where
         RequestPoint<N, L>: Clone + PartialEq,
     {
-        if !self.focus.matches_frame(poll) {
-            return false;
-        }
-        let mut asked = AskedChain::none();
-        asked.left_out = self.statements.left_out;
-        for answer in &self.statements.answers {
-            if answer.key != self.focus.original.key {
-                let Some((row, _)) = poll.established_row(&answer.key) else { return false };
-                asked.members.push(ChainMember::of(row));
-            }
-        }
-        self.focus.accepts_chain(&asked) && self.focus.is_answered_by(&asked, &self.statements)
+        self.is_valid() && self.focus.matches_frame(poll) && poll_named(&self.asked, poll)
     }
 
     pub fn coverage(&self) -> StateSourceCoverage {

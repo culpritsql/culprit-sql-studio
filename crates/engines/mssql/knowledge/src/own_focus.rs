@@ -158,7 +158,7 @@ where
             let observed = frame
                 .established_row(&seen.key)
                 .is_some_and(|(_, parent)| focus.matches_original_capture(parent, frame.context()));
-            if !observed || !incident.has_seen(&focus) || !crate::activity::blocking::accepts_focus(&focus) {
+            if !observed || !incident.is_about(&focus) || !crate::activity::blocking::accepts_focus(&focus) {
                 return Ok(FocusPlan::Unavailable(DiagnosticAnalysisIssue::EvidenceUnavailable));
             }
             return Ok(FocusPlan::Ready(Box::new(Self::BlockingStatements {
@@ -197,7 +197,7 @@ where
             Self::PageWaitWriters { focus } => asks_about_writers(incident, focus),
             Self::PageTaskHolders { focus } => asks_about_holders(incident, focus),
             Self::BlockingStatements { focus, chain } => {
-                incident.is_lock_wait() && incident.has_seen(focus) && crate::activity::blocking::accepts(focus, chain)
+                incident.is_lock_wait() && incident.is_about(focus) && crate::activity::blocking::accepts(focus, chain)
             }
             Self::RequestMemory { focus, .. } => asks_about_memory(incident, focus),
             Self::CompilationAdmission { focus, .. } => asks_about_compiling(incident, focus),
@@ -294,7 +294,7 @@ where
     fn of_answer(scope: &MssqlFact<RequestPoint<N, L>, Source, Row>) -> Option<Self> {
         Some(match scope {
             MssqlFact::BlockingStatementsScope { result } => {
-                Self::BlockingStatements { focus: Box::new(result.focus.clone()), chain: AskedChain::none() }
+                Self::BlockingStatements { focus: Box::new(result.focus.clone()), chain: result.asked.clone() }
             }
             MssqlFact::FocusedRequestMemoryScope { result } => {
                 Self::RequestMemory { focus: Box::new(result.focus.clone()), others: None }

@@ -199,10 +199,7 @@ where
         match self.basis() {
             Some(basis) if self.is_valid() => {
                 if let Self::BlockingStatements { chain, .. } = self
-                    && !chain.members.iter().all(|member| {
-                        poll.established_row(&member.key)
-                            .is_some_and(|(row, _)| culprit_protocol::activity::ChainMember::of(row) == *member)
-                    })
+                    && !crate::activity::blocking::statements::poll_named(chain, poll)
                 {
                     return Ok(false);
                 }

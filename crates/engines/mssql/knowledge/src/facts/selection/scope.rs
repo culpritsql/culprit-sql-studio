@@ -86,8 +86,8 @@ impl<N: RequestSession, L: ActivityLock, Source, Row> MssqlFact<RequestPoint<N, 
                 partition.is_none()
                     && *subject == CollectionSubject::Database
                     && &result.focus == original.as_ref()
-                    && crate::activity::blocking::accepts(original, others)
-                    && original.is_answered_by(others, &result.statements)
+                    && &result.asked == others
+                    && result.is_valid()
                     && original.matches_target_partition(source)
             }
             (

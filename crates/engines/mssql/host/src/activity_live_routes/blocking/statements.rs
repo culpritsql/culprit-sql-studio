@@ -5,6 +5,10 @@ use culprit_mssql::activity::blocking::statements::{BlockingStatements, SOURCE};
 
 async fn request() -> CollectionRequest {
     let (focus, chain) = chain_of(vec![waiter(), owner()]).await;
+    for_participants(focus, chain)
+}
+
+fn for_participants(focus: ActivityRequestFocus, chain: AskedChain) -> CollectionRequest {
     let question = DiagnosticFocus::own(MssqlDiagnosticFocus::BlockingStatements { focus: Box::new(focus), chain });
     CollectionRequest {
         subject: CollectionSubject::Database,
@@ -57,7 +61,7 @@ async fn one_client_lookup_names_the_waiter_without_claiming_a_new_observation_o
 #[tokio::test]
 async fn refusal_is_recorded_against_the_statements_and_never_opens_a_catalog_fallback() {
     let request = request().await;
-    for (error, missing) in lost_answers().into_iter().take(2) {
+    for (error, missing) in lost_answers() {
         let (mut source, trace) = open_source(replies(Err(error)), &request, Some(1));
         let description = source.describe().await.unwrap();
         description.matches_request(&request).unwrap();
@@ -70,6 +74,28 @@ async fn refusal_is_recorded_against_the_statements_and_never_opens_a_catalog_fa
         assert_eq!(trace.calls().iter().filter(|call| call.sql.contains("dm_exec_sql_text(")).count(), 1);
         assert_eq!(trace.close_count(), 1);
     }
+}
+
+#[tokio::test]
+async fn even_a_refusal_answers_only_the_original_chain() {
+    let (focus, chain) = chain_of(vec![waiter(), owner()]).await;
+    let request = for_participants(focus.clone(), chain.clone());
+    let refused = scripted::refusal(ErrorCode::PermissionDenied, 300);
+    let (mut source, _) = open_source(replies(Err(refused)), &request, Some(1));
+    let description = source.describe().await.unwrap();
+    description.matches_request(&request).unwrap();
+    let result = answer(&description);
+    assert_eq!(result.asked, chain);
+    assert!(result.statements.has_gaps());
+    let mut omitted = chain.clone();
+    assert!(omitted.members.pop().is_some());
+    assert!(description.matches_request(&for_participants(focus.clone(), omitted)).is_err());
+    let mut invented = chain;
+    invented.left_out += 1;
+    assert!(description.matches_request(&for_participants(focus, invented)).is_err());
+    assert!(drain(&mut *source, TelemetryStream::OperationalSamples).await.is_empty());
+    assert_eq!(source.finish().await.unwrap(), SourceCompletion::Verified);
+    assert_eq!(source.close().await, SourceShutdown::Quiescent);
 }
 
 #[tokio::test]
