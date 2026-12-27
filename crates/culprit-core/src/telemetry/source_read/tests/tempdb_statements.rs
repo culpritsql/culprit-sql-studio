@@ -20,8 +20,9 @@ fn read(task: &TaskSpaceObservation) -> (CollectionDescription, DiagnosticEviden
     let context = read_context();
     let snapshot = StateSnapshotDescription {
         dataset: SnapshotDataset::Native(NativeDataset::Mssql(MssqlDataset::TaskSpace)),
-        observed_from: context.observed_from.clone(),
-        observed_until: context.observed_until.clone(),
+        // The task and both looks at its request belong to this read.
+        observed_from: "2020-01-01T12:00:02Z".into(),
+        observed_until: "2020-01-01T12:00:03Z".into(),
         records: 1,
         sources: vec![StateSourceCoverage::observed(task.source.clone(), 1, true)],
     };

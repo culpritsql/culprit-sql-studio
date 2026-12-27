@@ -230,7 +230,7 @@ async fn a_window_names_the_read_that_it_cannot_explain() {
     let late = "2020-01-01T12:00:02Z";
     let clock = Some(OriginalRefusal::UnscopedSample);
     for (read, path, value, refused, whole) in [
-        (captures::storage as fn() -> Read, "/0/data/body/data/observed_at", late, clock, [1, 0, 0]),
+        (captures::storage as fn() -> Read, "/0/data/body/data/fact/data/observed_at", late, clock, [1, 0, 0]),
         (captures::memory_clerks, "/0/data/body/data/counters/1/native_object", "another-native-view", None, [0, 1, 0]),
         (captures::session_memory, "/0/data/body/data/fact/data/observed_at", late, clock, [0, 0, 1]),
     ] {

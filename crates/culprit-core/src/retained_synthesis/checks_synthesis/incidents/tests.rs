@@ -14,6 +14,8 @@ use culprit_evidence::{analytical::evidence::EvidenceFamily, original_projection
 use culprit_model::{
     Counter, NativeIdentity, NativePlanIdentity, NativeQueryIdentity, SourceContinuity, TelemetryInterval,
     error_detail::{DeliveryProblem, OutboxProblem},
+    i18n::MessageValue,
+    message,
     plan::{
         DefinitionPayload,
         PayloadUnavailable::{self, NotCollected, NotInTime},
@@ -26,7 +28,7 @@ use culprit_model::{
 };
 use culprit_protocol::{
     CollectionTarget, QueryHistoryDescription, QueryHistoryPopulationBinding, SourcePartition,
-    derived_diagnosis::{DerivedCase, DerivedClaim},
+    derived_diagnosis::{DerivedCase, DerivedClaim, explanation::IncidentExplanation},
     diagnostic_revision::RevisionEvidence,
     query_definitions::{NativeDefinitionIdentity, PlanDefinition, QueryDefinition, StatementReferencesExt},
 };
@@ -373,9 +375,10 @@ async fn the_same_query_id_with_another_compilation_never_supplies_the_statement
     assert!(shown(&[&first, &other], &episode).is_empty());
 }
 
-/// A request can go on to its next statement. What it runs later isn't what it ran when the incident began.
+/// A request can go on to its next statement. What it runs later isn't what it ran when the incident began. Only if nobody
+/// can use the poll that opened the incident does a later one tell of it, and then the answer says from when it is.
 #[tokio::test]
-async fn a_later_poll_of_the_same_request_never_supplies_the_statement() {
+async fn a_later_poll_of_the_same_request_supplies_the_statement_only_if_the_first_one_is_gone() {
     use culprit_protocol::{ActivityCondition, collector_fleet::ActivityPolicy};
     let poll = |sequence, at| async move {
         let (mut source, rows) = captures::blocking_context();
@@ -398,12 +401,19 @@ async fn a_later_poll_of_the_same_request_never_supplies_the_statement() {
     .unwrap();
     episode.latest = later.reference(0).unwrap();
     let roster = culprit_portable_roster::builtin_roster();
-    let taking_part = |local: &[&NativeProjection<'_>]| {
-        IncidentExplanations::new(local).for_episode_in(&episode, &roster).unwrap().explanation.participants
+    let told = |local: &[&NativeProjection<'_>]| {
+        IncidentExplanations::new(local).for_episode_in(&episode, &roster).unwrap().explanation
     };
-    let both = taking_part(&[&first, &later]);
-    assert!(!both.is_empty() && both.evidence().all(|receipt| receipt.capture == episode.first.capture));
-    assert!(taking_part(&[&later]).is_empty());
+    let late = |said: &IncidentExplanation| {
+        let late = message!("view.case.limit.begins_later", at = MessageValue::Timestamp(String::new()));
+        said.limitations.iter().any(|limitation| limitation.restates(&late))
+    };
+    let both = told(&[&first, &later]);
+    assert!(!both.participants.is_empty() && !late(&both));
+    assert!(both.participants.evidence().all(|receipt| receipt.capture == episode.first.capture));
+    let alone = told(&[&later]);
+    assert!(!alone.participants.is_empty() && late(&alone));
+    assert!(alone.participants.evidence().all(|receipt| receipt.capture == episode.latest.capture));
 }
 
 /// An analysis without room for all of its incidents saves the first ones.
