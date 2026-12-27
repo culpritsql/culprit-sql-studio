@@ -3,7 +3,16 @@
 use crate::{collector_diagnostics::WholePoll, own_rows::FactOwner};
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum QuestionRole {
+    /// A bounded attempt to preserve evidence before the main read. Once it
+    /// settles it cannot keep the incident's main question waiting for a retry.
+    Preliminary,
+    Primary,
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub struct RecipeRules {
+    pub role: QuestionRole,
     /// Whether a measured run of the question counts as its cost receipt.
     pub cost_receipt: bool,
     /// Whether the question can also run on the shared resource its participant belongs to.

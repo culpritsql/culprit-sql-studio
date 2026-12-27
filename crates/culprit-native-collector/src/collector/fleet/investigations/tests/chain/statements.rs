@@ -96,7 +96,7 @@ async fn the_statement_capture_is_durable_before_the_lock_question_gets_its_turn
     assert!(runtime.enroll().await);
     let context = runtime.take_focus().await;
     assert_eq!(context.recipe_id, runtime.fixture.backend.recipe.id);
-    assert!(!context.live.as_ref().unwrap().before_polls);
+    assert!(context.live.is_none(), "read the remaining context at normal priority");
 }
 
 #[tokio::test]

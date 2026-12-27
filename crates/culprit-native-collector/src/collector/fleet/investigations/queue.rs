@@ -690,10 +690,10 @@ enum Use {
     Impossible(DiagnosticAnalysisIssue),
 }
 
-/// The tasks that waited when the request was found are gone by a second try, and the general question of the same
-/// request can't start before this one is over.
+/// A settled attempt frees the slot for the main read. An uncertain cancellation
+/// still owns the slot and the source until the server confirms the stop.
 fn had_its_chance(intent: &DiagnosticInvestigationIntent, state: &FocusedRuntimeState) -> bool {
-    intent.focus.population_participant().is_some()
+    intent.focus.selector().is_preliminary()
         && state.status == FocusStatus::Pending
         && state.source_work == SourceWorkState::Quiescent
 }

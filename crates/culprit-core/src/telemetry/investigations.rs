@@ -117,6 +117,11 @@ impl RecipeSelector {
         }
     }
 
+    /// A preliminary lookup gets one attempt to save volatile evidence for the main question.
+    pub fn is_preliminary(&self) -> bool {
+        matches!(self, Self::Focused(kind) if kind.rules().role == culprit_protocol::own_recipes::QuestionRole::Preliminary)
+    }
+
     /// Whether the question is about everybody in the first poll, so it can be asked only once.
     pub fn requires_original_population(&self) -> bool {
         self.whole_poll() == Some(WholePoll::First)

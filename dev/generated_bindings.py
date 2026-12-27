@@ -280,7 +280,7 @@ PROTOCOL = frozenset(name + ".ts" for name in """
     CachedPlanReport CachedPlanEntry CachedPlanLimit CachedPlanLimitation CachedPlanPayload
     ProviderReadKind ProviderReaderDisposition ProviderFactoryOutcome ProviderFactorySpan
     ProviderReadFailure
-    ReadWorkMetrics ReadWorkSummary
+    ReadLoads ReadWorkMetrics ReadWorkSummary
     ProviderReaderSummary ProviderAcquisitionSummary
     CollectedQueryAnalysis CollectedQueryAnalysisResult
     DiagnosticScope DiagnosticPopulation

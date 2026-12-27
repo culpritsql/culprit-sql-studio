@@ -8,7 +8,7 @@ use super::{ReadWorkMetrics, RecipeCostScope};
 use crate::telemetry::valid_key;
 
 use culprit_protocol::collector_diagnostics::WholePoll;
-use culprit_protocol::own_recipes::RecipeRules;
+use culprit_protocol::own_recipes::{QuestionRole, RecipeRules};
 use culprit_protocol::{CollectionSubject, RecipePurpose};
 use culprit_protocol::{
     collection_selection::{RecordedExecutionRecipe, SelectionTarget},
@@ -31,10 +31,10 @@ culprit_knowledge_roster::engine_recipes! {
     #[engine_owners(owner = Self::owner)]
     pub enum FocusedRecipeKind { Blocking, MaintenanceProgress, CurrentRequestWork, RecordedExecution, }
     ruled by {
-        Blocking => RecipeRules { cost_receipt: true, shared_execution: false, whole_poll: Some(WholePoll::Latest) },
-        MaintenanceProgress => RecipeRules { cost_receipt: false, shared_execution: false, whole_poll: None },
-        CurrentRequestWork => RecipeRules { cost_receipt: true, shared_execution: false, whole_poll: None },
-        RecordedExecution => RecipeRules { cost_receipt: false, shared_execution: false, whole_poll: None },
+        Blocking => RecipeRules { role: QuestionRole::Primary, cost_receipt: true, shared_execution: false, whole_poll: Some(WholePoll::Latest) },
+        MaintenanceProgress => RecipeRules { role: QuestionRole::Primary, cost_receipt: false, shared_execution: false, whole_poll: None },
+        CurrentRequestWork => RecipeRules { role: QuestionRole::Primary, cost_receipt: true, shared_execution: false, whole_poll: None },
+        RecordedExecution => RecipeRules { role: QuestionRole::Primary, cost_receipt: false, shared_execution: false, whole_poll: None },
     }
 }
 

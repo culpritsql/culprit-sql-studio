@@ -7,7 +7,7 @@ use culprit_model::{
 pub use culprit_mssql_portable::capture::MssqlFocusedRecipeKind;
 use culprit_protocol::{
     collector_diagnostics::WholePoll,
-    own_recipes::{OwnRecipes, RecipeRules},
+    own_recipes::{OwnRecipes, QuestionRole, RecipeRules},
 };
 pub mod diagnostic;
 
@@ -51,57 +51,112 @@ pub const fn rules(kind: MssqlFocusedRecipeKind) -> FocusedRules {
     match kind {
         MssqlFocusedRecipeKind::PageWait => FocusedRules {
             dataset: MssqlDataset::PageWaitTargets,
-            recipe: RecipeRules { cost_receipt: true, shared_execution: true, whole_poll: Some(WholePoll::Latest) },
+            recipe: RecipeRules {
+                role: QuestionRole::Primary,
+                cost_receipt: true,
+                shared_execution: true,
+                whole_poll: Some(WholePoll::Latest),
+            },
             missing_right: None,
         },
         MssqlFocusedRecipeKind::PageWaitTasks => FocusedRules {
             dataset: MssqlDataset::PageWaitTargets,
-            recipe: RecipeRules { cost_receipt: true, shared_execution: false, whole_poll: Some(WholePoll::First) },
+            recipe: RecipeRules {
+                role: QuestionRole::Preliminary,
+                cost_receipt: true,
+                shared_execution: false,
+                whole_poll: Some(WholePoll::First),
+            },
             missing_right: Some(|| message!("view.page_tasks.missing_right")),
         },
         MssqlFocusedRecipeKind::PageWaitWriters => FocusedRules {
             dataset: MssqlDataset::PageWaitWriters,
-            recipe: RecipeRules { cost_receipt: true, shared_execution: false, whole_poll: None },
+            recipe: RecipeRules {
+                role: QuestionRole::Primary,
+                cost_receipt: true,
+                shared_execution: false,
+                whole_poll: None,
+            },
             missing_right: None,
         },
         MssqlFocusedRecipeKind::PageTaskHolders => FocusedRules {
             dataset: MssqlDataset::PageTaskHolders,
-            recipe: RecipeRules { cost_receipt: true, shared_execution: false, whole_poll: None },
+            recipe: RecipeRules {
+                role: QuestionRole::Primary,
+                cost_receipt: true,
+                shared_execution: false,
+                whole_poll: None,
+            },
             missing_right: Some(|| message!("view.page_holders.missing_right")),
         },
         MssqlFocusedRecipeKind::BlockingStatements => FocusedRules {
             dataset: MssqlDataset::BlockingStatements,
-            recipe: RecipeRules { cost_receipt: true, shared_execution: false, whole_poll: Some(WholePoll::Latest) },
+            recipe: RecipeRules {
+                role: QuestionRole::Preliminary,
+                cost_receipt: true,
+                shared_execution: false,
+                whole_poll: Some(WholePoll::Latest),
+            },
             missing_right: None,
         },
         MssqlFocusedRecipeKind::RequestMemory => FocusedRules {
             dataset: MssqlDataset::CurrentRequestMemory,
-            recipe: RecipeRules { cost_receipt: true, shared_execution: false, whole_poll: Some(WholePoll::Latest) },
+            recipe: RecipeRules {
+                role: QuestionRole::Primary,
+                cost_receipt: true,
+                shared_execution: false,
+                whole_poll: Some(WholePoll::Latest),
+            },
             missing_right: None,
         },
         MssqlFocusedRecipeKind::CompilationAdmission => FocusedRules {
             dataset: MssqlDataset::CompilerAdmission,
-            recipe: RecipeRules { cost_receipt: true, shared_execution: true, whole_poll: Some(WholePoll::Latest) },
+            recipe: RecipeRules {
+                role: QuestionRole::Primary,
+                cost_receipt: true,
+                shared_execution: true,
+                whole_poll: Some(WholePoll::Latest),
+            },
             missing_right: None,
         },
         MssqlFocusedRecipeKind::CacheEntryMemory => FocusedRules {
             dataset: MssqlDataset::CacheEntryMemory,
-            recipe: RecipeRules { cost_receipt: false, shared_execution: false, whole_poll: None },
+            recipe: RecipeRules {
+                role: QuestionRole::Primary,
+                cost_receipt: false,
+                shared_execution: false,
+                whole_poll: None,
+            },
             missing_right: Some(|| message!("view.cache_entry_memory.missing_right")),
         },
         MssqlFocusedRecipeKind::TableMemory => FocusedRules {
             dataset: MssqlDataset::TableMemory,
-            recipe: RecipeRules { cost_receipt: false, shared_execution: false, whole_poll: None },
+            recipe: RecipeRules {
+                role: QuestionRole::Primary,
+                cost_receipt: false,
+                shared_execution: false,
+                whole_poll: None,
+            },
             missing_right: None,
         },
         MssqlFocusedRecipeKind::ColumnstoreRowgroups => FocusedRules {
             dataset: MssqlDataset::ColumnstoreRowgroups,
-            recipe: RecipeRules { cost_receipt: false, shared_execution: false, whole_poll: None },
+            recipe: RecipeRules {
+                role: QuestionRole::Primary,
+                cost_receipt: false,
+                shared_execution: false,
+                whole_poll: None,
+            },
             missing_right: None,
         },
         MssqlFocusedRecipeKind::FullTextPopulations => FocusedRules {
             dataset: MssqlDataset::FullTextPopulations,
-            recipe: RecipeRules { cost_receipt: false, shared_execution: false, whole_poll: None },
+            recipe: RecipeRules {
+                role: QuestionRole::Primary,
+                cost_receipt: false,
+                shared_execution: false,
+                whole_poll: None,
+            },
             missing_right: None,
         },
     }

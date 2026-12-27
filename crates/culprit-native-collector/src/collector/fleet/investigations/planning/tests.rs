@@ -61,7 +61,7 @@ async fn a_native_lock_wait_without_duration_selects_its_question_but_unqualifie
     assert_eq!(
         roster(episode),
         [
-            EpisodeQuestion::Preliminary(RecipeSelector::Focused(FocusedRecipeKind::Mssql(statements))),
+            EpisodeQuestion::Primary(RecipeSelector::Focused(FocusedRecipeKind::Mssql(statements))),
             EpisodeQuestion::Primary(RecipeSelector::Focused(FocusedRecipeKind::Blocking)),
         ]
     );

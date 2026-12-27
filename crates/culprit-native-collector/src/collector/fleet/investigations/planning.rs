@@ -113,9 +113,6 @@ struct SelectedRoute {
 
 #[derive(Clone, Debug, PartialEq)]
 enum EpisodeQuestion<'a> {
-    /// The engine can preserve volatile evidence before the main read. Failure of this
-    /// stage must not settle or exclude the independent question about the lock.
-    Preliminary(RecipeSelector),
     Primary(RecipeSelector),
     Followup(&'a SourceReadStage),
 }
@@ -144,18 +141,16 @@ impl<'a> EpisodeQuestion<'a> {
     /// What its incident says about it.
     fn issue<'b>(&'b self, episode: &'b DiagnosticEpisode) -> Option<&'b DiagnosticAnalysisIssue> {
         match self {
-            Self::Preliminary(_) => None,
+            Self::Primary(selector) if selector.is_preliminary() => None,
             Self::Primary(_) => episode.issue.as_ref(),
             Self::Followup(stage) => stage.state.issue(),
         }
     }
 
-    /// None for the tasks of a whole poll. The state of the incident belongs to its general question, which goes on
-    /// without them.
+    /// A preliminary lookup has its own receipt. Its failure cannot close the primary question.
     fn reason_for(&self) -> Option<ReasonFor<'a>> {
         match self {
-            Self::Preliminary(_) => None,
-            Self::Primary(selector) if selector.requires_original_population() => None,
+            Self::Primary(selector) if selector.is_preliminary() => None,
             Self::Primary(_) => Some(ReasonFor::Incident),
             Self::Followup(stage) => Some(ReasonFor::Followup(&stage.focus)),
         }
@@ -168,14 +163,14 @@ impl<'a> EpisodeQuestion<'a> {
 
     fn selector(&self) -> RecipeSelector {
         match self {
-            Self::Preliminary(selector) | Self::Primary(selector) => selector.clone(),
+            Self::Primary(selector) => selector.clone(),
             Self::Followup(stage) => stage.focus.question.selector(),
         }
     }
 
     fn piece(&self, target: &str, episode: &DiagnosticEpisode) -> Result<String> {
         match self {
-            Self::Preliminary(selector) | Self::Primary(selector) => piece_of(target, &episode.id, None, selector),
+            Self::Primary(selector) => piece_of(target, &episode.id, None, selector),
             Self::Followup(stage) => piece_of(target, &episode.id, Some(&stage.focus), &self.selector()),
         }
     }
@@ -727,15 +722,7 @@ fn possible_questions(episode: &DiagnosticEpisode, primary: Vec<RecipeSelector>)
         .source_read_admission_order()
         .into_iter()
         .partition(|stage| stage.focus.question.is_urgent(engine.clone()));
-    let primary = primary.into_iter().map(|selector| {
-        if matches!(episode.signal, DiagnosticSignal::LockWait { .. })
-            && !matches!(selector, RecipeSelector::Focused(FocusedRecipeKind::Blocking))
-        {
-            EpisodeQuestion::Preliminary(selector)
-        } else {
-            EpisodeQuestion::Primary(selector)
-        }
-    });
+    let primary = primary.into_iter().map(EpisodeQuestion::Primary);
     urgent
         .into_iter()
         .map(EpisodeQuestion::Followup)
