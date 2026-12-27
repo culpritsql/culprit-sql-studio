@@ -118,3 +118,18 @@ impl OwnHistories for PostgresFact<(), (), (), (), (), ()> {
             .is_some_and(|(database, row)| interval.matches_sample(database, capture.header, &row))
     }
 }
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn replication_error_intervals_belong_only_to_database_counter_history() {
+        type Facts = PostgresFact<(), (), (), (), (), ()>;
+        let series = Facts::series_of;
+        assert_eq!(series(PostgresIncidentFamily::Database), Some(PostgresSeries::ReplicationErrors));
+        for other in [PostgresIncidentFamily::Archiver, PostgresIncidentFamily::Slots] {
+            assert_eq!(series(other), None);
+        }
+    }
+}

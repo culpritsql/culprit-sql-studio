@@ -151,3 +151,20 @@ where
         false
     }
 }
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn both_the_error_and_any_single_event_key_must_name_valid_evidence() {
+        let condition = |error: &str, at: Option<&str>| PostgresOriginalCondition::Failure {
+            error: error.into(),
+            only_at: at.map(str::to_owned),
+        };
+        assert!(condition("53200", None).is_valid());
+        assert!(condition("40P01", Some("2026-11-29T12:00:00Z")).is_valid());
+        assert!(!condition("", Some("2026-11-29T12:00:00Z")).is_valid());
+        assert!(!condition("40P01", Some("")).is_valid());
+    }
+}

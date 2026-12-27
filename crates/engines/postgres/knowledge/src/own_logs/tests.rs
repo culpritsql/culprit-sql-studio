@@ -77,3 +77,25 @@ fn a_record_from_before_the_servers_start_belongs_to_another_file() {
         assert_eq!(CollectionStop::from_error(&error), CollectionStop::SourceChanged, "{option}");
     }
 }
+
+#[test]
+fn the_file_sharing_path_refuses_a_log_owned_by_a_running_instance() {
+    use crate::native_failures::log::PostgresLogFailuresSnapshot;
+
+    let batch = PostgresLogFailuresSnapshot {
+        source: SOURCE.into(),
+        observed_from: "2026-11-29T12:00:00Z".into(),
+        observed_until: "2026-11-29T12:00:01Z".into(),
+        observations: read("json", JSON, true).rows,
+        resource: None,
+    };
+    let share = <Own as OwnLogs<()>>::share_log_file;
+    for disclosure in [AdviceDisclosure::Granted, AdviceDisclosure::Redacted] {
+        let mut file = Own::LogFailures(Box::new(batch.clone()));
+        assert!(share(&mut file, disclosure));
+        let instance = crate::instance::endpoint("192.0.2.1", "5432", "42").unwrap();
+        let server = PostgresLogFailuresSnapshot { resource: Some(instance), ..batch.clone() };
+        let mut bound = Own::LogFailures(Box::new(server));
+        assert!(!share(&mut bound, disclosure));
+    }
+}
