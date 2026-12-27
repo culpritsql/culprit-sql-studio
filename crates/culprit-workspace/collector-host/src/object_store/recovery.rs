@@ -180,9 +180,16 @@ impl<P: RecoveryPolicy> RecoveryWrite<P::Domain> for ObjectRecoveryStore<P> {
             .map_err(missing_is_damaged)?;
         if !batch.is_empty() {
             // An object is never replaced, so a damaged file must not take the key of the payload it should have been.
-            check_payload(tokio::fs::File::from_std(file), batch).await?;
-            // The commit reads every payload back before it names one, so an upload doesn't.
-            self.transport.put_file(&batch.object, path, batch.bytes).await?;
+            let mut file = tokio::fs::File::from_std(file);
+            check_payload(&mut file, batch).await?;
+            if let Some(scope) = batch.plan_scope() {
+                use tokio::io::AsyncSeekExt;
+                file.rewind().await.map_err(|_| locate_error!(DeliveryProblem::Storage.error()))?;
+                plans::stage(self, batch, scope, file).await?;
+            } else {
+                // Commit verifies the upload against the original before publication.
+                self.transport.put_file(&batch.object, path, batch.bytes).await?;
+            }
         }
         Ok(StagedBatch {
             store_id: self.reader.id().to_owned(),

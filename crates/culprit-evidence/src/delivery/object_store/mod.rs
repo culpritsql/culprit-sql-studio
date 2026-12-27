@@ -1,6 +1,7 @@
 //! Exact committed-root/index/manifest reading; no provisioning, acquisition, PUT or scheduler capability.
 pub mod bridge;
 mod known_root;
+pub mod plans;
 pub mod provider;
 #[doc(hidden)]
 pub mod state;
@@ -206,6 +207,9 @@ impl<D: RangeDomain> RecoveryRead<D> for TypedRecoveryReader<D> {
         if batch.is_empty() {
             return Ok(Box::pin(tokio::io::empty()));
         }
+        if let Some(scope) = batch.plan_scope() {
+            return plans::open(self.transport.clone(), scope, batch).await;
+        }
         let value = self
             .transport
             .get(&batch.object)
@@ -220,7 +224,7 @@ impl<D: RangeDomain> RecoveryRead<D> for TypedRecoveryReader<D> {
 }
 pub fn validate_payload(batch: &PayloadObject) -> Result<()> {
     if !valid_digest(&batch.sha256)
-        || batch.object != format!("payloads/{}.ndjson", batch.sha256)
+        || (batch.plan_scope().is_none() && batch.object != format!("payloads/{}.ndjson", batch.sha256))
         || batch.bytes > MAX_RANGE_BYTES
         || (batch.is_empty() && batch.sha256 != digest(b""))
     {

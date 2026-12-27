@@ -6,6 +6,8 @@ use async_trait::async_trait;
 use culprit_model::Result;
 use culprit_model::error_detail::DeliveryProblem;
 use culprit_model::locate_error;
+use culprit_model::plan::{REDACTION_VERSION, digest};
+use culprit_protocol::TelemetryStream;
 use std::{pin::Pin, sync::Arc};
 /// The recovery provider owns transport; common consumers bound and verify the stream at EOF.
 pub type RecoveryReader = Pin<Box<dyn tokio::io::AsyncRead + Send>>;
@@ -17,6 +19,22 @@ pub struct PayloadObject {
     pub bytes: u64,
 }
 impl PayloadObject {
+    /// The batch digest and length describe the original NDJSON, even when plans are shared.
+    pub fn batch_key(stream: TelemetryStream, scope: &str, sha256: &str) -> String {
+        if stream == TelemetryStream::PlanDefinitions {
+            let domain = digest(format!("plan-bodies-v1/{REDACTION_VERSION}/{scope}").as_bytes());
+            format!("plan-batches/{domain}/{sha256}.json")
+        } else {
+            format!("payloads/{sha256}.ndjson")
+        }
+    }
+
+    pub fn plan_scope(&self) -> Option<&str> {
+        let (scope, name) = self.object.strip_prefix("plan-batches/")?.split_once('/')?;
+        (culprit_model::valid_digest(scope) && name.strip_suffix(".json") == Some(self.sha256.as_str()))
+            .then_some(scope)
+    }
+
     /// Its digest says all there is to know about it, so a store neither keeps it nor asks for it.
     pub fn is_empty(&self) -> bool {
         self.bytes == 0

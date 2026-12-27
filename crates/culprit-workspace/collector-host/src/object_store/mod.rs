@@ -3,6 +3,7 @@
 #[doc(hidden)]
 pub mod files;
 mod numbers;
+mod plans;
 mod recovery;
 #[cfg(test)]
 mod tests;
@@ -190,19 +191,8 @@ impl<P: RecoveryPolicy> ObjectRecoveryStore<P> {
         }
     }
     async fn verify_payload(&self, batch: &PayloadObject) -> Result<()> {
-        validate_payload(batch)?;
-        if batch.is_empty() {
-            return Ok(());
-        }
-        let value = self
-            .transport
-            .get(&batch.object)
-            .await?
-            .ok_or_else(|| locate_error!(integrity(), "delivery.object_store.payload.exists"))?;
-        if value.bytes != batch.bytes {
-            return Err(locate_error!(integrity(), "delivery.object_store.payload.advertised_size_matches"));
-        }
-        check_payload(value.body, batch).await
+        let reader = self.reader.open_object(batch).await?;
+        check_payload(reader, batch).await
     }
     /// A crash can leave the newest commit without its indexes, so the next one writes them first.
     async fn repair_indexes(&self) -> Result<()> {
@@ -264,7 +254,9 @@ async fn check_payload(mut reader: impl AsyncRead + Unpin, batch: &PayloadObject
     let mut total = 0u64;
     let mut buffer = vec![0u8; culprit_evidence::delivery::object::RECOVERY_CHUNK_BYTES];
     loop {
-        let count = reader.read(&mut buffer).await.map_err(|_| locate_error!(transport_error()))?;
+        let count = reader.read(&mut buffer).await.map_err(|error| {
+            culprit_evidence::delivery::object::recovery_read_error(error, DeliveryProblem::Transport)
+        })?;
         if count == 0 {
             break;
         }
