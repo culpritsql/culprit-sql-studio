@@ -100,8 +100,15 @@ async fn normal_builtin_yugabyte_row_wait_names_who_had_the_row_and_who_waited_f
     assert!(is_process(head.session_id(), held_by), "{held_by} had the row: {head:#?}");
     let affected = case.only(Role::Affected);
     assert!(is_process(affected.session_id(), waited_in), "{waited_in} waited: {affected:#?}");
+    // YSQL counts waiting statements across the cluster. The local poll can name only the ones it sees.
+    let waiting = case.case.impact.waiting.as_ref().unwrap();
+    assert_eq!(waiting.requests, 1);
+    assert!(waiting.at_least);
+    assert!(WaitLimit::WAIT.is_long(waiting.longest_ms));
+    assert!(head.sightings.iter().any(|seen| seen.waiters.is_some_and(|count| count.at_least == 1)));
     let headline = answer.headline.as_deref().unwrap();
-    let who = format!("Session {} kept 1 request waiting. ", head.session_id().unwrap());
+    let who =
+        format!("Session {} kept at least 1 request waiting. The longest had waited ", head.session_id().unwrap());
     assert!(headline.starts_with(&who), "{headline}");
     for said in [headline, "fixture-nightly", "fixture-shop", TABLE] {
         assert!(printed.contains(said), "it doesn't say {said:?}:\n{printed}");
