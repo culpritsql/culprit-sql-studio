@@ -5,14 +5,14 @@ use crate::{
         MssqlFact,
         snapshot::{OwnRow, OwnSource, RequestIn},
     },
-    labelled::{Attach, SharedRows, labelled},
     operations::storage::FILE_CAPACITY,
+    own_reports::labels::carried,
     plan_cache::runtime::read::StatementSource,
     read_sources::activity::STATEMENT_GRANTS,
     redact::{redact_instance_resources, snapshot::cached_runtime_disposition},
     resources::{
         instance::INSTANCE_RESOURCES_SOURCE, log_rates::CONFIGURED_LOG_RATES_SOURCE,
-        managed_instance::MssqlManagedInstanceResourceSample, space::report,
+        managed_instance::MssqlManagedInstanceResourceSample, pool::settings::report as pool_settings, space::report,
     },
     sources::CURRENT_REQUEST_MEMORY,
 };
@@ -68,7 +68,11 @@ where
     ActivityRequestFocus<RequestIn<Row>>: Serialize,
 {
     fn snapshot_slot(&self) -> Option<(Option<&'static str>, (&str, MeasurementScope))> {
-        let section = self.attached_section().map(|(section, _)| labelled(section).decl.id);
+        let section = match self {
+            Self::Section { section, .. } => Some(carried(*section).decl.id),
+            Self::PoolSettings(_) => Some(pool_settings::SECTION.id),
+            _ => None,
+        };
         Some((section, self.singleton_envelope()?))
     }
 
@@ -101,12 +105,6 @@ where
             request.redact_for_grammar(grammar);
             request.hide_context_for_sharing();
         };
-        if let Some((section, _)) = self.attached_section()
-            && let Attach::Allowed { shared: SharedRows::Withheld, .. } = labelled(section).attach
-        {
-            let decl = labelled(section).decl;
-            return valid_read(false, (2, decl.source), decl.invalid());
-        }
         let compiler_row = |row: &mut Row| {
             let own: Option<&mut Self> = row.lend_mut();
             if let Some(fact) = own {
@@ -122,6 +120,7 @@ where
                 hide_filter_versions(read, message!("view.index_configuration.invalid"), grammar)
             }
             Self::ManagedInstanceResources(read) => recorded(read, message!("view.mi_resources.invalid"), grammar),
+            // The pool's limits, and the names of the pool and its databases.
             Self::PoolSettings(read) => recorded(read, message!("view.pool_settings.invalid"), grammar),
             Self::TableMemory(read) => recorded(read, message!("view.table_memory.invalid"), grammar),
             Self::FullTextPopulation(read) => recorded(read, message!("view.full_text_populations.invalid"), grammar),
@@ -143,7 +142,7 @@ where
                 FactShareDisposition::Keep
             }
             Self::Section { section, read } => {
-                let decl = labelled(*section).decl;
+                let decl = carried(*section).decl;
                 valid_read(read.is_valid(), (2, decl.source), decl.invalid())
             }
             Self::Storage(read) => {

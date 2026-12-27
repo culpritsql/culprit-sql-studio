@@ -602,30 +602,13 @@ async fn selected_suspect_pages_keep_their_original_context_and_read_coverage() 
         crate::capture_fixtures::suspect_pages::assert_suspect_page_history_capture(&archive, &source, &rows);
         assert!(matches!(&source.partition, SourcePartition::InstanceLocal { member: Some(_), epoch: Some(_) }));
         let roster = culprit_portable_roster::builtin_roster();
-        let selected = culprit_core::retained_synthesis::collected_resources::labelled_section_in(
-            &archive,
-            &roster,
-            culprit_mssql_portable::capture::LabelledSection::SuspectPages,
-        )
-        .unwrap();
-        let kind = culprit_core::LocalCaptureAnalysisKind::Mssql(
-            culprit_core::local_capture_analysis::MssqlCaptureAnalysis::Section(
-                culprit_mssql_portable::capture::LabelledSection::SuspectPages,
-            ),
-        );
+        let selected = own_reports::suspect_pages::explain(&archive).unwrap();
+        let kind = own_reports::suspect_pages::ANALYSIS;
         let (context, report) =
             culprit_core::retained_synthesis::collected_resources::explain_operational_in(&archive, kind, &roster)
                 .unwrap();
-        let culprit_core::LocalSnapshotReport::Mssql(
-            culprit_core::local_capture_analysis::MssqlSnapshotReport::Section {
-                section: culprit_mssql_portable::capture::LabelledSection::SuspectPages,
-                report: section,
-            },
-        ) = report
-        else {
-            panic!("unexpected selected report");
-        };
-        assert_eq!(serde_json::to_value(&*section).unwrap(), serde_json::to_value(&*selected.report).unwrap());
+        let culprit_core::LocalSnapshotReport::Engine(report) = report else { panic!("unexpected selected report") };
+        assert_eq!(own_reports::labels(&report), &selected.report);
         assert_eq!(context.capture_manifest_sha256, selected.context.capture_manifest_sha256);
         assert_eq!(context.read_gaps, selected.context.read_gaps);
         assert_eq!(context.metrics, selected.context.metrics);
@@ -637,13 +620,13 @@ async fn selected_suspect_pages_keep_their_original_context_and_read_coverage() 
         assert!(provenance.scan_id.is_none());
         let native = source.observation.snapshot().unwrap();
         assert_eq!(provenance.taken_at, culprit_model::UtcInstant::parse(&native.observed_until).unwrap());
-        case.assert_public_section(&serde_json::to_value(&*selected.report).unwrap(), archive.is_read_complete());
+        case.assert_public_section(&serde_json::to_value(&selected.report).unwrap(), archive.is_read_complete());
     }
 }
 
 #[tokio::test]
 async fn roster_admitted_resource_readers_refuse_excluded_engines() {
-    use culprit_core::retained_synthesis::collected_resources::{cleanup_in, completed_spills_in, labelled_section_in};
+    use culprit_core::retained_synthesis::collected_resources::{cleanup_in, completed_spills_in};
     let full = culprit_portable_roster::builtin_roster();
     let sqlite_only = culprit_portable_roster::builtin_subset(&[culprit_portable_roster::engine_ids::SQLITE]).unwrap();
     let mssql_id = culprit_portable_roster::engine_ids::MSSQL;
@@ -687,9 +670,7 @@ async fn roster_admitted_resource_readers_refuse_excluded_engines() {
         &[EvidenceFamily::OperationalSamples],
     )
     .await;
-    let clerks = |roster| {
-        labelled_section_in(&clerk_cap, roster, culprit_mssql_portable::capture::LabelledSection::MemoryClerks)
-    };
+    let clerks = |roster: &Roster| engine_report_in(&clerk_cap, roster, own_reports::memory_clerks::KIND);
     assert!(clerks(&full).is_ok());
     assert_owner_refusal(clerks(&sqlite_only).unwrap_err(), &sqlite_only, mssql_id.clone());
 

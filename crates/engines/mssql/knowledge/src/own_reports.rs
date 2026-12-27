@@ -11,6 +11,7 @@ pub mod full_text_populations;
 pub mod index_configuration;
 pub mod indexed_views;
 mod instance_resources;
+pub mod labels;
 mod managed_instance;
 mod memory_failures;
 mod names;
@@ -35,6 +36,7 @@ use crate::{
         tables::{TableFullTextReport, TableTemporalReport},
     },
     columnstore_rowgroups::ColumnstoreRowgroupReport,
+    configured_log_rates,
     facts::{
         MssqlFact,
         scan::{OwnScan, ReadIn, SavedIn, SavedOriginals, SourceOf},
@@ -49,11 +51,17 @@ use crate::{
     read_sources::resources::PERFORMANCE_COUNTERS,
     report_sections,
     resources::{
+        hyperscale_log_components,
         instance::report::{InstanceResourceReport, original::SOURCES as OF_THE_INSTANCE},
+        log_rates::CONFIGURED_LOG_RATES_SOURCE,
         managed_instance::MssqlManagedInstanceResourceSample,
+        memory_clerks::report as memory_clerks,
         performance::report::PerformanceCounterReport,
+        pool::settings::report as pool_settings,
         space::report::StorageReport,
+        tempdb_metadata_memory::report as tempdb_metadata,
     },
+    suspect_pages,
 };
 use culprit_check_kit::{
     own_reports::{OwnReports, Refused, ReportDecl},
@@ -65,7 +73,7 @@ use culprit_model::{
     reports::memory_participants::MemoryParticipantsReport,
 };
 use culprit_mssql_portable::{
-    capture::MssqlDataset,
+    capture::{LabelledSection, MssqlDataset},
     reports::{
         admission::CompilerAdmissionReport, managed_instance::ManagedInstanceResourceReport,
         performance::CounterRatioReport, task_space::TaskSpaceReport, tuning::TuningReport,
@@ -77,11 +85,13 @@ use culprit_protocol::{
     capture_history::{self, OperationalReceipt, RecordedRead},
     captured_snapshot::{CapturedPopulation, CapturedSnapshotRead},
     own_rows::HostRow,
-    own_scan::{RowOf, ScanFacts},
+    own_scan::{RowOf, ScanFacts, TakesReads},
     saved_report::{
         Archive, Keep, LocalReport, ReadSources, ReportPlace, SavedHistories, SavedHistoryDecl, SavedReportDecl,
         SavedReports, WindowMemory, WithoutQueryGrant,
     },
+    settings::SettingObservation,
+    source_observation::CollectionSource,
 };
 
 pub use memory_failures::MemoryFailureReport;
@@ -224,35 +234,49 @@ culprit_check_kit::own_reports! {
             shown: tuning::shown,
         },
     }
+    labels {
+        ConfiguredLogRates => crate::configured_log_rates::SECTION,
+        HyperscaleLogComponents => crate::resources::hyperscale_log_components::SECTION,
+        MemoryClerks => crate::resources::memory_clerks::report::SECTION,
+        PoolSettings => crate::resources::pool::settings::report::SECTION,
+        SuspectPages => crate::suspect_pages::SECTION,
+        TempdbMetadataMemory => crate::resources::tempdb_metadata_memory::report::SECTION,
+    }
 }
 
 /// What SQL Server makes of a scan.
 impl<Scan: OwnScan + 'static> OwnReports<Scan> for FactIn<RowOf<Scan>>
 where
-    SourceOf<Scan>:
-        CapturedPopulation<MssqlManagedInstanceResourceSample, Record: From<MssqlManagedInstanceResourceSample>>,
+    SourceOf<Scan>: CapturedPopulation<MssqlManagedInstanceResourceSample, Record: From<MssqlManagedInstanceResourceSample>>
+        + CapturedPopulation<SettingObservation, Record: From<SettingObservation>>,
 {
     type Report = MssqlReport;
     const REPORTS: &'static [ReportDecl<Scan, MssqlReport>] = &[
         ReportDecl { slot: slot::CDC, explain: change_capture::scanned::<CdcReport, _> },
         ReportDecl { slot: slot::CHANGE_FEED, explain: change_capture::scanned::<ChangeFeedReport, _> },
         ReportDecl { slot: slot::COMPILER_ADMISSION, explain: compiler_admission::scanned },
+        ReportDecl { slot: slot::CONFIGURED_LOG_RATES, explain: labels::configured_log_rates },
         ReportDecl { slot: slot::COUNTER_RATIOS, explain: counter_ratios::scanned },
         ReportDecl { slot: slot::FULL_TEXT_POPULATIONS, explain: full_text_populations::scanned },
         ReportDecl { slot: slot::DATABASE_PROPERTIES, explain: database_properties::scanned },
+        ReportDecl { slot: slot::HYPERSCALE_LOG_COMPONENTS, explain: labels::hyperscale_log_components },
         ReportDecl { slot: slot::INDEX_CONFIGURATION, explain: index_configuration::scanned },
         ReportDecl { slot: slot::INDEXED_VIEWS, explain: indexed_views::scanned },
         ReportDecl { slot: slot::INSTANCE_RESOURCES, explain: instance_resources::scanned },
         ReportDecl { slot: slot::MANAGED_INSTANCE_RESOURCES, explain: managed_instance::scanned },
+        ReportDecl { slot: slot::MEMORY_CLERKS, explain: labels::memory_clerks },
         ReportDecl { slot: slot::MEMORY_FAILURES, explain: memory_failures::scanned },
         ReportDecl { slot: slot::NUMA_NODES, explain: instance_resources::scanned_nodes },
         ReportDecl { slot: slot::PERFORMANCE_COUNTERS, explain: performance_counters::scanned },
+        ReportDecl { slot: slot::POOL_SETTINGS, explain: labels::pool_settings },
         ReportDecl { slot: slot::REQUEST_MEMORY, explain: request_memory::scanned },
         ReportDecl { slot: slot::STORAGE, explain: storage::scanned },
+        ReportDecl { slot: slot::SUSPECT_PAGES, explain: labels::suspect_pages },
         ReportDecl { slot: slot::TABLE_FULL_TEXT, explain: table_full_text::scanned },
         ReportDecl { slot: slot::TABLE_MEMORY, explain: table_memory::scanned },
         ReportDecl { slot: slot::TABLE_TEMPORAL, explain: table_temporal::scanned },
         ReportDecl { slot: slot::TASK_SPACE, explain: task_space::scanned },
+        ReportDecl { slot: slot::TEMPDB_METADATA_MEMORY, explain: labels::tempdb_metadata_memory },
     ];
 }
 
@@ -264,7 +288,7 @@ impl<Session, Lock, Source, Row> SavedReports for MssqlFact<RequestPoint<Session
 where
     Session: RequestSession + 'static,
     Lock: ActivityLock + 'static,
-    Source: 'static,
+    Source: CollectionSource + 'static,
     Row: HostRow<Session = Session, Lock = Lock, Source = Source> + 'static,
     CapturedSnapshotRead<Source, Row>: OperationalReceipt<NativeDataset: From<MssqlDataset> + PartialEq>,
 {
@@ -332,6 +356,18 @@ where
             explain: compiler_admission::saved,
         },
         SavedReportDecl {
+            kind: MssqlReportKind::ConfiguredLogRates,
+            datasets: &[DatasetFields::Operational],
+            place: ReportPlace::Database,
+            sources: ReadSources::Only(&[CONFIGURED_LOG_RATES_SOURCE]),
+            archive: Archive::Original("configured-log-rates"),
+            local: Some(LocalReport { without_query_grant: WithoutQueryGrant::Masked, json: labels::local }),
+            window: None,
+            explain: |read| {
+                Ok(MssqlReport::ConfiguredLogRates(Box::new(configured_log_rates::explain_saved::<Row>(read)?)))
+            },
+        },
+        SavedReportDecl {
             kind: MssqlReportKind::CounterRatios,
             datasets: &[DatasetFields::Operational],
             place: OF_THE_SERVER,
@@ -366,6 +402,20 @@ where
             }),
             window: None,
             explain: full_text_populations::saved,
+        },
+        SavedReportDecl {
+            kind: MssqlReportKind::HyperscaleLogComponents,
+            datasets: &[DatasetFields::Native(MssqlDataset::HyperscaleLogComponents)],
+            place: ReportPlace::Database,
+            sources: ReadSources::One,
+            archive: Archive::Original("hyperscale-log-components"),
+            local: Some(LocalReport { without_query_grant: WithoutQueryGrant::Masked, json: labels::local }),
+            window: None,
+            explain: |read| {
+                Ok(MssqlReport::HyperscaleLogComponents(Box::new(hyperscale_log_components::explain_saved::<Row>(
+                    read,
+                )?)))
+            },
         },
         SavedReportDecl {
             kind: MssqlReportKind::IndexConfiguration,
@@ -404,6 +454,16 @@ where
             explain: instance_resources::saved,
         },
         SavedReportDecl {
+            kind: MssqlReportKind::MemoryClerks,
+            datasets: &[DatasetFields::Operational],
+            place: OF_THE_SERVER,
+            sources: ReadSources::Only(labels::CLERKS),
+            archive: Archive::Original("memory-clerks"),
+            local: Some(LocalReport { without_query_grant: WithoutQueryGrant::Masked, json: labels::local }),
+            window: None,
+            explain: |read| Ok(MssqlReport::MemoryClerks(Box::new(memory_clerks::explain_saved::<Row>(read)?))),
+        },
+        SavedReportDecl {
             kind: MssqlReportKind::MemoryFailures,
             datasets: &[DatasetFields::Native(MssqlDataset::MemoryFailures)],
             place: ReportPlace::Shared(&[SharedResourceKind::Instance, SharedResourceKind::Pool]),
@@ -440,6 +500,16 @@ where
             explain: performance_counters::saved,
         },
         SavedReportDecl {
+            kind: MssqlReportKind::PoolSettings,
+            datasets: &[DatasetFields::Settings],
+            place: ReportPlace::Shared(&[SharedResourceKind::Pool]),
+            sources: ReadSources::One,
+            archive: Archive::Masked("pool-settings"),
+            local: None,
+            window: None,
+            explain: |read| Ok(MssqlReport::PoolSettings(Box::new(pool_settings::explain_saved::<Row>(read)?))),
+        },
+        SavedReportDecl {
             kind: MssqlReportKind::RequestMemory,
             datasets: &[DatasetFields::Native(MssqlDataset::CurrentRequestMemory)],
             place: ReportPlace::Database,
@@ -461,6 +531,16 @@ where
             local: Some(LocalReport { without_query_grant: WithoutQueryGrant::Refused, json: storage::local }),
             window: None,
             explain: storage::saved,
+        },
+        SavedReportDecl {
+            kind: MssqlReportKind::SuspectPages,
+            datasets: &[DatasetFields::Native(MssqlDataset::SuspectPages)],
+            place: ReportPlace::Database,
+            sources: ReadSources::One,
+            archive: Archive::NoRoute,
+            local: Some(LocalReport { without_query_grant: WithoutQueryGrant::Masked, json: labels::local }),
+            window: None,
+            explain: |read| Ok(MssqlReport::SuspectPages(Box::new(suspect_pages::explain_saved::<Row>(read)?))),
         },
         SavedReportDecl {
             kind: MssqlReportKind::TableFullText,
@@ -503,6 +583,18 @@ where
             explain: task_space::saved,
         },
         SavedReportDecl {
+            kind: MssqlReportKind::TempdbMetadataMemory,
+            datasets: &[DatasetFields::Operational],
+            place: ReportPlace::Shared(&[SharedResourceKind::Instance]),
+            sources: ReadSources::Only(labels::TEMPDB_METADATA),
+            archive: Archive::Original("tempdb-metadata-memory"),
+            local: Some(LocalReport { without_query_grant: WithoutQueryGrant::Masked, json: labels::local }),
+            window: None,
+            explain: |read| {
+                Ok(MssqlReport::TempdbMetadataMemory(Box::new(tempdb_metadata::explain_saved::<Row>(read)?)))
+            },
+        },
+        SavedReportDecl {
             kind: MssqlReportKind::Tuning,
             datasets: &[DatasetFields::Native(MssqlDataset::Tuning)],
             place: ReportPlace::Database,
@@ -514,7 +606,7 @@ where
         },
     ];
 
-    fn keep<Scan: ScanFacts<Self>>(
+    fn keep<Scan: TakesReads<Self>>(
         kind: MssqlReportKind,
         dataset: DatasetFields<MssqlDataset>,
     ) -> Option<Keep<Scan, Self::Read>> {
@@ -536,13 +628,25 @@ where
                 Some(performance_counters::keep)
             }
             MssqlReportKind::TableMemory => Some(|scan, read| SavedOriginals::TableMemory.append(scan, read)),
+            MssqlReportKind::HyperscaleLogComponents => {
+                Some(|scan, read| labels::keep(LabelledSection::HyperscaleLogComponents, scan, read))
+            }
+            MssqlReportKind::MemoryClerks => {
+                Some(|scan, read| labels::keep(LabelledSection::MemoryClerks, scan, read))
+            }
+            MssqlReportKind::TempdbMetadataMemory => {
+                Some(|scan, read| labels::keep(LabelledSection::TempdbMetadataMemory, scan, read))
+            }
+            // Its rows are settings, not samples: `Read` can't be such a capture.
+            MssqlReportKind::PoolSettings
             // A scan reads its tables, its server and the counters of it itself.
-            MssqlReportKind::InstanceResources
+            | MssqlReportKind::InstanceResources
             | MssqlReportKind::PerformanceCounters
             | MssqlReportKind::TableFullText
             | MssqlReportKind::TableTemporal => None,
             MssqlReportKind::BackupHistory
             | MssqlReportKind::CompilerAdmission
+            | MssqlReportKind::ConfiguredLogRates
             | MssqlReportKind::CounterRatios
             | MssqlReportKind::DatabaseProperties
             | MssqlReportKind::ColumnstoreRowgroups
@@ -551,6 +655,7 @@ where
             | MssqlReportKind::MemoryFailures
             | MssqlReportKind::RequestMemory
             | MssqlReportKind::Storage
+            | MssqlReportKind::SuspectPages
             | MssqlReportKind::TaskSpace
             | MssqlReportKind::Tuning => None,
         }

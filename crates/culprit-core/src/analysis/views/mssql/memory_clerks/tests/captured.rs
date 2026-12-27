@@ -1,50 +1,27 @@
 use super::{
-    CapturedOperationalRead, CollectionDescription, Snapshot, SnapshotDataset, SourceObservation, SourceState,
-    StateSnapshotDescription, StateSourceCoverage, TelemetryRecord, context, observation, sample, snapshot,
+    CapturedOperationalRead, MssqlReportKind, Snapshot, SourceState, StateSourceCoverage, TelemetryRecord, context,
+    observation, sample, scanned_labels, snapshot, source,
 };
-use crate::analysis::labelled::{explain_captured, explain_scan};
+use crate::test_support::captured_labels;
 use culprit_model::{
-    CaptureIdentity, CaptureRevision, SectionStatus,
-    identity::{NativeIdentity, SharedResourceIdentity, SharedResourceKind},
-    plan::digest,
+    CaptureIdentity, CaptureRevision, SectionStatus, identity::NativeIdentity, plan::digest,
     runtime_measurement::MeasurementValue,
-    time::SourceContinuity,
 };
+use culprit_mssql::own_reports::labels::explain_carried;
 use culprit_mssql_portable::capture::LabelledSection;
 use culprit_protocol::captured_snapshot::CapturedSnapshotPosition;
-use culprit_protocol::{CollectionTarget, DiagnosticCaptureRef, SourcePartition};
+use culprit_protocol::{DiagnosticCaptureRef, SourcePartition};
 
 fn captured() -> CapturedOperationalRead {
-    let resource = SharedResourceIdentity {
-        engine: culprit_portable_roster::engine_ids::MSSQL,
-        kind: SharedResourceKind::Instance,
-        namespace: NativeIdentity::new("original-private-clerk-namespace"),
-        native: NativeIdentity::new("original-private-clerk-instance"),
-    };
     let mut unrelated = sample(2);
     unrelated.identity = NativeIdentity::new("unrelated-original-group");
     let mut other = observation(unrelated);
     other.source = "unrelated original native source".into();
     let observations = vec![observation(sample(0)), observation(sample(1)), other];
-    let description = CollectionDescription {
-        target: CollectionTarget::Shared(resource.clone()),
-        partition: SourcePartition::InstanceLocal {
-            member: Some(resource),
-            epoch: Some("original-native-process".into()),
-        },
-        source: "original-operational-reader".into(),
-        continuity: SourceContinuity::Unverified,
-        observation: SourceObservation::plain_snapshot(StateSnapshotDescription {
-            dataset: SnapshotDataset::Operational,
-            observed_from: context().observed_from,
-            observed_until: context().observed_until,
-            records: 3,
-            sources: vec![
-                StateSourceCoverage::collected(culprit_mssql::read_sources::resources::MEMORY_CLERKS.id.into(), 2),
-                StateSourceCoverage::collected("unrelated original native source".into(), 1),
-            ],
-        }),
-    };
+    let description = source(vec![
+        StateSourceCoverage::collected(culprit_mssql::read_sources::resources::MEMORY_CLERKS.id.into(), 2),
+        StateSourceCoverage::collected("unrelated original native source".into(), 1),
+    ]);
     let identity = CaptureIdentity {
         observation_id: "c".repeat(32),
         revision: Some(CaptureRevision { outbox_id: "d".repeat(32), owner_epoch: "1".into(), sequence: "1".into() }),
@@ -91,7 +68,7 @@ fn original_shared_capture_reanalysis_preserves_scope_clocks_and_unrelated_rows(
     )
     .unwrap();
     let decoded: Snapshot = serde_json::from_slice(&serde_json::to_vec(&snapshot).unwrap()).unwrap();
-    let report = explain_scan(LabelledSection::MemoryClerks, &decoded).unwrap().unwrap();
+    let report = explain_carried(&decoded, LabelledSection::MemoryClerks).unwrap().unwrap();
     let original_context = raw.context().unwrap();
     assert_eq!(report.header.provenance, original_context.section_origin().unwrap());
     assert_eq!(report.value("observed_from").unwrap().shown(), original_context.observed_from);
@@ -114,7 +91,7 @@ fn missing_original_clerk_bodies_retain_native_counts_and_other_source_positions
     raw.origin.positions.drain(..2);
     raw.read_complete = false;
     assert!(raw.is_valid());
-    let report = explain_captured(LabelledSection::MemoryClerks, &raw).unwrap();
+    let report = captured_labels(MssqlReportKind::MemoryClerks, &raw).unwrap();
     assert_eq!(report.header.status, SectionStatus::Partial);
     assert_eq!(report.value("source_rows").unwrap().shown(), "2");
     assert_eq!(report.header.observed_rows, Some(0));
@@ -133,7 +110,7 @@ fn captured_and_live_clerk_populations_conflict_instead_of_being_pooled_or_overw
     )
     .unwrap();
     snapshot.pressure.get_or_insert_with(Default::default).native.resource_counters = Some(vec![sample(8)]);
-    assert!(explain_scan(LabelledSection::MemoryClerks, &snapshot).is_err());
+    assert!(scanned_labels(MssqlReportKind::MemoryClerks, &snapshot).is_err());
     let report = {
         let roster = culprit_portable_roster::builtin_subset(&[snapshot.server.engine.clone()]).unwrap();
         let owner = roster.require(&snapshot.server.engine).unwrap();
@@ -164,7 +141,7 @@ fn changed_original_bytes_or_a_database_target_do_not_gain_captured_clerk_author
     let crate::ObservationBody::CounterSet(group) = &mut raw.observations[0].body else { panic!() };
     group.counters[1].value = MeasurementValue::count(9_007_199_254_740_994);
     assert!(raw.observations[0].is_valid());
-    assert!(explain_captured(LabelledSection::MemoryClerks, &raw).is_err());
+    assert!(captured_labels(MssqlReportKind::MemoryClerks, &raw).is_err());
     let original = captured();
     let mut description = original.description;
     description.target = context().target;
@@ -204,7 +181,7 @@ fn changed_original_bytes_or_a_database_target_do_not_gain_captured_clerk_author
     .unwrap()
     .into_read();
     assert!(database_read.is_valid());
-    assert!(explain_captured(LabelledSection::MemoryClerks, &database_read).is_err());
+    assert!(captured_labels(MssqlReportKind::MemoryClerks, &database_read).is_err());
 }
 
 #[test]
@@ -223,7 +200,7 @@ fn a_shared_scan_keeps_captured_memory_clerks() {
         culprit_mssql::facts::scan::saved_section(&snapshot, LabelledSection::MemoryClerks)
     );
     let section = |snapshot| {
-        serde_json::to_value(explain_scan(LabelledSection::MemoryClerks, snapshot).unwrap().unwrap()).unwrap()
+        serde_json::to_value(scanned_labels(MssqlReportKind::MemoryClerks, snapshot).unwrap().unwrap()).unwrap()
     };
     assert_eq!(section(&shared), section(&snapshot));
 }

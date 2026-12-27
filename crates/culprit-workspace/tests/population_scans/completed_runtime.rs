@@ -17,7 +17,7 @@ use culprit_model::{
 };
 use culprit_model::{coverage::SourceState, identity::DatabaseLocation};
 use culprit_mssql::plan_cache::runtime::read::CachedRuntimeReadOrigin;
-use culprit_mssql_portable::capture::{LabelledSection, MssqlDataset};
+use culprit_mssql_portable::capture::MssqlDataset;
 use culprit_mssql_portable::reports::statements::CompletedSpillState;
 use culprit_native_collector::collector::analytical::test_support::fixture_collection_selection;
 use culprit_native_collector::collector::capture;
@@ -700,18 +700,9 @@ async fn captured_evidence_rejects_unadmitted_or_mismatched_engine_before_openin
     for (attachment, (source, rows)) in [
         (ScanAttachment::TABLE_MEMORY, table_memory_evidence(TableMemoryCase::Exact)),
         (ScanAttachment::FULL_TEXT_POPULATIONS, full_text_population_evidence(FullTextPopulationCase::ALL[0])),
-        (
-            ScanAttachment::section(LabelledSection::TempdbMetadataMemory),
-            tempdb_metadata_memory_evidence(TempdbMetadataMemoryCase::ALL[0]),
-        ),
-        (
-            ScanAttachment::section(LabelledSection::MemoryClerks),
-            memory_clerk_evidence(MemoryClerkCase::SharedInstance),
-        ),
-        (
-            ScanAttachment::section(LabelledSection::HyperscaleLogComponents),
-            hyperscale_log_component_evidence_cases().remove(0),
-        ),
+        (ScanAttachment::TEMPDB_METADATA_MEMORY, tempdb_metadata_memory_evidence(TempdbMetadataMemoryCase::ALL[0])),
+        (ScanAttachment::MEMORY_CLERKS, memory_clerk_evidence(MemoryClerkCase::SharedInstance)),
+        (ScanAttachment::HYPERSCALE_LOG_COMPONENTS, hyperscale_log_component_evidence_cases().remove(0)),
         (own(MysqlReportKind::GroupReplication), group_replication_evidence(GroupReplicationCase::Queued)),
         (own(MysqlReportKind::Galera), galera_evidence(GaleraCase::Queued)),
     ] {

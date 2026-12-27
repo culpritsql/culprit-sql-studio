@@ -4,6 +4,7 @@
 //! which read it came from, and that nothing else is in its place. The engine only says which place it means.
 
 use crate::{
+    CollectionTarget,
     capture_history::{RecordedRead, SavedCapture},
     own_rows::HostSource,
 };
@@ -54,6 +55,17 @@ pub trait ScanMeasures {
     fn counters(&self) -> &[NativeCounterSet];
     fn spaces(&self) -> impl Iterator<Item = &SpaceUsage>;
 }
+
+/// The database that a scan is about.
+pub trait ScanSubject {
+    /// Whether a saved read asked this database, by the identity that the server itself gave it.
+    fn is_about(&self, target: &CollectionTarget) -> bool;
+}
+
+/// A scan that can take in a whole saved capture. Its engine looks first whether the capture belongs there.
+pub trait TakesReads<Own>: ScanFacts<Own> + ScanMeasures + ScanSubject {}
+
+impl<Own, Scan: ScanFacts<Own> + ScanMeasures + ScanSubject> TakesReads<Own> for Scan {}
 
 /// The tables and indexes of a scan, each with what one engine keeps on it. The others are left out.
 pub trait LendsCatalog<Table, Index> {

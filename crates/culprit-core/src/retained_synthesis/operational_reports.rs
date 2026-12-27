@@ -12,10 +12,12 @@ use culprit_evidence::original_projection::{
 };
 use culprit_model::{Engine, engine_access::EngineAccess, error::Error, locate_error};
 use culprit_model::{Result, Roster, error_detail::DeliveryProblem};
-#[cfg(any(test, feature = "test-support"))]
-pub use engine::explain_rows;
+#[cfg(test)]
+pub(crate) use engine::explain_captured;
 pub use engine::{explain_history, keep_original};
 pub(super) use engine::{explain_original, explain_original_history, require_dataset};
+#[cfg(any(test, feature = "test-support"))]
+pub use engine::{explain_rows, explain_setting_rows};
 pub(super) use mssql::{memory_failures, task_space};
 
 pub fn explain_in(
@@ -34,11 +36,6 @@ pub fn explain_in(
     let claims = culprit_model::roster::collect_claims(read).map_err(|_| locate_error!(invalid()))?;
     let access = source.admitted_access(owner, roster)?;
     culprit_model::roster::admit_claims(claims, |id| roster.resolve(id).map(|_| ()))?;
-    if let Some(report) =
-        crate::retained_synthesis::collected_evidence::native_operations::project_selected_report(read, Some(kind))?
-    {
-        return Ok(report);
-    }
     match kind {
         LocalCaptureAnalysisKind::ConnectionOutcomes => SnapshotSources::All
             .interpret_local(read, crate::analysis::connection_outcomes::explain_recorded)
@@ -110,16 +107,25 @@ impl<'a> SingleSource<'a> {
         owner: Engine,
         roster: &Roster,
     ) -> Result<EngineAccess> {
-        let description = original.source();
-        admit_originals_in(&[original], roster)?;
-        let access = description.admitted_access(owner, roster)?;
-        // A registered read keeps its own interpretation and cannot be relabelled
-        // as a request snapshot by one of the direct typed entry points.
-        if DeclaredCapture::admit(description, owner)?.is_some() {
-            return Err(DeliveryProblem::UnsupportedSchema.error());
+        match admit_declared(original, owner, roster)? {
+            (access, None) => Ok(access),
+            // A registered read keeps its own interpretation and cannot be relabelled
+            // as a request snapshot by one of the direct typed entry points.
+            (_, Some(_)) => Err(DeliveryProblem::UnsupportedSchema.error()),
         }
-        Ok(access)
     }
+}
+
+/// The owner of a capture, and the read that it is registered as, if it is one.
+fn admit_declared<'a>(
+    original: &'a NativeProjection<'_>,
+    owner: Engine,
+    roster: &Roster,
+) -> Result<(EngineAccess, Option<DeclaredCapture<'a>>)> {
+    let description = original.source();
+    admit_originals_in(&[original], roster)?;
+    let access = description.admitted_access(owner, roster)?;
+    Ok((access, DeclaredCapture::admit(description, owner)?))
 }
 
 fn invalid() -> Error {

@@ -22,7 +22,7 @@ use culprit_mysql_portable::reports::RuntimeDistributionReport;
 use culprit_protocol::{
     DatasetFields, WindowMemoryGrantKind,
     capture_history::SavedCapture,
-    own_scan::ScanFacts,
+    own_scan::{ScanFacts, TakesReads},
     saved_report::{
         Archive, Keep, LendsRead, LocalReport, ReadSources, ReportPlace, SavedReportDecl, SavedReports, WindowMemory,
         WithoutQueryGrant,
@@ -136,7 +136,10 @@ where
         },
     ];
 
-    fn keep<Scan: ScanFacts<Self>>(kind: MysqlReportKind, _: DatasetFields<Self::Dataset>) -> Option<Keep<Scan, Read>> {
+    fn keep<Scan: TakesReads<Self>>(
+        kind: MysqlReportKind,
+        _: DatasetFields<Self::Dataset>,
+    ) -> Option<Keep<Scan, Read>> {
         match kind {
             MysqlReportKind::GroupReplication => Some(members::keep::<GroupReplicationReport, Row, Read, Focus, Scan>),
             MysqlReportKind::Galera => Some(members::keep::<GaleraReport, Row, Read, Focus, Scan>),

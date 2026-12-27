@@ -233,9 +233,7 @@ async fn same_stream_does_not_authorize_a_different_family_or_omit_its_declared_
     for kind in [
         own_reports::performance_counters::ANALYSIS,
         own_reports::database_properties::ANALYSIS,
-        LocalCaptureAnalysisKind::Mssql(culprit_core::local_capture_analysis::MssqlCaptureAnalysis::Section(
-            culprit_mssql_portable::capture::LabelledSection::ConfiguredLogRates,
-        )),
+        crate::capture_fixtures::own_reports::configured_log_rates::ANALYSIS,
         LocalCaptureAnalysisKind::Mssql(culprit_core::local_capture_analysis::MssqlCaptureAnalysis::Compilation),
     ] {
         assert_eq!(

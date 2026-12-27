@@ -1,6 +1,4 @@
-use crate::analysis::labelled::{explain_captured, explain_recorded};
 use crate::{SnapshotDraft as Snapshot, telemetry::*};
-use culprit_evidence::original_projection::state::reports::SnapshotEvidence;
 use culprit_model::{
     CaptureIdentity, CaptureRevision,
     coverage::StateSourceCoverage,
@@ -10,9 +8,8 @@ use culprit_model::{
 use culprit_model::{Counter, GenericSection, MeasurementScope, Result, SectionCell, SectionStatus, Unit, message};
 use culprit_mssql::resources::pool::settings::{
     MSSQL_POOL_SETTING_NAMES, MSSQL_POOL_SETTINGS_NAMESPACE, MSSQL_POOL_SETTINGS_SOURCE, MssqlPoolSettingsMembership,
-    MssqlPoolSettingsPoint, mssql_pool_setting_unit,
+    MssqlPoolSettingsPoint, mssql_pool_setting_unit, report::explain_capture,
 };
-use culprit_mssql_portable::capture::LabelledSection;
 use culprit_protocol::captured_snapshot::CapturedSnapshotPosition;
 use culprit_protocol::settings::{SettingDefaultSource, SettingNature, SettingObservation};
 use culprit_protocol::{CollectionTarget, DiagnosticCaptureRef, SourcePartition, TelemetryStream};
@@ -84,8 +81,9 @@ fn evidence() -> (CollectionDescription, Vec<SettingObservation>) {
     (source, rows)
 }
 fn report(source: &CollectionDescription, rows: &[SettingObservation], complete: bool) -> Result<GenericSection> {
-    let rows = SnapshotEvidence { source, observations: &rows.iter().collect::<Vec<_>>(), read_complete: complete };
-    explain_recorded(LabelledSection::PoolSettings, rows)
+    let kind = crate::EngineReportKind::Mssql(culprit_mssql::own_reports::MssqlReportKind::PoolSettings);
+    crate::retained_synthesis::operational_reports::explain_setting_rows(kind, source, rows, complete)
+        .map(crate::test_support::labels)
 }
 /// The six settings that the read has, in the order of the engine's own columns.
 fn settings(report: &GenericSection) -> Vec<&SectionCell> {
@@ -193,8 +191,8 @@ fn original_receipts_reject_tampering_and_a_shared_copy_keeps_them() {
     let mut changed = original.clone();
     changed.observations[0].value = Some("1".into());
     assert!(!changed.is_valid());
-    assert!(explain_captured(LabelledSection::PoolSettings, &original).is_ok());
-    assert!(explain_captured(LabelledSection::PoolSettings, &changed).is_err());
+    assert!(explain_capture(&original).is_ok());
+    assert!(explain_capture(&changed).is_err());
     let mut snapshot: Snapshot =
         serde_json::from_str(include_str!(concat!(env!("CARGO_MANIFEST_DIR"), "/../../fixtures/mssql-demo.json")))
             .unwrap();

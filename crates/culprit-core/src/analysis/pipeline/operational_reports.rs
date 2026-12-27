@@ -6,11 +6,9 @@ use crate::{
 };
 use culprit_check_kit::own_reports::{Explained, Refused, ReportContext, ReportRun};
 use culprit_check_kit::preparation::{PreparationSlot, PreparationStep, ordered};
-use culprit_check_kit::sections::GenericDecl;
 use culprit_model::engine_access::EngineAccess;
 use culprit_model::{
-    Engine, EngineId, EngineOwners, EngineRefusal, GenericSection, JobEntryRow, JobsSection, Result, Roster,
-    SectionProvenance,
+    Engine, EngineId, EngineOwners, EngineRefusal, JobEntryRow, JobsSection, Result, Roster, SectionProvenance,
 };
 use std::sync::{Arc, LazyLock};
 
@@ -121,27 +119,6 @@ impl ReportPreparation<'_> {
             detail,
         );
     }
-
-    /// A section of labels and values. When its read doesn't hold up, or left only a source outcome, it says that.
-    pub(super) fn labelled(
-        &mut self,
-        declared: &GenericDecl,
-        explain: impl FnOnce(&Snapshot) -> Result<Option<GenericSection>>,
-    ) {
-        if !crate::engines::owns_generic_section(crate::own_policies(&self.engine), declared.id) {
-            return;
-        }
-        let explained =
-            super::admit_explanation(self.snapshot, declared.source.into(), declared.invalid(), explain(self.snapshot));
-        let section = explained.flatten().or_else(|| {
-            let outcome = self.snapshot.sources.iter().find(|outcome| outcome.source == declared.source)?;
-            Some(declared.without_read(self.origin.clone(), outcome))
-        });
-        self.sections.extend(section.map(|mut section| {
-            section.header.provenance = self.origin.clone();
-            Ok(ReportSection::Generic(Box::new(section)))
-        }));
-    }
 }
 
 pub(super) type Contribute = Arc<dyn Fn(&mut ReportPreparation<'_>) + Send + Sync>;
@@ -184,7 +161,6 @@ static STEPS: LazyLock<Vec<PreparationStep<Contribute>>> = LazyLock::new(|| {
         .iter()
         .chain(super::mssql::operational_sections::STEPS)
         .map(|step| step.map(|run| Arc::new(run) as Contribute))
-        .chain(super::mssql::operational_sections::LABELLED.iter().cloned())
         .collect()
 });
 
@@ -238,12 +214,13 @@ pub fn shared_sections(shared: &mut Snapshot, owner: Engine, roster: &Roster) ->
 #[cfg(test)]
 mod tests {
     use super::Snapshot;
-    use crate::analysis::labelled::explain_scan;
-    use crate::test_support::{DATABASE_PROPERTIES, instance_resources, own_report, performance_counters};
+    use crate::test_support::{
+        DATABASE_PROPERTIES, instance_resources, own_report, performance_counters, scanned_labels,
+    };
     use culprit_check_kit::own_reports::ReportBody;
     use culprit_model::EngineId;
     use culprit_model::coverage::{SourceOutcome, SourceState};
-    use culprit_mssql_portable::capture::LabelledSection;
+    use culprit_mssql::own_reports::MssqlReportKind;
 
     fn snapshot_with_placeholders(engine: EngineId) -> Snapshot {
         let mut snapshot = crate::analysis::waits::snapshot_with(engine);
@@ -330,9 +307,9 @@ mod tests {
         let unavailable = (
             culprit_mssql::resources::instance::report::unavailable(),
             vec![culprit_mssql::resources::performance::report::snapshot(&[], source).unwrap().unwrap()],
-            explain_scan(LabelledSection::MemoryClerks, &raw).unwrap().unwrap(),
+            scanned_labels(MssqlReportKind::MemoryClerks, &raw).unwrap().unwrap(),
             culprit_mssql::catalog::database_properties::missing_original(SourceState::Unavailable),
-            explain_scan(LabelledSection::SuspectPages, &raw).unwrap().unwrap(),
+            scanned_labels(MssqlReportKind::SuspectPages, &raw).unwrap().unwrap(),
         );
         assert_eq!(unavailable.0.source_state, SourceState::Unavailable);
         assert_eq!(unavailable.1.len(), 1);

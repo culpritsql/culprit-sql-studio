@@ -11,9 +11,7 @@ async fn analyze(reader: &OutboxCaptureReader, connection: &str, id: &str) -> Re
             connection,
             observation_id: id,
             analysis: LocalCaptureAnalysisKind::Mssql(
-                culprit_core::local_capture_analysis::MssqlCaptureAnalysis::Section(
-                    culprit_mssql_portable::capture::LabelledSection::PoolSettings,
-                ),
+                culprit_core::local_capture_analysis::MssqlCaptureAnalysis::PoolSettings,
             ),
             operation: guard.handle(),
         })
@@ -77,9 +75,7 @@ async fn local_pool_settings_refuse_wrong_connection_cancelled_byte_limited_and_
                 connection: "local-evidence",
                 observation_id: id,
                 analysis: LocalCaptureAnalysisKind::Mssql(
-                    culprit_core::local_capture_analysis::MssqlCaptureAnalysis::Section(
-                        culprit_mssql_portable::capture::LabelledSection::PoolSettings
-                    )
+                    culprit_core::local_capture_analysis::MssqlCaptureAnalysis::PoolSettings
                 ),
                 operation
             })

@@ -90,7 +90,7 @@ fn a_local_report_is_shown_by_its_own_engine_only() {
 
 #[test]
 fn a_later_scan_keeps_a_history_beside_its_own_facts() {
-    let mut scan = Scan(vec![HostFact::Well, HostFact::River(RiverFact::Level(1))]);
+    let mut scan = Scan::of_the_river(vec![HostFact::Well, HostFact::River(RiverFact::Level(1))]);
     RiverFact::keep_history(&mut scan, Box::new(vec![Tide(3)])).unwrap();
     assert_eq!(scan.facts().collect::<Vec<_>>(), [&RiverFact::Level(1), &RiverFact::Level(3)]);
 }

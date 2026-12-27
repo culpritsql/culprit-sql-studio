@@ -1,7 +1,7 @@
 //! Reads whose capture is a report of its own.
 
 use crate::telemetry::publication::SelectedContext;
-use crate::{LocalCaptureAnalysisKind, LocalSnapshotReport, telemetry::*};
+use crate::telemetry::*;
 use culprit_model::error_detail::DeliveryProblem;
 use culprit_model::{Engine, Result, SourceId};
 use culprit_protocol::MeaningKey;
@@ -13,9 +13,7 @@ pub(crate) type CaptureRegistration =
 #[derive(Clone, Copy)]
 pub(crate) struct SelectedReport {
     pub source: &'static str,
-    pub kind: LocalCaptureAnalysisKind,
     pub publish: fn(&CollectionDescription) -> Result<SelectedContext<'_>>,
-    pub project: fn(&CapturedOperationalRead) -> Result<LocalSnapshotReport>,
 }
 
 static BUILTIN_READS: &[CaptureRegistration] = &[crate::engines::mssql::suspect_pages::REGISTRATION];
@@ -76,31 +74,4 @@ pub(crate) fn check_declared_row(source: &CollectionDescription, record: &Teleme
 pub(crate) fn selected_publication(source: &CollectionDescription) -> Result<Option<SelectedContext<'_>>> {
     let Some(read) = DeclaredCapture::from_description(source)? else { return Ok(None) };
     (read.registration.meaning.publish)(source).map(Some)
-}
-
-/// Only selected-report declarations can use this path. They do not populate a scan or imply scan coverage.
-pub(crate) fn project_selected_report(
-    read: &CapturedOperationalRead,
-    requested: Option<LocalCaptureAnalysisKind>,
-) -> Result<Option<LocalSnapshotReport>> {
-    let Some(declared) = DeclaredCapture::from_description(&read.description)? else { return Ok(None) };
-    let SelectedReport { kind, project, .. } = declared.registration.meaning;
-    if requested.is_some_and(|requested| requested != kind)
-        || read
-            .description
-            .observation
-            .snapshot()
-            .is_none_or(|snapshot| !kind.accepts_snapshot_dataset(snapshot.dataset))
-    {
-        return Err(DeliveryProblem::UnsupportedSchema.error());
-    }
-    let owner = read.description.target.engine();
-    culprit_model::OwnerVisitor::walk(read, &mut |id| *id == owner)
-        .map_err(|_| culprit_model::locate_error!(DeliveryProblem::Integrity.error()))?;
-    declared.check_description()?;
-    let report = project(read)?;
-    if report.kind() != kind {
-        return Err(culprit_model::locate_error!(DeliveryProblem::Integrity.error()));
-    }
-    Ok(Some(report))
 }

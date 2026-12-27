@@ -1,9 +1,9 @@
-use crate::{SnapshotDraft as Snapshot, analysis::labelled::explain_scan};
+use crate::{SnapshotDraft as Snapshot, test_support::scanned_labels};
 use culprit_model::time::SourceContinuity;
 use culprit_model::{Counter, DatabaseIdentity, UtcInstant};
 use culprit_model::{GenericSection, Result, t};
+use culprit_mssql::own_reports::MssqlReportKind;
 use culprit_mssql::suspect_pages::{self, READ, SuspectPageRow, SuspectPagesRead, SuspectPagesScope, sample};
-use culprit_mssql_portable::capture::LabelledSection;
 use culprit_protocol::{CapturedReadFields, CollectionDescriptionFields, ObservationFrame};
 
 fn read(active: &str, total: &str) -> SuspectPagesRead {
@@ -116,19 +116,19 @@ fn foreign_scan_or_unavailable_original_source_never_reuses_a_positive_point() {
     scan.identity = None;
     scan.server.database = "sample".into();
     scan.mssql_mut().unwrap().suspect_pages = Some(read("0", "3"));
-    assert!(explain_scan(LabelledSection::SuspectPages, &scan).unwrap().is_some());
+    assert!(scanned_labels(MssqlReportKind::SuspectPages, &scan).unwrap().is_some());
     scan.record_unavailable_evidence(
         culprit_mssql::suspect_pages::SOURCE,
         culprit_model::message!("view.suspect_pages.invalid"),
     );
-    assert!(explain_scan(LabelledSection::SuspectPages, &scan).is_err());
+    assert!(scanned_labels(MssqlReportKind::SuspectPages, &scan).is_err());
     scan.sources.clear();
     let database = scan.server.database.clone();
     scan.server.database = "another-database".into();
-    assert!(explain_scan(LabelledSection::SuspectPages, &scan).is_err());
+    assert!(scanned_labels(MssqlReportKind::SuspectPages, &scan).is_err());
     scan.server.database = database;
     scan.server.engine = culprit_portable_roster::engine_ids::POSTGRES;
-    assert!(explain_scan(LabelledSection::SuspectPages, &scan).is_err());
+    assert!(scanned_labels(MssqlReportKind::SuspectPages, &scan).is_err());
 }
 
 #[test]
@@ -146,7 +146,7 @@ fn coverage_only_suspect_pages_belong_to_sql_server() {
         );
     }
 
-    let native = explain_scan(LabelledSection::SuspectPages, &sql_server).unwrap().unwrap();
+    let native = scanned_labels(MssqlReportKind::SuspectPages, &sql_server).unwrap().unwrap();
     assert_eq!(native.header.status, culprit_model::SectionStatus::Unavailable);
     assert_eq!(native.header.unavailable_reasons[0].message.to_string(), t!("engine.collected_analysis.not_captured"));
     assert!(native.body.values.is_empty());

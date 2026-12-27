@@ -9,8 +9,9 @@ use culprit_model::{
     resources::SpaceUsage,
 };
 use culprit_protocol::{
+    CollectionTarget,
     own_rows::{Lends, LendsMut},
-    own_scan::{LendsCatalog, LendsPlans, LentPlan, ScanMeasures},
+    own_scan::{LendsCatalog, LendsPlans, LentPlan, ScanMeasures, ScanSubject},
 };
 use serde::{Deserialize, Serialize};
 use ts_rs::TS;
@@ -139,6 +140,12 @@ where
         Index: 'a,
     {
         self.indexes.iter().filter_map(|index| Some((&index.base, index.own()?)))
+    }
+}
+
+impl ScanSubject for SnapshotDraft {
+    fn is_about(&self, target: &CollectionTarget) -> bool {
+        self.matches_captured_database(target)
     }
 }
 

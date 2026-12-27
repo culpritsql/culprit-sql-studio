@@ -2,11 +2,10 @@
 
 use crate::evidence::EvidenceCapture;
 use crate::evidence::NativeProjection;
-use crate::retained_synthesis::remap_integrity;
 use crate::telemetry::*;
 use culprit_evidence::analytical::evidence::EvidenceFamily;
+use culprit_model::coverage::SourceOutcome;
 use culprit_model::{Result, Roster, error_detail::DeliveryProblem};
-use culprit_model::{coverage::SourceOutcome, locate_error};
 mod incident_history;
 mod mssql;
 pub use incident_history::{incident_history, incident_history_in};
@@ -27,7 +26,6 @@ pub mod cleanup;
 pub use cleanup::{cleanup, cleanup_in};
 pub use mssql::compilation::compilation_in;
 pub use mssql::completed_spills::{completed_spills, completed_spills_in};
-pub use mssql::labelled_sections::labelled_section_in;
 mod engine_report;
 pub use engine_report::engine_report_in;
 mod focused_requests;
@@ -89,16 +87,6 @@ fn admit_selected(capture: &EvidenceCapture, roster: &culprit_model::Roster) -> 
 }
 
 use culprit_evidence::original_projection::admit_captures_in;
-
-/// A typed archive API can request the original's own declared report. The registration
-/// selects and checks both its native dataset and its report kind.
-fn selected_report(capture: &EvidenceCapture) -> Result<crate::LocalSnapshotReport> {
-    let snapshot = capture.source().observation.snapshot().ok_or_else(|| locate_error!(invalid()))?;
-    let read = CapturedState::reconstruct_selected(capture, snapshot.dataset)?;
-    super::collected_evidence::native_operations::project_selected_report(read.as_read(), None)
-        .map_err(|cause| remap_integrity(&cause, |error| locate_error!(error)))?
-        .ok_or_else(|| locate_error!(invalid()))
-}
 
 /// Project the selected operational original with the same declared meaning used by retained analysis.
 #[cfg(any(test, feature = "test-support"))]

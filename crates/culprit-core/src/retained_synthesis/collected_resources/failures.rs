@@ -2,11 +2,10 @@
 //! gap and an incomplete warehouse read both qualify the report without erasing rows.
 use super::{
     CapturedState, DeliveryProblem, EvidenceCapture, EvidenceFamily, NativeProjection, Result, Roster, invalid,
-    remap_integrity,
 };
 use crate::{
     RetainedFailureReport, collected_resource_analysis::CollectedResourceAnalysis, facts::NativeFailureRead,
-    telemetry::CollectionDescription,
+    retained_synthesis::remap_integrity, telemetry::CollectionDescription,
 };
 use culprit_evidence::original_projection::{admit_records_in, validate_native_records};
 use culprit_model::locate_error;

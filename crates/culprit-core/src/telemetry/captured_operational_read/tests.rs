@@ -1,6 +1,7 @@
 //! Controlled native facts test structural retention; the fixture issues no archive authentication.
-use crate::analysis::labelled::captured_coverage;
 use crate::telemetry::NativeDataset;
+use crate::test_support::captured_labels;
+use culprit_mssql::own_reports::MssqlReportKind;
 use culprit_mssql_portable::capture::{LabelledSection, MssqlDataset};
 use culprit_protocol::capture_history::MAX_RECORDED_OPERATIONAL_READS;
 use culprit_protocol::captured_snapshot::{CapturedSnapshotOrigin, CapturedSnapshotPosition};
@@ -12,7 +13,7 @@ use crate::telemetry::{ExportedRecord, SnapshotDataset, SourceObservation, State
 use culprit_model::{
     CaptureIdentity, CaptureRevision, StateSourceCoverage, error::ErrorCode, error_detail::DeliveryProblem,
 };
-use culprit_model::{MeasurementScope, coverage::SourceState};
+use culprit_model::{MeasurementScope, SectionStatus, coverage::SourceState};
 use culprit_model::{NativeIdentity, SharedResourceIdentity, SharedResourceKind, SourceContinuity};
 use culprit_model::{
     native_counters::{CounterUnit, NativeCounterSample, NativeCounterSet},
@@ -176,7 +177,7 @@ fn all_original_sources_positions_and_exact_values_survive_roundtrip_without_nat
     assert_eq!(context.partition, original.description.partition);
     assert_eq!(context.observed_from, "2026-11-18T12:00:00.000000001Z");
     assert_eq!(restored.source_coverage(culprit_mssql::read_sources::resources::MEMORY_CLERKS.id).unwrap().records, 2);
-    assert!(captured_coverage(LabelledSection::MemoryClerks, &restored).is_ok());
+    assert!(captured_labels(MssqlReportKind::MemoryClerks, &restored).is_ok());
     assert!(!String::from_utf8(bytes).unwrap().contains("native-read"));
     let crate::ObservationBody::CounterSet(sample) = &restored.observations[0].body else { panic!() };
     assert_eq!(sample.counters[0].value.integer(), Some(9_007_199_254_740_993));
@@ -244,7 +245,7 @@ fn a_filtered_body_cannot_claim_complete_and_a_partial_body_preserves_original_o
         partial.captured_references().unwrap().iter().map(|row| row.row_ordinal).collect::<Vec<_>>(),
         vec![0, 2]
     );
-    assert!(captured_coverage(LabelledSection::MemoryClerks, &partial).is_ok());
+    assert!(captured_labels(MssqlReportKind::MemoryClerks, &partial).is_ok());
 }
 
 #[test]
@@ -372,7 +373,7 @@ fn native_partial_unavailable_and_unknown_member_are_independent_from_body_compl
     header.sources[0] =
         StateSourceCoverage::observed(culprit_mssql::read_sources::resources::MEMORY_CLERKS.id.into(), 2, false);
     let partial = bind(original.description, original.observations, true);
-    assert_eq!(captured_coverage(LabelledSection::MemoryClerks, &partial).unwrap().state, SourceState::Partial);
+    assert_eq!(captured_labels(MssqlReportKind::MemoryClerks, &partial).unwrap().header.status, SectionStatus::Partial);
     assert!(partial.read_complete);
     let mut description = partial.description;
     let SourceObservation::Snapshot { snapshot: header, header: None, scope: None } = &mut description.observation
@@ -397,7 +398,10 @@ fn native_partial_unavailable_and_unknown_member_are_independent_from_body_compl
     };
     header.sources[1] = StateSourceCoverage::observed(header.sources[1].source.clone(), 1, false);
     let unavailable = bind(description, vec![partial.observations[2].clone()], true);
-    assert_eq!(captured_coverage(LabelledSection::MemoryClerks, &unavailable).unwrap().state, SourceState::Unavailable);
+    assert_eq!(
+        captured_labels(MssqlReportKind::MemoryClerks, &unavailable).unwrap().header.status,
+        SectionStatus::Unavailable
+    );
     assert!(!unavailable.context().unwrap().has_qualified_local_owner());
     assert!(unavailable.read_complete, "all original selected bodies remain retained despite partial native scope");
     let header = unavailable.description.observation.snapshot().unwrap();
@@ -459,7 +463,7 @@ fn generic_operational_capture_is_not_a_clerk_read_when_scope_dataset_or_family_
         } else {
             let other = bind(description, observations, true);
             assert!(other.is_valid());
-            assert!(captured_coverage(LabelledSection::MemoryClerks, &other).is_err());
+            assert!(captured_labels(MssqlReportKind::MemoryClerks, &other).is_err());
         }
     }
 }
@@ -487,7 +491,7 @@ fn the_generic_carrier_preserves_other_operational_snapshot_domains_without_gran
         assert_eq!(retained.description.observation.snapshot().unwrap().dataset, dataset);
         assert_eq!(retained.source_coverage("declared-native-family").unwrap().state, SourceState::Unavailable);
         assert!(
-            captured_coverage(LabelledSection::MemoryClerks, &retained).is_err(),
+            captured_labels(MssqlReportKind::MemoryClerks, &retained).is_err(),
             "a shared physical stream does not grant another report family"
         );
     }

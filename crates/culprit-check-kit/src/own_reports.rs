@@ -262,6 +262,16 @@ macro_rules! own_reports {
                     $($(Self::$label(_) => $kinds::$label,)+)?
                 }
             }
+
+            /// The section with its declaration, if the report is one of labels and values.
+            pub fn labels(
+                &self,
+            ) -> Option<(&'static $crate::sections::GenericDecl, &::culprit_model::GenericSection)> {
+                match self {
+                    $(Self::$kind(_) => None,)+
+                    $($(Self::$label(section) => Some((&$decl, section)),)+)?
+                }
+            }
         }
 
         impl $crate::own_reports::OwnReport for $reports {
@@ -529,8 +539,10 @@ mod tests {
         assert!(report.header(DetailSection::new(report.id(), origin(), None)).is_err());
         assert_eq!(serde_json::to_value(SavedBody(&report)).unwrap(), json!(open));
         assert_eq!(report.shown(policy).only().unwrap()["entries"], json!({"available": 0, "presented": 0}));
+        assert!(report.labels().is_some_and(|(decl, section)| decl.id == LOCKS.id && *section == open));
         assert_eq!(*report.into_labels().unwrap(), open);
-        assert!(River::River(Box::new(Level { metres: 3 })).into_labels().is_err());
+        let river = River::River(Box::new(Level { metres: 3 }));
+        assert!(river.labels().is_none() && river.into_labels().is_err());
 
         // A read that doesn't hold up is refused, and the section stays and says so.
         let broken = LOCKS.explained(&context, Err(EngineRefusal::InvalidSource.into()));

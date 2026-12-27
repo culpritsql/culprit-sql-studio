@@ -198,7 +198,13 @@ impl<'a, Fact, Dataset: Copy + 'a> SavedRead<'a, Fact, Dataset> {
     }
 }
 
-impl<Fact, Dataset> SavedRead<'_, Fact, Dataset> {
+impl<'a, Fact, Dataset> SavedRead<'a, Fact, Dataset> {
+    /// For a report that is about exactly one source.
+    pub fn only_source(&self) -> Result<&'a StateSourceCoverage> {
+        let [coverage] = self.sources[..] else { return Err(locate_error!(broken())) };
+        Ok(coverage)
+    }
+
     pub(super) fn is_of<Narrow: Copy>(&self, dataset: DatasetFields<Narrow>) -> bool
     where
         Dataset: From<Narrow> + PartialEq,
@@ -244,7 +250,16 @@ impl<Fact, Dataset> SavedRead<'_, Fact, Dataset> {
 /// A whole capture that a scan keeps beside its own facts. Its engine explains it like one from the archive.
 pub trait LendsRead<Own: FactOwner> {
     /// Refused if the capture is of another dataset or doesn't hold together.
-    fn lend_read(&self, dataset: DatasetFields<Own::Dataset>) -> Result<SavedRead<'_, Own, Own::Dataset>>;
+    fn lend_read(&self, dataset: DatasetFields<Own::Dataset>) -> Result<SavedRead<'_, Own, Own::Dataset>> {
+        self.lend_sources(dataset, None)
+    }
+
+    /// The same for a report about `only` some sources of the capture.
+    fn lend_sources(
+        &self,
+        dataset: DatasetFields<Own::Dataset>,
+        only: Option<&[&str]>,
+    ) -> Result<SavedRead<'_, Own, Own::Dataset>>;
 }
 
 impl<Own, Source, Row> LendsRead<Own> for CapturedSnapshotRead<Source, Row>
@@ -255,13 +270,17 @@ where
         + Lends<Own>,
     Row: StoredRow + Lends<Own> + Clone,
 {
-    fn lend_read(&self, dataset: DatasetFields<Own::Dataset>) -> Result<SavedRead<'_, Own, Own::Dataset>> {
+    fn lend_sources(
+        &self,
+        dataset: DatasetFields<Own::Dataset>,
+        only: Option<&[&str]>,
+    ) -> Result<SavedRead<'_, Own, Own::Dataset>> {
         if !self.is_valid() {
             return Err(locate_error!(crate::invalid_page()));
         }
         let (source, capture) = (&self.description, &self.origin.capture);
         let rows = self.observations.iter().map(|row| LentRow::stored(row, row.lend()));
-        SavedRead::lend(source, capture, source.lend(), rows, self.read_complete, None)?.narrow(Some, dataset)
+        SavedRead::lend(source, capture, source.lend(), rows, self.read_complete, only)?.narrow(Some, dataset)
     }
 }
 

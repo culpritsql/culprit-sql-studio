@@ -7,11 +7,9 @@ use culprit_protocol::reports::{
 use serde::{Deserialize, Serialize};
 use ts_rs::TS;
 
-// One declaration binds the dataset and the typed report. Each of these reports has a reader of its own; only the
-// sections of labels and values are made here.
+// One declaration binds the dataset and the typed report. Each of these reports has a reader of its own.
 macro_rules! native_analyses {
     ($kind:ident, $report:ident,
-     $(sections $section:ident($of:ty) => $section_datasets:path, $explain:path;)?
      specialized { $($other:ident => $plan:expr),* $(,)? },
      snapshots { $($name:ident($body:ty) => $datasets:expr),* $(,)? }) => {
         #[derive(Clone, Copy, Debug, PartialEq, Eq, serde::Serialize, serde::Deserialize, ts_rs::TS)]
@@ -20,44 +18,26 @@ macro_rules! native_analyses {
         pub enum $kind {
             $($other,)*
             $($name,)*
-            // Whoever names an analysis doesn't see which of them are sections.
-            $(#[serde(untagged)] $section($of),)?
         }
         impl $kind {
             pub(super) fn all() -> impl Iterator<Item = Self> {
                 [$(Self::$other,)* $(Self::$name,)*].into_iter()
-                    $(.chain(<$of>::ALL.iter().copied().map(Self::$section)))?
             }
             pub(super) fn read_plan(self) -> crate::LocalCaptureReadPlan {
                 match self {
                     $(Self::$other => $plan,)*
                     $(Self::$name => crate::LocalCaptureReadPlan::Snapshot($datasets),)*
-                    $(Self::$section(section) => crate::LocalCaptureReadPlan::Snapshot($section_datasets(section)),)?
-                }
-            }
-
-            pub(crate) fn report_from_snapshot(
-                self,
-                read: &crate::telemetry::CapturedOperationalRead,
-            ) -> culprit_model::Result<$report> {
-                match self {
-                    $(Self::$other => Err(culprit_model::error_detail::DeliveryProblem::UnsupportedSchema.error()),)*
-                    $(Self::$name => Err(culprit_model::error_detail::DeliveryProblem::UnsupportedSchema.error()),)*
-                    $(Self::$section(section) =>
-                        $explain(section, read).map(|report| $report::$section { section, report: Box::new(report) }),)?
                 }
             }
         }
         #[derive(Debug)]
         pub enum $report {
             $( $name(Box<$body>), )*
-            $( $section { section: $of, report: Box<culprit_model::GenericSection> }, )?
         }
         impl $report {
             pub(super) fn kind(&self) -> $kind {
                 match self {
                     $( Self::$name(_) => $kind::$name, )*
-                    $( Self::$section { section, .. } => $kind::$section(*section), )?
                 }
             }
         }

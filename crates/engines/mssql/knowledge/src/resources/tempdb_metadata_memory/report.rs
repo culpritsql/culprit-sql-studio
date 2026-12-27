@@ -7,9 +7,12 @@ use culprit_model::{
     SectionValue, SourceOutcome, SourceState, StateSourceCoverage, UtcInstant, catalog_key, locate_error, message,
     native_counters::NativeCounterSet,
 };
-use culprit_protocol::NativeReadContext;
+use culprit_protocol::{NativeReadContext, own_rows::HostRow, saved_report::OwnRead};
 
-use crate::labelled::LabelledRead;
+use crate::{
+    facts::snapshot::FactIn,
+    resources::{performance::report::counter_set, pool::operational::lent_pool},
+};
 
 use super::{
     MSSQL_TEMPDB_METADATA_FEATURE_KIND, TempdbMetadataConsumer, TempdbMetadataFeature, invalid,
@@ -51,8 +54,10 @@ fn validate_header(
     Ok(())
 }
 
-pub(crate) fn explain_saved(read: &LabelledRead<'_>) -> Result<GenericSection> {
-    explain_samples(&read.context, read.coverage, &read.counters()?, read.read_complete)
+pub(crate) fn explain_saved<Row: HostRow>(read: &OwnRead<'_, FactIn<Row>>) -> Result<GenericSection> {
+    lent_pool::<Row>(read)?;
+    let samples = read.rows.iter().map(|row| Ok((row.sample.key, counter_set(row)?))).collect::<Result<Vec<_>>>()?;
+    explain_samples(&read.context, read.only_source()?, &samples, read.is_complete())
 }
 
 fn explain_samples(

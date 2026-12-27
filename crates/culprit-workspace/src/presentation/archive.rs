@@ -38,7 +38,6 @@ mod activity;
 mod capacity;
 mod operations;
 mod queries;
-mod sections;
 
 pub fn present_captures(
     service: &EvidenceService,
@@ -89,7 +88,6 @@ fn present_selected(
         Some(Analysis::WaitCounters) => view.wait_counters(),
         Some(Analysis::Cleanup) => view.cleanup(),
         Some(Analysis::ConnectionOutcomes) => view.connection_outcomes(),
-        Some(Analysis::Section(asked)) => view.section(asked),
         Some(Analysis::Report(asked)) => view.engine_report(asked),
     }
 }

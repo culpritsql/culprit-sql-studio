@@ -1,24 +1,16 @@
-//! Tell the Warehouse which sections of labels and values its archive can be read as, and which reports only one
-//! engine has. Only their engine knows that.
-use super::{Analysis, ArchivedReport, ArchivedSection};
-use culprit_core::{EngineReportKind, analysis::labelled::labelled, telemetry::NativeDataset};
+//! Tell the Warehouse which reports of only one engine its archive can be read as. Only their engine knows that.
+use super::{Analysis, ArchivedReport};
+use culprit_core::EngineReportKind;
 use culprit_evidence::analytical::evidence::EvidenceFamily;
-use culprit_mssql_portable::capture::LabelledSection;
 use std::sync::LazyLock;
 
 /// Everything that an archived capture can be explained as.
 pub fn archive_analyses() -> &'static [Analysis] {
     static ALL: LazyLock<Vec<Analysis>> = LazyLock::new(|| {
-        let sections = LabelledSection::ALL.iter().filter_map(|&section| archived(section)).map(Analysis::Section);
         let reports = EngineReportKind::of_captures().filter_map(archived_as).map(Analysis::Report);
-        Analysis::OWN.iter().copied().chain(sections).chain(reports).collect()
+        Analysis::OWN.iter().copied().chain(reports).collect()
     });
     &ALL
-}
-
-/// The section behind a name that the archive was asked for.
-pub(crate) fn archived_section(asked: ArchivedSection) -> Option<LabelledSection> {
-    LabelledSection::ALL.iter().copied().find(|&section| archived(section) == Some(asked))
 }
 
 /// The report behind a name that the archive was asked for.
@@ -36,12 +28,6 @@ fn archived_as(kind: EngineReportKind) -> Option<ArchivedReport> {
     let family = families.next()??;
     // One request opens one family. Datasets of two families would need two reports.
     families.all(|other| other == Some(family)).then_some(ArchivedReport { name, family })
-}
-
-fn archived(section: LabelledSection) -> Option<ArchivedSection> {
-    let owner = labelled(section);
-    let dataset = owner.dataset.try_map_native(|native| Some(NativeDataset::Mssql(native)))?;
-    Some(ArchivedSection { name: owner.archive.name()?, family: EvidenceFamily::from_stream(dataset.stream())? })
 }
 
 #[cfg(test)]

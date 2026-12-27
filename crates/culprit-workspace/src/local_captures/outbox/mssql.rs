@@ -5,8 +5,7 @@ use culprit_protocol::TelemetryStream;
 use culprit_protocol::captured_snapshot::{CapturedReadRef, CapturedRecordReference, CapturedStreamRows};
 
 use culprit_core::collected_analysis::CollectedAnalysisRecord;
-use culprit_core::local_capture_analysis::MssqlCaptureAnalysis as Analysis;
-use culprit_mssql_portable::capture::LabelledSection;
+use culprit_core::{facts::mssql::resources::pool, local_capture_analysis::MssqlCaptureAnalysis as Analysis};
 pub(super) fn snapshot(
     capture: CompletedSnapshot,
     kind: Analysis,
@@ -14,7 +13,7 @@ pub(super) fn snapshot(
     roster: &culprit_model::Roster,
 ) -> Result<LocalCapturedAnalysis> {
     match kind {
-        Analysis::Section(LabelledSection::PoolSettings) => explain_pool_settings(capture)
+        Analysis::PoolSettings => explain_pool_settings(capture)
             .map(|read| LocalCapturedAnalysis::Mssql(MssqlCapturedAnalysis::PoolSettings(Box::new(read)))),
         _ => snapshot_report(LocalCaptureAnalysisKind::Mssql(kind), operational_original(capture)?, owner, roster),
     }
@@ -125,6 +124,6 @@ fn explain_pool_settings(capture: CompletedSnapshot) -> Result<LocalPoolSettings
     let collected_until = capture.collected_until().into();
     let bytes_read = capture.bytes_read();
     let read = Box::new(capture.into_pool_settings_read()?);
-    let report = Box::new(culprit_core::analysis::labelled::explain_captured(LabelledSection::PoolSettings, &read)?);
+    let report = Box::new(pool::settings::report::explain_capture(&read)?);
     Ok(LocalPoolSettings { connection, read, report, collected_from, collected_until, bytes_read })
 }

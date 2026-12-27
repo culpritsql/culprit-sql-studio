@@ -1,5 +1,4 @@
-//! SQL Server reports declare the source and population behind each saved section that has a screen of its own. The
-//! others are only labels and values, and `labelled` describes those.
+//! SQL Server reports declare the source and population behind each saved section that has a screen of its own.
 use culprit_check_kit::sections::DetailSection;
 use culprit_model::{Result, SectionHeader};
 

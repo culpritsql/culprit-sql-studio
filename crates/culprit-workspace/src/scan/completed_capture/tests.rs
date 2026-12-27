@@ -74,11 +74,8 @@ fn exact_repeated_claims_remain_valid_but_unknown_attestation_and_cancellation_d
     );
     // Analysis choice is not capture identity. Each real reader still authenticates its selected native family.
     let mut other_analysis = input(&delivery, &first, &cancellation);
-    other_analysis.analysis = CompletedCaptureAnalysis::new(culprit_core::LocalCaptureAnalysisKind::Mssql(
-        culprit_core::local_capture_analysis::MssqlCaptureAnalysis::Section(
-            culprit_mssql_portable::capture::LabelledSection::MemoryClerks,
-        ),
-    ));
+    other_analysis.analysis =
+        CompletedCaptureAnalysis::new(crate::capture_fixtures::own_reports::memory_clerks::ANALYSIS);
     assert!(validate_selection(&[input(&delivery, &first, &cancellation), other_analysis]).is_ok());
     assert!(validate_selection(&[input(&delivery, &absent, &cancellation)]).is_err());
     cancellation.cancel();

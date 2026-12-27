@@ -1,12 +1,13 @@
 use super::{CapturedOperationalRead, CollectionDescription, SourceState, StateSourceCoverage, TelemetryRecord, bind};
-use crate::analysis::labelled::captured_coverage;
 use crate::telemetry::NativeDataset;
 use crate::telemetry::{SnapshotDataset, SourceObservation, StateSnapshotDescription};
+use crate::test_support::captured_labels;
 use culprit_model::Counter;
 use culprit_model::SourceContinuity;
 use culprit_model::plan::digest;
+use culprit_mssql::own_reports::MssqlReportKind;
 use culprit_mssql::resources::hyperscale_log_components::{HYPERSCALE_LOG_COMPONENTS_SOURCE, HyperscaleLogComponent};
-use culprit_mssql_portable::capture::{LabelledSection, MssqlDataset};
+use culprit_mssql_portable::capture::MssqlDataset;
 use culprit_protocol::{CollectionTarget, SourcePartition};
 
 pub(super) fn component_read() -> CapturedOperationalRead {
@@ -71,7 +72,7 @@ fn component_capture_retains_original_positions_namespace_and_native_unknowns() 
     omitted.read_complete = false;
     assert!(omitted.is_valid());
     assert_eq!(omitted.source_coverage(HYPERSCALE_LOG_COMPONENTS_SOURCE).unwrap().records, 1);
-    assert!(captured_coverage(LabelledSection::MemoryClerks, &omitted).is_err());
+    assert!(captured_labels(MssqlReportKind::MemoryClerks, &omitted).is_err());
 }
 
 #[test]

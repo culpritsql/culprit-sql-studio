@@ -12,16 +12,16 @@ use crate::{
     publication::LocalPointKind,
 };
 use culprit_model::{
-    Counter, Coverage, Error, ErrorCode, LocalizedText, Result, Source, SourceContinuity, SourceState,
+    Counter, Coverage, Error, ErrorCode, GenericSection, LocalizedText, Result, Source, SourceContinuity, SourceState,
     StateSourceCoverage, UtcInstant, coverage::source_outcome, i18n::MessageValue, message,
 };
-use culprit_mssql_portable::{ID, capture::LabelledSection};
+use culprit_mssql_portable::ID;
 use culprit_protocol::{
     CapturedRead, CollectionBudget, CollectionDescription, CollectionDescriptionFields, CollectionStop,
     CollectionTarget, DatasetFields, EngineTypes, NativeReadContext, ObservationFrame, Sample, SourcePartition,
     StateSnapshotDescription, TelemetryStream,
-    captured_snapshot::CapturedSnapshotRead,
-    own_rows::{RowSource, StoredRow, describe},
+    own_rows::{HostRow, RowSource, StoredRow, describe},
+    saved_report::OwnRead,
 };
 use serde::{Deserialize, Serialize};
 use ts_rs::TS;
@@ -32,8 +32,6 @@ pub use section::{SECTION, build_section, from_retained, from_scan};
 
 pub const SOURCE: &str = "suspect_pages";
 pub const CAPTURE_SOURCE: &str = "suspect-page-history-state";
-/// The name of [`SECTION`] among SQL Server's sections of labels and values.
-pub const LABELLED: LabelledSection = LabelledSection::SuspectPages;
 pub const MAX_ROWS: u32 = 1;
 /// How many damaged pages the query names, the ones that were seen last. `TOP` in [`QUERY`] is the same number.
 pub const MAX_PAGES: usize = 10;
@@ -504,12 +502,36 @@ pub fn read_rows<Source: OwnSource>(
     READ.retain(recorded_description(source)?, rows.iter().map(|row| recorded_sample(*row)), read_complete)
 }
 
-pub fn read_capture<Source: OwnSource>(read: &CapturedSnapshotRead<Source, Source::Row>) -> Result<SuspectPagesRead> {
-    if !read.is_valid() {
+/// The section of a capture that the host lends.
+pub(crate) fn explain_saved<Row: HostRow>(read: &OwnRead<'_, FactIn<Row>>) -> Result<GenericSection> {
+    let Some(MssqlFact::SuspectPagesScope { native_database, database_writable }) = read.scope else {
+        return invalid();
+    };
+    if read.source != READ.selected.source {
         return invalid();
     }
-    let rows: Vec<_> = read.observations.iter().collect();
-    read_rows(&read.description, &rows, read.read_complete)
+    let (observed_from, observed_until) = read.context.read_times()?;
+    let description = CollectionDescriptionFields {
+        target: read.context.target.clone(),
+        partition: read.context.partition.clone(),
+        source: READ.source_id(),
+        continuity: read.continuity.clone(),
+        observation: ObservationFrame::Snapshot {
+            observed_from,
+            observed_until,
+            records: read.records,
+            sources: read.declared.to_vec(),
+        },
+        scope: SuspectPagesScope::Selected {
+            native_database: (**native_database).clone(),
+            database_writable: *database_writable,
+        },
+    };
+    let rows = read.rows.iter().map(|row| match row.own()? {
+        MssqlFact::SuspectPages(sample) if row.sample.is_plain() => Ok(&**sample),
+        _ => invalid(),
+    });
+    (READ.selected.section)(&READ.retain(description, rows, read.is_complete())?)
 }
 
 #[cfg(test)]

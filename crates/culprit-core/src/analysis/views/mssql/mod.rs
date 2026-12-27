@@ -45,7 +45,6 @@ mod instance_resources {
         mod tests;
     }
 }
-pub mod labelled;
 #[cfg(test)]
 mod memory_clerks {
     mod tests;

@@ -1,18 +1,16 @@
 //! Manufactured retained-history states shared by SDK, local originals and both physical codecs.
-use super::{CollectionDescription, RowReceipt, SnapshotDataset, SourceObservation, TelemetryRecord};
+use super::{CollectionDescription, RowReceipt, SourceObservation, TelemetryRecord};
 use crate::capture_fixtures::{
     assert_operational_capture,
     performance_counters::database::{DatabasePerformanceCounterCase, database_performance_counter_evidence},
 };
 use culprit_core::evidence::{CommittedRange, EvidenceCapture, NativeProjection};
-use culprit_core::telemetry::NativeDataset;
 use culprit_evidence::{
     analytical::evidence::EvidenceFamily,
     original_projection::{admit_records_in, validate_native_records},
 };
 use culprit_model::coverage::StateSourceCoverage;
 use culprit_mssql::suspect_pages::{self, CAPTURE_SOURCE as SUSPECT_PAGES_CAPTURE};
-use culprit_mssql_portable::capture::MssqlDataset;
 use culprit_protocol::{EXPORT_FORMAT_VERSION, REPRESENTATION_VERSION, SourcePartition, TelemetryStream};
 
 pub use culprit_core::telemetry::fixture::cases::SuspectPageHistoryCase;
@@ -114,7 +112,7 @@ pub fn suspect_page_history_evidence(case: SuspectPageHistoryCase) -> (Collectio
     } else {
         Vec::new()
     };
-    snapshot.dataset = SnapshotDataset::Native(NativeDataset::Mssql(MssqlDataset::SuspectPages));
+    snapshot.dataset = super::own_reports::suspect_pages::KIND.saved().unwrap().datasets[0];
     snapshot.records = rows.len() as u32;
     snapshot.sources = vec![if unavailable {
         StateSourceCoverage::unavailable(

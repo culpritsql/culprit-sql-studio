@@ -1,23 +1,8 @@
 //! Bind the owner's section preparation to the concrete retained report.
 
 use crate::NativeDetail;
-use crate::analysis::labelled::{explain_scan, labelled};
-use crate::analysis::pipeline::operational_reports::{Contribute, ReportPreparation, Step};
-use culprit_check_kit::preparation::PreparationStep;
+use crate::analysis::pipeline::operational_reports::Step;
 use culprit_mssql::{operational_sections as slot, own_reports as own};
-use culprit_mssql_portable::capture::LabelledSection;
-use std::sync::{Arc, LazyLock};
-
-/// One step for each section of labels and values.
-pub(in crate::analysis::pipeline) static LABELLED: LazyLock<Vec<PreparationStep<Contribute>>> = LazyLock::new(|| {
-    let step = |&section: &LabelledSection| {
-        let row = labelled(section);
-        row.slot.bind(Arc::new(move |report: &mut ReportPreparation<'_>| {
-            report.labelled(row.decl, |snapshot| explain_scan(section, snapshot));
-        }) as Contribute)
-    };
-    LabelledSection::ALL.iter().map(step).collect()
-});
 
 pub(in crate::analysis::pipeline) const STEPS: &[Step] = &[
     slot::PAGE_WAITS.bind(|report| report.scanned(own::page_waits::scanned, NativeDetail::PageWaits)),

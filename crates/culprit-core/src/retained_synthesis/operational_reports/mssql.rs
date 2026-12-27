@@ -3,7 +3,7 @@ use super::{
 };
 use crate::local_capture_analysis::{MssqlCaptureAnalysis, MssqlSnapshotReport};
 use crate::{EngineReport, EngineReportKind, evidence::NativeProjection, retained_synthesis::RetainedAccess};
-use culprit_model::locate_error;
+use culprit_model::{error_detail::DeliveryProblem, locate_error};
 use culprit_mssql::own_reports::{MemoryFailureReport, MssqlReport, MssqlReportKind};
 use culprit_mssql_portable::reports::task_space::TaskSpaceReport;
 use culprit_portable_roster::engine_ids::MSSQL;
@@ -55,7 +55,10 @@ impl MssqlCaptureAnalysis {
                     culprit_mssql::plan_cache::runtime::spills_report::explain_captured(read.as_read())?,
                 ))))
             }
-            _ => self.report_from_snapshot(read.as_read()).map(LocalSnapshotReport::Mssql),
+            // Neither is made of samples.
+            MssqlCaptureAnalysis::PageServerReads | MssqlCaptureAnalysis::PoolSettings => {
+                Err(DeliveryProblem::UnsupportedSchema.error())
+            }
         }
     }
 }

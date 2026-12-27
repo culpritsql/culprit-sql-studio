@@ -9,7 +9,7 @@ use crate::capture_fixtures::{
 };
 use culprit_core::Report;
 use culprit_mssql::facts::scan as mssql;
-use culprit_mssql_portable::capture::{LabelledSection, MssqlChangeCaptureFamily};
+use culprit_mssql_portable::capture::MssqlChangeCaptureFamily;
 use culprit_protocol::{capture_history::RecordedRead, captured_snapshot::CapturedSnapshotOrigin};
 
 async fn scan_and_replay(
@@ -78,16 +78,12 @@ async fn registered_numa_selection_preserves_the_original_node_read() {
 
 #[tokio::test]
 async fn registered_resource_and_settings_selections_preserve_their_distinct_receipts() {
-    scan_and_replay(
-        ScanAttachment::section(LabelledSection::PoolSettings),
-        pool_settings_evidence(PoolSettingsCase::Exact),
-        |report| {
-            let Some(RecordedPoolSettingsRead::Captured { read }) = mssql::pool_settings(&report.snapshot) else {
-                panic!()
-            };
-            (read.description.clone(), read.origin.clone())
-        },
-    )
+    scan_and_replay(ScanAttachment::POOL_SETTINGS, pool_settings_evidence(PoolSettingsCase::Exact), |report| {
+        let Some(RecordedPoolSettingsRead::Captured { read }) = mssql::pool_settings(&report.snapshot) else {
+            panic!()
+        };
+        (read.description.clone(), read.origin.clone())
+    })
     .await;
     scan_and_replay(
         ScanAttachment::MANAGED_INSTANCE_RESOURCES,

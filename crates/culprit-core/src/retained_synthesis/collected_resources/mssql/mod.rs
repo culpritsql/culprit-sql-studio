@@ -1,7 +1,6 @@
 pub(super) mod cache_entry_memory;
 pub(super) mod compilation;
 pub(super) mod completed_spills;
-pub(super) mod labelled_sections;
 pub(super) mod page_followup;
 pub mod page_server_reads;
 pub(super) mod page_waits;

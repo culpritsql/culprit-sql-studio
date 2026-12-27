@@ -371,13 +371,7 @@ async fn one_local_tool_explains_real_shared_clerk_captures_with_exact_values_co
         let server = server(&fixture, calls.clone());
         let (error, value) = culprit_model::i18n::scope_async(
             "fr",
-            analyze(
-                &server,
-                &fixture.manifest.capture.observation_id,
-                LocalCaptureAnalysisKind::Mssql(culprit_core::local_capture_analysis::MssqlCaptureAnalysis::Section(
-                    culprit_mssql_portable::capture::LabelledSection::MemoryClerks,
-                )),
-            ),
+            analyze(&server, &fixture.manifest.capture.observation_id, own(MssqlReportKind::MemoryClerks)),
         )
         .await;
         assert!(!error, "{value}");
@@ -420,14 +414,8 @@ async fn one_local_tool_explains_real_shared_clerk_captures_with_exact_values_co
         }
         assert!(text.len() <= 64 * 1024);
         assert_eq!(calls.load(Ordering::SeqCst), 0);
-        let (error, repeated) = analyze(
-            &server,
-            &fixture.manifest.capture.observation_id,
-            LocalCaptureAnalysisKind::Mssql(culprit_core::local_capture_analysis::MssqlCaptureAnalysis::Section(
-                culprit_mssql_portable::capture::LabelledSection::MemoryClerks,
-            )),
-        )
-        .await;
+        let (error, repeated) =
+            analyze(&server, &fixture.manifest.capture.observation_id, own(MssqlReportKind::MemoryClerks)).await;
         assert!(!error);
         assert_eq!(repeated, value);
     }
@@ -441,10 +429,7 @@ async fn selecting_the_wrong_local_family_never_returns_an_empty_success_or_cons
     let calls = Arc::new(AtomicUsize::new(0));
     let server = server(&fixture, calls.clone());
     let id = &fixture.manifest.capture.observation_id;
-    let expected =
-        LocalCaptureAnalysisKind::Mssql(culprit_core::local_capture_analysis::MssqlCaptureAnalysis::Section(
-            culprit_mssql_portable::capture::LabelledSection::MemoryClerks,
-        ));
+    let expected = own(MssqlReportKind::MemoryClerks);
     let (error, control) = analyze(&server, id, expected).await;
     assert!(!error && control["memory_clerks"].is_object(), "{control}");
     let (error, value) = call(&server, id).await;

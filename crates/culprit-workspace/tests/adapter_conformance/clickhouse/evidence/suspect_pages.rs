@@ -18,12 +18,7 @@ async fn suspect_pages_page_one_replays_only_the_committed_range_and_ordinal() {
         fixture.replies(fixture.rows.iter().map(|row| vec![row.clone()]).collect());
         let capture = replay(&fixture, &fixture.reader).await.unwrap();
         assert_readback(case, &capture, &source, &records, &fixture.range, &fixture.catalog);
-        let selected = culprit_core::retained_synthesis::collected_resources::labelled_section_in(
-            &capture,
-            &culprit_portable_roster::builtin_roster(),
-            culprit_mssql_portable::capture::LabelledSection::SuspectPages,
-        )
-        .unwrap();
+        let selected = crate::capture_fixtures::own_reports::suspect_pages::explain(&capture).unwrap();
         assert_eq!(selected.context.source, source);
         let expected_clock = (!records.is_empty()).then_some(assertions::ACQUIRED_AT);
         assert_eq!(selected.report.value("observed_at").map(|cell| cell.shown()).as_deref(), expected_clock);

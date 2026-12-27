@@ -8,7 +8,7 @@ use crate::{
         EngineRow, HostRow, KeptFact, Lends, MemberReads, SharedBody, StoredRow,
         test_support::{SavedRead as SavedCapture, SavedRow},
     },
-    own_scan,
+    own_scan::{self, ScanFacts},
 };
 use culprit_model::{
     CaptureIdentity, DatabaseIdentity, ErrorCode, ErrorDetail, MeasurementScope, NativeIdentity,
@@ -159,9 +159,15 @@ impl SavedReports for RiverFact {
         },
     ];
 
-    fn keep<Scan: ScanFacts<Self>>(kind: RiverReport, dataset: DatasetFields<RiverDataset>) -> Option<Keep<Scan, u32>> {
+    fn keep<Scan: TakesReads<Self>>(
+        kind: RiverReport,
+        dataset: DatasetFields<RiverDataset>,
+    ) -> Option<Keep<Scan, u32>> {
         match (kind, dataset) {
             (RiverReport::Flood, _) | (RiverReport::Basin, LOCKS) => Some(|scan, level| {
+                if !scan.is_about(&database()) || !scan.counters().is_empty() {
+                    return Err(DeliveryProblem::Conflict.error());
+                }
                 scan.add("gauges", MeasurementScope::Database, RiverFact::Level(*level));
                 Ok(())
             }),
@@ -170,15 +176,40 @@ impl SavedReports for RiverFact {
     }
 }
 
-/// A later scan. It has one fact of each engine.
-struct Scan(Vec<HostFact>);
+/// A later scan of one database. It has one fact of each engine.
+struct Scan {
+    facts: Vec<HostFact>,
+    about: CollectionTarget,
+    counted: Vec<NativeCounterSet>,
+}
+
+impl Scan {
+    fn of_the_river(facts: Vec<HostFact>) -> Self {
+        Self { facts, about: database(), counted: Vec::new() }
+    }
+}
+
+impl own_scan::ScanSubject for Scan {
+    fn is_about(&self, target: &CollectionTarget) -> bool {
+        self.about == *target
+    }
+}
+
+impl own_scan::ScanMeasures for Scan {
+    fn counters(&self) -> &[NativeCounterSet] {
+        &self.counted
+    }
+    fn spaces(&self) -> impl Iterator<Item = &culprit_model::resources::SpaceUsage> {
+        std::iter::empty()
+    }
+}
 
 impl ScanFacts<RiverFact> for Scan {
     fn facts<'a>(&'a self) -> impl Iterator<Item = &'a RiverFact>
     where
         RiverFact: 'a,
     {
-        self.0.iter().filter_map(river)
+        self.facts.iter().filter_map(river)
     }
     fn place(&self, _: own_scan::Place<'_, RiverFact>) -> Result<Option<&RiverFact>> {
         unreachable!("a scan can have several levels")
@@ -190,7 +221,7 @@ impl ScanFacts<RiverFact> for Scan {
         unreachable!("a scan can have several levels")
     }
     fn add(&mut self, _: &str, _: MeasurementScope, fact: RiverFact) {
-        self.0.push(HostFact::River(fact));
+        self.facts.push(HostFact::River(fact));
     }
     fn remove(&mut self, _: &dyn Fn(&RiverFact) -> bool) {
         unreachable!("nothing is taken away")
@@ -315,6 +346,17 @@ fn shared(kind: SharedResourceKind) -> CollectionTarget {
         namespace: NativeIdentity::new("rivers"),
         native: NativeIdentity::new("danube"),
     })
+}
+
+fn counted() -> NativeCounterSet {
+    NativeCounterSet {
+        identity: NativeIdentity::new("south"),
+        scope: MeasurementScope::Database,
+        counters: vec![],
+        ratios: vec![],
+        ratio_gaps: vec![],
+        properties: Default::default(),
+    }
 }
 
 #[track_caller]
@@ -459,14 +501,7 @@ fn a_row_without_a_fact_is_lent_only_with_a_shared_body() {
     let mut capture = Capture::flood();
     capture.rows[1].fact = None;
     assert_refused(capture.lend(true), DeliveryProblem::Integrity);
-    capture.rows[1].counters = Some(NativeCounterSet {
-        identity: NativeIdentity::new("south"),
-        scope: MeasurementScope::Database,
-        counters: vec![],
-        ratios: vec![],
-        ratio_gaps: vec![],
-        properties: Default::default(),
-    });
+    capture.rows[1].counters = Some(counted());
     let read = capture.lend(true).unwrap();
     assert!(matches!(read.rows[1].body, ReadBody::Shared(SharedBody::Counters(_))));
     // This report is only about the facts of its engine.
@@ -491,7 +526,8 @@ fn a_report_of_one_source_refuses_a_capture_of_two() {
 
 #[test]
 fn a_later_scan_keeps_a_capture_beside_its_own_facts_if_the_engine_says_how() {
-    let mut scan = Scan(vec![HostFact::Well, HostFact::River(RiverFact::Level(3))]);
+    let own = || Scan::of_the_river(vec![HostFact::Well, HostFact::River(RiverFact::Level(3))]);
+    let mut scan = own();
     let kept = |kind, dataset: DatasetFields<RiverDataset>| {
         keep::<_, _, _, Scan>(river, kind, dataset.map_native(HostDataset::from))
     };
@@ -503,6 +539,14 @@ fn a_later_scan_keeps_a_capture_beside_its_own_facts_if_the_engine_says_how() {
     assert!(kept(RiverReport::Basin, DatasetFields::Operational).is_none());
     // The engine isn't asked about a dataset that the report isn't made from.
     assert!(kept(RiverReport::Flood, LOCKS).is_none());
+    // The engine sees what the scan is about, and what the scan has counted itself.
+    for refused in
+        [Scan { about: shared(SharedResourceKind::Instance), ..own() }, Scan { counted: vec![counted()], ..own() }]
+    {
+        let mut scan = refused;
+        assert!(kept(RiverReport::Flood, FLOOD).unwrap()(&mut scan, Box::new(7)).is_err());
+        assert_eq!(scan.facts().collect::<Vec<_>>(), [&RiverFact::Level(3)]);
+    }
 }
 
 #[test]

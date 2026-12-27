@@ -1,11 +1,10 @@
 //! Reopen sealed SQL Server pool state over the native-shaped script. The fixture establishes no native cost qualification.
 
 use crate::outbox_capture;
-use culprit_core::analysis::labelled::explain_captured;
 use culprit_core::telemetry::*;
 use culprit_model::coverage::SourceState;
 use culprit_model::error_detail::{CollectionStop, OutboxProblem};
-use culprit_mssql::own_reports::{MssqlReport, MssqlReportKind};
+use culprit_mssql::own_reports::{MssqlReport, MssqlReportKind, labels::explain_carried};
 use culprit_mssql_portable::capture::LabelledSection;
 use culprit_mssql_provider::native_test_support::pool_operational_fixture;
 use culprit_native_collector::collector::outbox::{CompletedCaptureBudget, Outbox};
@@ -48,7 +47,16 @@ async fn one_pool_original_reopens_to_eof_and_feeds_existing_scan_views_without_
     let original = captured.into_operational_read().unwrap().into_read();
     assert!(original.is_valid() && original.read_complete);
     assert!(original.captured_references().unwrap().len() == original.observations.len());
-    let clerks = explain_captured(LabelledSection::MemoryClerks, &original).unwrap();
+    let memory_clerks = culprit_core::EngineReportKind::Mssql(MssqlReportKind::MemoryClerks);
+    let report = culprit_core::retained_synthesis::operational_reports::explain_rows(
+        memory_clerks,
+        &original.description,
+        &original.observations,
+        true,
+    )
+    .unwrap();
+    let culprit_core::EngineReport::Mssql(report) = report else { panic!("the clerks of this capture") };
+    let (_, clerks) = report.labels().unwrap();
     assert_eq!(clerks.body.entries.len(), 1);
     let mut scan = empty_scan();
     culprit_mssql::facts::scan::set_saved_section(
@@ -57,8 +65,7 @@ async fn one_pool_original_reopens_to_eof_and_feeds_existing_scan_views_without_
         Some(Box::new(original.clone())),
     )
     .unwrap();
-    let scan_report =
-        culprit_core::analysis::labelled::explain_scan(LabelledSection::MemoryClerks, &scan).unwrap().unwrap();
+    let scan_report = explain_carried(&scan, LabelledSection::MemoryClerks).unwrap().unwrap();
     assert_eq!(scan_report.body.entries.len(), clerks.body.entries.len());
     let report = culprit_core::retained_synthesis::operational_reports::explain_rows(
         culprit_core::EngineReportKind::Mssql(MssqlReportKind::PerformanceCounters),
@@ -126,7 +133,13 @@ async fn one_pool_original_reopens_to_eof_and_feeds_existing_scan_views_without_
     };
     authority.native.as_mut().unwrap().after = "f".repeat(64);
     assert!(!tampered.is_valid());
-    assert!(explain_captured(LabelledSection::MemoryClerks, &tampered).is_err());
+    let keep = |read: &CapturedOperationalRead| {
+        let owner = roster.require(&culprit_mssql::ID).unwrap();
+        let access = culprit_model::engine_access::EngineAccess::admitted(owner);
+        culprit_core::retained_synthesis::operational_reports::keep_original(memory_clerks, read, access).map(drop)
+    };
+    assert!(keep(&original).is_ok());
+    assert!(keep(&tampered).is_err());
 }
 
 #[tokio::test]

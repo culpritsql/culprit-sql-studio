@@ -24,11 +24,9 @@ fn input<'a>(
     cancellation: &'a CancellationToken,
 ) -> CompletedCaptureScanInput<'a> {
     CompletedCaptureScanInput {
-        analysis: CompletedCaptureAnalysis::new(culprit_core::LocalCaptureAnalysisKind::Mssql(
-            culprit_core::local_capture_analysis::MssqlCaptureAnalysis::Section(
-                LabelledSection::HyperscaleLogComponents,
-            ),
-        )),
+        analysis: CompletedCaptureAnalysis::new(
+            crate::capture_fixtures::own_reports::hyperscale_log_components::ANALYSIS,
+        ),
         ..captured.input(delivery, cancellation)
     }
 }
@@ -138,19 +136,11 @@ async fn opaque_component_result_allows_a_known_native_alias_but_not_a_foreign_c
     }
     batch.validate(&options()).unwrap();
     let (_home, workspace, state) = captured.workspace(batch, SourceShutdown::Quiescent);
-    let original = captured.read(ScanAttachment::section(LabelledSection::HyperscaleLogComponents)).await;
-    let report =
-        attach(&workspace, "shop", ScanAttachment::section(LabelledSection::HyperscaleLogComponents), original)
-            .await
-            .unwrap();
+    let original = captured.read(ScanAttachment::HYPERSCALE_LOG_COMPONENTS).await;
+    let report = attach(&workspace, "shop", ScanAttachment::HYPERSCALE_LOG_COMPONENTS, original).await.unwrap();
     assert_original(&report, captured.source());
-    let original = captured.read(ScanAttachment::section(LabelledSection::HyperscaleLogComponents)).await;
-    assert_mssql_capture_cannot_move(
-        &workspace,
-        ScanAttachment::section(LabelledSection::HyperscaleLogComponents),
-        original,
-    )
-    .await;
+    let original = captured.read(ScanAttachment::HYPERSCALE_LOG_COMPONENTS).await;
+    assert_mssql_capture_cannot_move(&workspace, ScanAttachment::HYPERSCALE_LOG_COMPONENTS, original).await;
     assert_eq!(state.factories.load(Ordering::SeqCst), 1);
 }
 #[tokio::test]

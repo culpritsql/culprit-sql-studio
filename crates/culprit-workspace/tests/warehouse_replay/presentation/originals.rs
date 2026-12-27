@@ -91,9 +91,6 @@ pub(super) fn originals(analysis: Analysis) -> (Original, Option<Original>) {
             "runtime-distributions" => {
                 crate::common::runtime_distributions::runtime_distribution_evidence_cases().remove(0)
             }
-            other => panic!("choose an original for {other}"),
-        },
-        Analysis::Section(section) => match section.name {
             "configured-log-rates" => configured_log_rate_original(),
             "hyperscale-log-components" => hyperscale_log_component_evidence_cases().remove(0),
             "memory-clerks" => memory_clerk_evidence(MemoryClerkCase::SharedInstance),

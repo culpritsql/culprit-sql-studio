@@ -2,7 +2,6 @@ use super::*;
 use culprit_model::error::Result;
 
 use culprit_core::local_capture_analysis::MssqlCaptureAnalysis;
-use culprit_mssql_portable::capture::LabelledSection;
 #[derive(Debug)]
 pub enum MssqlCapturedAnalysis {
     PageServerReads(Box<LocalPageServerReads>),
@@ -12,7 +11,7 @@ impl MssqlCapturedAnalysis {
     pub(crate) fn kind(&self) -> MssqlCaptureAnalysis {
         match self {
             Self::PageServerReads(_) => MssqlCaptureAnalysis::PageServerReads,
-            Self::PoolSettings(_) => MssqlCaptureAnalysis::Section(LabelledSection::PoolSettings),
+            Self::PoolSettings(_) => MssqlCaptureAnalysis::PoolSettings,
         }
     }
 

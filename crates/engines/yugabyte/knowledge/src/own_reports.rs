@@ -19,7 +19,7 @@ use culprit_protocol::{
     DatasetFields,
     captured_snapshot::CapturedSnapshotRead,
     own_rows::HostRow,
-    own_scan::ScanFacts,
+    own_scan::TakesReads,
     saved_report::{
         Archive, Keep, LocalReport, OwnRead, ReadSources, ReportPlace, SavedReportDecl, SavedReports, SavedRows,
         WithoutQueryGrant,
@@ -66,7 +66,7 @@ impl<Row: HostRow + 'static> SavedReports for FactIn<Row> {
     }];
 
     /// A scan reads the nodes itself.
-    fn keep<Scan: ScanFacts<Self>>(
+    fn keep<Scan: TakesReads<Self>>(
         kind: YugabyteReportKind,
         _: DatasetFields<Self::Dataset>,
     ) -> Option<Keep<Scan, Self::Read>> {

@@ -14,7 +14,6 @@ use culprit_model::{
 use culprit_mssql::operations::reads::suspect_pages;
 use culprit_mssql::resources::space::read::StoragePoint;
 use culprit_mssql::row::Val;
-use culprit_mssql_portable::capture::LabelledSection;
 use culprit_mssql_provider::native_test_support::{
     OwnedSourceFixture,
     scripted::{self, ScriptError, file_row, replace, space_row, temp_space_row},
@@ -141,6 +140,14 @@ async fn operational_scan_binding_preserves_spaces_files_timeouts_unconfirmed_sh
     );
 }
 
+/// What the report of the scan says about the pages that the server suspects.
+fn pages_section(scan: &Snapshot) -> culprit_model::GenericSection {
+    let roster = culprit_portable_roster::builtin_roster();
+    let owner = roster.require(&engine_ids::MSSQL).unwrap();
+    let report = culprit_core::analysis::analyze_admitted(scan.clone(), &[], &roster, owner).unwrap();
+    report.sections.section(culprit_mssql::suspect_pages::SOURCE).unwrap().clone()
+}
+
 #[tokio::test]
 async fn retained_history_statuses_stay_visible_without_becoming_cumulative_checksum_failures() {
     let roster = culprit_portable_roster::builtin_roster();
@@ -197,8 +204,7 @@ async fn retained_history_edits_deletions_and_repaired_rows_cannot_become_new_ev
                 .unwrap()
                 .is_empty()
         );
-        let report =
-            culprit_core::analysis::labelled::explain_scan(LabelledSection::SuspectPages, &current).unwrap().unwrap();
+        let report = pages_section(&current);
         assert_eq!(
             report.value("active_rows").map(culprit_model::SectionCell::shown).as_deref(),
             Some(active.to_string().as_str())
@@ -246,8 +252,7 @@ async fn retained_history_unknown_identity_never_establishes_an_event_interval()
     assert!(!previous.same_database(&current));
     culprit_core::operations::compare(&previous, &mut current);
     assert!(current.counters().next().is_none());
-    let report =
-        culprit_core::analysis::labelled::explain_scan(LabelledSection::SuspectPages, &current).unwrap().unwrap();
+    let report = pages_section(&current);
     assert_eq!(report.value("active_rows").map(culprit_model::SectionCell::shown).as_deref(), Some("20"));
     assert_eq!(report.value("retained_rows").map(culprit_model::SectionCell::shown).as_deref(), Some("22"));
     assert!(

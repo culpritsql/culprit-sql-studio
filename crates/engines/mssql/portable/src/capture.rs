@@ -45,30 +45,20 @@ pub enum MssqlDataset {
     CachedRuntime,
     CachedDefinitions,
 }
-/// The sections that are only labels and values. Knowledge says in one table what each of them is made of.
+/// A section of labels and values whose saved capture a scan can carry beside what it read itself.
 #[derive(Serialize, Deserialize, TS, Clone, Copy, Debug, PartialEq, Eq, Hash)]
 #[serde(rename_all = "snake_case")]
 #[derive(culprit_model::EngineOwners)]
 #[engine_owners(api = culprit_model, fixed = crate::ID)]
 #[ts(export)]
 pub enum LabelledSection {
-    SuspectPages,
-    ConfiguredLogRates,
     HyperscaleLogComponents,
     MemoryClerks,
     TempdbMetadataMemory,
-    PoolSettings,
 }
 
 impl LabelledSection {
-    pub const ALL: &'static [Self] = &[
-        Self::SuspectPages,
-        Self::ConfiguredLogRates,
-        Self::HyperscaleLogComponents,
-        Self::MemoryClerks,
-        Self::TempdbMetadataMemory,
-        Self::PoolSettings,
-    ];
+    pub const ALL: &'static [Self] = &[Self::HyperscaleLogComponents, Self::MemoryClerks, Self::TempdbMetadataMemory];
 }
 #[derive(Serialize, Deserialize, TS, Clone, Copy, Debug, PartialEq, Eq)]
 #[serde(rename_all = "kebab-case")]

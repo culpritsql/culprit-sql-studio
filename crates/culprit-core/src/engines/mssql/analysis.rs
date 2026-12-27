@@ -2,7 +2,7 @@
 
 use super::Mssql;
 use crate::engines::{NativeChecks, NativeCommitPipeline, NativePressure, NativeScan};
-use culprit_mssql::facts::scan;
+use culprit_mssql::{facts::scan, own_reports::labels, read_sources::resources::MEMORY_CLERKS};
 use culprit_mssql_portable::capture::LabelledSection;
 
 impl NativeScan for Mssql {
@@ -10,11 +10,8 @@ impl NativeScan for Mssql {
         let answers =
             |source: &str| crate::SnapshotOptIn::SharedResources.sources_of(&culprit_mssql::ID).contains(&source);
         scan::instance_resources(snapshot).is_some_and(|read| answers(&read.source.source) && read.is_valid())
-            || scan::saved_section(snapshot, LabelledSection::MemoryClerks).is_some_and(|read| {
-                read.description.target.engine() == snapshot.server.engine
-                    && crate::analysis::labelled::captured_coverage(LabelledSection::MemoryClerks, read)
-                        .is_ok_and(|coverage| answers(&coverage.source))
-            })
+            || answers(MEMORY_CLERKS.id)
+                && matches!(labels::explain_carried(snapshot, LabelledSection::MemoryClerks), Ok(Some(_)))
     }
 }
 

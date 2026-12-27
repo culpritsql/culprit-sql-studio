@@ -8,12 +8,9 @@ use culprit_core::{ResolvedReport, SectionSet};
 use culprit_model::error::Result;
 use culprit_model::{
     GenericSection, JobEntryRow, JobsSection,
-    disclosure::SqlDisclosure,
     presentation::section::{Section, public_generic, public_jobs},
 };
 use serde_json::{Value, json};
-
-use crate::presentation::mask::project_generic_section;
 
 pub struct ReportSections<'a> {
     generic: Vec<Cow<'a, GenericSection>>,
@@ -30,15 +27,6 @@ pub fn declared_titles(roster: &culprit_model::Roster) -> Vec<String> {
         titles.extend(generic.chain(jobs).map(|title| title.localized().text().to_owned()));
     }
     titles.into_iter().collect()
-}
-
-/// The section as its reader may see it. Without a policy it's the operator who saved the read.
-pub fn projected(section: &GenericSection, policy: Option<SqlDisclosure>) -> GenericSection {
-    let mut section = section.clone();
-    if let Some(policy) = policy {
-        project_generic_section(&mut section, policy);
-    }
-    section
 }
 
 impl<'a> ReportSections<'a> {

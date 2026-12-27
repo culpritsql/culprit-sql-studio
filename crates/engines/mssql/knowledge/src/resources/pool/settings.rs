@@ -8,7 +8,7 @@ use crate::{
 };
 use culprit_model::{ErrorCode, Result};
 use culprit_protocol::settings::{SettingDefaultSource, SettingNature, SettingObservation};
-use culprit_protocol::{CollectionBudget, CollectionStop};
+use culprit_protocol::{CollectionBudget, CollectionStop, own_rows::HostRow, saved_report::OwnRead};
 use std::collections::BTreeSet;
 
 pub mod report;
@@ -107,6 +107,15 @@ impl MssqlPoolSettingsMembership {
         snapshot: &culprit_protocol::StateSnapshotDescription<culprit_protocol::DatasetFields<D>>,
     ) -> bool {
         let (target, partition) = source.target_partition();
+        self.fits_read(target, partition, snapshot)
+    }
+
+    fn fits_read<D>(
+        &self,
+        target: &CollectionTarget,
+        partition: &culprit_protocol::SourcePartition,
+        snapshot: &culprit_protocol::StateSnapshotDescription<culprit_protocol::DatasetFields<D>>,
+    ) -> bool {
         *partition == culprit_protocol::SourcePartition::Target
             && self.matches_target(target)
             && self.matches_snapshot(snapshot)
@@ -308,6 +317,18 @@ pub fn recorded_membership<Source: OwnSource>(source: &Source) -> Result<Option<
         return Err(culprit_model::locate_error!(CollectionStop::InvalidPage.error()));
     }
     Ok(Some(membership))
+}
+
+/// The same for a capture that the host lends. One without such a scope is a capture of something else.
+fn lent_membership<'a, Row: HostRow>(read: &OwnRead<'a, FactIn<Row>>) -> Result<&'a MssqlPoolSettingsMembership> {
+    match read.scope {
+        Some(MssqlFact::MssqlPoolSettingsScope { membership })
+            if membership.fits_read(&read.context.target, &read.context.partition, &read.header()) =>
+        {
+            Ok(membership)
+        }
+        _ => Err(culprit_model::locate_error!(CollectionStop::InvalidPage.error())),
+    }
 }
 
 pub fn setting_fits_source(row: &SettingObservation, source: &impl OwnSource) -> bool {

@@ -13,7 +13,7 @@ pub use read::{IncompleteSource, Kept, LendsRead, LentRow, ReadBody, ReadRow, Sa
 
 use crate::{
     CollectionTarget, DatasetFields, StateSnapshotDescription, WindowMemoryGrantKind, own_rows::FactOwner,
-    own_scan::ScanFacts,
+    own_scan::TakesReads,
 };
 use culprit_model::{
     EngineId, Result, SharedResourceKind, disclosure::SqlDisclosure, error_detail::DeliveryProblem, locate_error,
@@ -138,7 +138,7 @@ pub trait SavedReports: FactOwner<Dataset: Sync + 'static> + 'static {
 
     /// How a later scan keeps a capture that this report is made from. `None` if no scan does. One report can be made
     /// from several datasets, and a scan needn't have a place for each.
-    fn keep<Scan: ScanFacts<Self>>(
+    fn keep<Scan: TakesReads<Self>>(
         kind: Self::Kind,
         dataset: DatasetFields<Self::Dataset>,
     ) -> Option<Keep<Scan, Self::Read>>;
@@ -154,7 +154,7 @@ pub fn keep<Own, Fact, Dataset, Scan>(
 where
     Own: SavedReports<Kind: PartialEq>,
     Dataset: From<Own::Dataset> + PartialEq,
-    Scan: ScanFacts<Own>,
+    Scan: TakesReads<Own>,
 {
     let declared = Own::SAVED.iter().find(|declared| declared.kind == kind)?;
     let own = declared.datasets.iter().find(|own| own.map_native(Dataset::from) == dataset)?;

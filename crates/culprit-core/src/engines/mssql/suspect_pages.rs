@@ -1,7 +1,5 @@
 //! Bind the selected page-history declaration to the concrete telemetry and report unions.
 use crate::{
-    LocalCaptureAnalysisKind, LocalSnapshotReport,
-    local_capture_analysis::{MssqlCaptureAnalysis, MssqlSnapshotReport},
     retained_synthesis::collected_evidence::native_operations::{CaptureRegistration, SelectedReport},
     telemetry::TelemetryRecord,
 };
@@ -17,18 +15,10 @@ pub(crate) const REGISTRATION: CaptureRegistration = CaptureRegistration {
     },
     meaning: SelectedReport {
         source: READ.selected.source,
-        kind: LocalCaptureAnalysisKind::Mssql(MssqlCaptureAnalysis::Section(suspect_pages::LABELLED)),
         publish: |source| {
             let description = suspect_pages::recorded_description(source)?;
             let snapshot = source.observation.snapshot().ok_or_else(|| CollectionStop::InvalidPage.error())?;
             READ.public_context(&description, snapshot).map(crate::telemetry::publication::SelectedContext::Mssql)
-        },
-        project: |read| {
-            let retained = suspect_pages::read_capture(read)?;
-            Ok(LocalSnapshotReport::Mssql(MssqlSnapshotReport::Section {
-                section: suspect_pages::LABELLED,
-                report: Box::new((READ.selected.section)(&retained)?),
-            }))
         },
     },
 };

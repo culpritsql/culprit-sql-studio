@@ -1,16 +1,17 @@
-use crate::analysis::labelled::explain_rows;
+use crate::telemetry::{CollectionDescription, SnapshotDataset, SourceObservation, StateSnapshotDescription};
+use crate::test_support::recorded_labels;
 use culprit_model::{Counter, ErrorCode, GenericSection, MeasurementScope, SectionCell, SectionStatus, message};
 use culprit_model::{
     coverage::StateSourceCoverage,
     error_detail::CollectionStop,
     identity::{NativeIdentity, SharedResourceIdentity, SharedResourceKind},
     native_counters::{CounterNature, CounterUnit, NativeCounterSample, NativeCounterSet},
+    time::SourceContinuity,
 };
-use culprit_mssql::labelled::LabelledRead;
+use culprit_mssql::own_reports::MssqlReportKind;
 use culprit_mssql::resources::tempdb_metadata_memory::{
     MSSQL_TEMPDB_METADATA_CONSUMER_KIND, MSSQL_TEMPDB_METADATA_CONSUMERS, MSSQL_TEMPDB_METADATA_FEATURE_KIND,
 };
-use culprit_mssql_portable::capture::LabelledSection;
 use culprit_protocol::{CollectionTarget, NativeReadContext, SourcePartition};
 use std::collections::BTreeMap;
 
@@ -22,15 +23,26 @@ struct Saved<'a> {
 }
 
 fn explain(saved: Saved<'_>) -> culprit_model::Result<GenericSection> {
-    let read = LabelledRead {
-        context: saved.context.clone(),
-        execution: None,
-        coverage: saved.coverage,
-        authority: None,
-        rows: vec![],
-        read_complete: saved.read_complete,
+    let header = StateSnapshotDescription {
+        dataset: SnapshotDataset::Operational,
+        observed_from: saved.context.observed_from.clone(),
+        observed_until: saved.context.observed_until.clone(),
+        records: saved.coverage.records,
+        sources: vec![saved.coverage.clone()],
     };
-    explain_rows(LabelledSection::TempdbMetadataMemory, read, saved.observations)
+    let source = CollectionDescription {
+        target: saved.context.target.clone(),
+        partition: saved.context.partition.clone(),
+        source: "operational-reader-of-a-test".into(),
+        continuity: SourceContinuity::Unverified,
+        observation: SourceObservation::plain_snapshot(header),
+    };
+    recorded_labels(
+        MssqlReportKind::TempdbMetadataMemory,
+        &source,
+        saved.observations.iter().copied(),
+        saved.read_complete,
+    )
 }
 
 fn context() -> NativeReadContext {

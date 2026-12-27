@@ -37,7 +37,6 @@ impl<'a, S: CapturedSource + SnapshotEnvelope, T: SnapshotRow<S::Record>> Snapsh
 
 #[derive(Clone, Copy)]
 pub enum SnapshotSources {
-    Sole,
     SoleDatabase,
     All,
 }

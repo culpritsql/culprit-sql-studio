@@ -11,7 +11,6 @@ use crate::{
         indexes::MssqlIndexedViewCatalog,
         projection::{MssqlIndexExt, MssqlTableExt},
     },
-    labelled::AttachedRead,
     memory_failures::MemoryFailureSnapshot,
     native_failures::extended_events::MssqlExtendedEventsSnapshot,
     operations::{
@@ -44,7 +43,7 @@ use culprit_protocol::{
     capture_history::{OperationalReceipt, RecordedRead, SavedCapture},
     captured_snapshot::CapturedSnapshotRead,
     own_rows::{HostRow, Lends},
-    own_scan::{HostScan, LendsCatalog, LendsPlans, Place, RowOf, SavedReads, ScanFacts, ScanMeasures},
+    own_scan::{HostScan, LendsCatalog, LendsPlans, Place, RowOf, SavedReads, ScanFacts, ScanMeasures, ScanSubject},
     settings::SettingObservation,
 };
 
@@ -53,6 +52,7 @@ pub trait OwnScan:
     HostScan<Source: OwnSource>
     + ScanFacts<FactIn<RowOf<Self>>>
     + ScanMeasures
+    + ScanSubject
     + Lends<MssqlSnapshotFacts>
     + LendsCatalog<MssqlTableExt, MssqlIndexExt>
     + LendsPlans<PageServerReadSummary>
@@ -63,6 +63,7 @@ impl<Scan> OwnScan for Scan where
     Scan: HostScan<Source: OwnSource>
         + ScanFacts<FactIn<RowOf<Scan>>>
         + ScanMeasures
+        + ScanSubject
         + Lends<MssqlSnapshotFacts>
         + LendsCatalog<MssqlTableExt, MssqlIndexExt>
         + LendsPlans<PageServerReadSummary>
@@ -127,7 +128,10 @@ pub fn saved_section<Scan: OwnScan>(scan: &Scan, section: LabelledSection) -> Op
 }
 
 /// Does the scan carry a saved read of this section? Two of them are refused.
-pub fn has_saved_section<Scan: OwnScan>(scan: &Scan, section: LabelledSection) -> Result<bool> {
+pub fn has_saved_section<Row: HostRow, Scan: ScanFacts<FactIn<Row>>>(
+    scan: &Scan,
+    section: LabelledSection,
+) -> Result<bool> {
     Ok(scan.place(Place::Own(&is_section(section)))?.is_some())
 }
 
@@ -138,21 +142,12 @@ pub fn saved_section_mut<Scan: OwnScan>(scan: &mut Scan, section: LabelledSectio
     }
 }
 
-pub fn set_saved_section<Scan: OwnScan>(
+pub fn set_saved_section<Row: HostRow, Scan: ScanFacts<FactIn<Row>>>(
     scan: &mut Scan,
     section: LabelledSection,
-    read: Option<Box<ReadIn<Scan>>>,
+    read: Option<Box<CaptureOf<Row>>>,
 ) -> Result<()> {
     scan.fill(Place::Own(&is_section(section)), read.map(|read| MssqlFact::Section { section, read }))
-}
-
-/// The saved read of a section of labels and values that the scan carries.
-pub fn attached_section<Scan: OwnScan>(
-    scan: &Scan,
-    section: LabelledSection,
-) -> Option<AttachedRead<'_, SourceOf<Scan>, RowOf<Scan>>> {
-    let in_section = |fact: &FactIn<RowOf<Scan>>| fact.attached_section().is_some_and(|(owner, _)| owner == section);
-    scan.place(Place::Own(&in_section)).ok()??.attached_section().map(|(_, read)| read)
 }
 
 /// The kinds of saved reads that a scan can have several of.

@@ -1,10 +1,15 @@
+use culprit_check_kit::{
+    own_reports::{Refused, ReportContext},
+    preparation::ordered,
+};
 use culprit_checks::{
     ledger::{Ledger, hours_to_follow},
     query_family::recorded::TEXT_RULES,
 };
 use culprit_model::{
-    Engine, EngineId, NativeQueryIdentity, Roster, UtcInstant,
+    Engine, EngineId, GenericSection, NativeQueryIdentity, Roster, UtcInstant,
     derived_diagnosis::CollectedQueryPopulation,
+    engine_access::EngineAccess,
     ledger::UtcHour,
     workload::{
         RuntimePopulationMembership,
@@ -203,4 +208,60 @@ pub(crate) fn performance_counters(
         Some(crate::EngineReport::Mssql(MssqlReport::PerformanceCounters(reports))) => reports,
         _ => &[],
     }
+}
+
+/// A report that is only labels and values.
+pub(crate) fn labels(report: crate::EngineReport) -> GenericSection {
+    use culprit_check_kit::own_reports::OwnReport as _;
+
+    *report.into_labels().unwrap_or_else(|report| panic!("{} has a form of its own", report.id()))
+}
+
+/// Such a section of SQL Server, from a saved read that is checked like one that a scan is about to keep.
+pub(crate) fn captured_labels(
+    kind: MssqlReportKind,
+    read: &crate::telemetry::CapturedOperationalRead,
+) -> culprit_model::Result<GenericSection> {
+    let access = EngineAccess::admitted(crate::telemetry::fixture::fixture_engine(culprit_mssql::ID));
+    let kind = crate::EngineReportKind::Mssql(kind);
+    crate::retained_synthesis::operational_reports::explain_captured(kind, read, access).map(labels)
+}
+
+/// The same for the rows of a test, as if they came from a saved capture.
+pub(crate) fn recorded_labels<'a>(
+    kind: MssqlReportKind,
+    source: &crate::telemetry::CollectionDescription,
+    rows: impl IntoIterator<Item = &'a crate::Observation>,
+    complete: bool,
+) -> culprit_model::Result<GenericSection> {
+    let kind = crate::EngineReportKind::Mssql(kind);
+    crate::retained_synthesis::operational_reports::explain_rows(kind, source, rows, complete).map(labels)
+}
+
+/// The same from a scan, as its report shows it. `Err` is a read that doesn't hold up.
+pub(crate) fn scanned_labels(
+    kind: MssqlReportKind,
+    scan: &crate::SnapshotDraft,
+) -> std::result::Result<Option<GenericSection>, Refused> {
+    let context = ReportContext {
+        server: &scan.server,
+        identity: scan.identity.as_ref(),
+        taken_at: &scan.taken_at,
+        sources: &scan.sources,
+        access: EngineAccess::admitted(crate::telemetry::fixture::fixture_engine(culprit_mssql::ID)),
+    };
+    let is_asked = |report: &crate::EngineReport| report.kind() == crate::EngineReportKind::Mssql(kind);
+    let explained = ordered(crate::EngineReport::scanned(&culprit_mssql::ID))
+        .unwrap()
+        .iter()
+        .map(|explain| explain(&context, scan))
+        .find(|explained| explained.report.as_ref().is_some_and(is_asked));
+    let Some(mut explained) = explained else { return Ok(None) };
+    if let Some(refused) = explained.refused.pop() {
+        return Err(refused);
+    }
+    Ok(explained.report.map(|report| match report.bind(scan.section_origin().unwrap()).unwrap() {
+        crate::ReportSection::Generic(section) => *section,
+        _ => panic!("the report has a form of its own"),
+    }))
 }

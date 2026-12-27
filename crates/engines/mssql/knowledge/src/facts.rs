@@ -54,7 +54,6 @@ use crate::catalog::statistics::MssqlStatisticsSnapshot;
 use crate::catalog::tables::MssqlTableSnapshot;
 use crate::catalog::triggers::MssqlDmlTrigger;
 use crate::columnstore_rowgroups::{MssqlColumnstoreRowgroup, MssqlColumnstoreTarget};
-use crate::labelled::{Attach, labelled};
 use crate::memory_failures::{MemoryFailureSnapshot, MssqlOutOfMemoryObservation};
 use crate::native_failures::extended_events::MssqlExtendedEventsSnapshot;
 use crate::operations::cdc::MssqlCdcObservation;
@@ -66,6 +65,7 @@ use crate::operations::persistent_versions::MssqlPersistentVersionStore;
 use crate::operations::queues::QueueSample;
 use crate::operations::table_memory::{MssqlTableMemory, MssqlTableMemoryMetadata};
 use crate::operations::transactions::{MssqlCleanupHorizon, MssqlCleanupTransaction};
+use crate::own_reports::labels::carried;
 use crate::replication::hyperscale::{MssqlHyperscaleReplica, MssqlReplicationScope};
 use crate::replication::samples::{AvailabilityReplicaSample, GeoReplicationSample, MssqlAzureReplicaState};
 use crate::resources::hyperscale_log_components::HyperscaleLogComponent;
@@ -119,7 +119,7 @@ pub enum MssqlFact<Request, Source, Row> {
     ManagedInstanceResources(Box<RecordedRead<CapturedSnapshotRead<Source, MssqlManagedInstanceResourceSample>>>),
     PoolSettings(Box<RecordedRead<CapturedSnapshotRead<Source, SettingObservation>>>),
     CachedRuntime(Box<CachedRuntimeRead<Source, Row>>),
-    /// A saved read of labels and values that was attached to a scan. The table in `labelled` says all else about it.
+    /// A saved read of labels and values that a scan carries. `carried` in `own_reports::labels` says all else about it.
     Section {
         section: LabelledSection,
         read: Box<CapturedSnapshotRead<Source, Row>>,
@@ -434,9 +434,8 @@ impl<NativeSession: RequestSession, Lock: ActivityLock, Source, Row>
             Self::PoolSettings(_) => Some((MSSQL_POOL_SETTINGS_SOURCE, MeasurementScope::Server)),
             Self::CachedRuntime(_) => Some((CACHED_RUNTIME_READ_SOURCE, MeasurementScope::Database)),
             Self::Section { section, .. } => {
-                let row = labelled(*section);
-                let Attach::Allowed { scope, .. } = row.attach else { return None };
-                Some((row.decl.source, scope))
+                let row = carried(*section);
+                Some((row.decl.source, row.scope))
             }
             Self::ChangeCapture(_) => Some((MSSQL_CDC_STATUS_SOURCE, MeasurementScope::Database)),
             Self::QueryCompilation(_) => Some((query_store::QUERY_COMPILATION.id, MeasurementScope::Database)),

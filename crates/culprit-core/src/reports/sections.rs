@@ -104,8 +104,17 @@ impl ReportSection {
 
 impl EngineReport {
     pub fn bind(self, origin: SectionProvenance) -> Result<ReportSection> {
-        let header = self.header(DetailSection::new(self.id(), origin, None))?;
-        Ok(ReportSection::Engine { header: Box::new(header), detail: self })
+        match self.into_labels() {
+            // It brings its own header, and only the host knows which scan it was.
+            Ok(mut section) => {
+                section.header.provenance = origin;
+                Ok(ReportSection::Generic(section))
+            }
+            Err(detail) => {
+                let header = Box::new(detail.header(DetailSection::new(detail.id(), origin, None))?);
+                Ok(ReportSection::Engine { header, detail })
+            }
+        }
     }
 }
 

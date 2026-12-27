@@ -37,7 +37,7 @@ pub(crate) use views::waits;
 pub(crate) use views::{advisor, brief};
 pub use views::{
     cache_entry_memory, cleanup, compilation, connection_outcomes, current_request_work, focused_blocking,
-    history_diff, jobs, labelled, maintenance, maintenance_blocking, maintenance_progress, native_failures, page_waits,
+    history_diff, jobs, maintenance, maintenance_blocking, maintenance_progress, native_failures, page_waits,
     query_runtime_fragments, query_wait_fragments, replication, session_census, source_overhead, statement_grants,
     statement_work, table_catalog, wait_counters,
 };

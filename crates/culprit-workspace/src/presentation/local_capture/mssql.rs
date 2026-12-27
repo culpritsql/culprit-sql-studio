@@ -1,21 +1,18 @@
 use super::{ENTRY_LIMIT, entry_reference as reference, snapshots::SavedRead, summary};
 use crate::{
     LocalCaptureAnalysisKind, LocalSnapshotAnalysis, MssqlCapturedAnalysis,
-    presentation::{sections::projected, waits::wire},
+    presentation::waits::wire,
     reports::mssql::{CompilationReport, CompletedSpillReport, QueryStoreStatementExplanation},
 };
-use culprit_check_kit::presentation::section::brief_json;
-use culprit_core::analysis::labelled::{AgentView, labelled};
-use culprit_core::facts::mssql::query_store::identity;
-use culprit_model::{GenericSection, Result, disclosure::SqlDisclosure};
+use culprit_core::facts::mssql::{query_store::identity, resources::pool};
+use culprit_model::{Result, disclosure::SqlDisclosure};
 use serde_json::{Value, json};
 
 use culprit_core::local_capture_analysis::{MssqlCaptureAnalysis, MssqlSnapshotReport};
 
 pub(super) fn allows_analysis(kind: MssqlCaptureAnalysis) -> bool {
     match kind {
-        MssqlCaptureAnalysis::Section(section) => labelled(section).agent == AgentView::Masked,
-        MssqlCaptureAnalysis::PageServerReads => true,
+        MssqlCaptureAnalysis::PoolSettings | MssqlCaptureAnalysis::PageServerReads => true,
         MssqlCaptureAnalysis::Compilation | MssqlCaptureAnalysis::CompletedSpills => false,
     }
 }
@@ -26,12 +23,6 @@ pub(super) fn snapshot_with(
     policy: Option<SqlDisclosure>,
 ) -> Result<Value> {
     Ok(match report {
-        MssqlSnapshotReport::Section { section, report } => {
-            if !allows_analysis(MssqlCaptureAnalysis::Section(*section)) {
-                super::requires_query_grant(policy)?;
-            }
-            shown_section(report, policy)
-        }
         MssqlSnapshotReport::Compilation(report) => {
             super::requires_query_grant(policy)?;
             compilation(analysis, report)
@@ -109,13 +100,8 @@ pub(super) fn captured_with(analysis: MssqlCapturedAnalysis, policy: Option<SqlD
             collected_until: analysis.collected_until(),
             bytes_read: analysis.bytes_read(),
         }
-        .with_report(kind, shown_section(analysis.report(), policy))?,
+        .with_report(kind, pool::settings::report::SECTION.shown(analysis.report(), policy))?,
     })
-}
-
-/// A report of labels and values, with only its first entries and only what this reader may see.
-fn shown_section(section: &GenericSection, policy: Option<SqlDisclosure>) -> Value {
-    brief_json(&projected(section, policy))
 }
 
 #[cfg(test)]

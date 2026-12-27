@@ -3,8 +3,6 @@ use super::*;
 use crate::{capture_fixtures::ReadOnlyFixture, fuzz::disclosure_probe::OriginalDigests};
 use culprit_core::telemetry::TelemetryRecord;
 use culprit_model::{ErrorDetail, Result, Roster, error_detail::DeliveryProblem};
-use culprit_mssql::labelled::labelled;
-use culprit_mssql_portable::capture::LabelledSection;
 use culprit_protocol::{query_definitions::NativeDefinitionIdentity, saved_report::Archive};
 use culprit_workspace::{
     evidence::{
@@ -64,12 +62,11 @@ fn assert_representations(
     if let Some(summary) = report["summary"].as_str() {
         assert!(text.contains(summary), "{analysis:?} omitted the structured summary");
     }
-    if let Analysis::Section(section) = analysis {
-        let owner = LabelledSection::ALL.iter().map(|&section| labelled(section));
-        let archive = owner.map(|owner| owner.archive).find(|archive| archive.name() == Some(section.name));
-        // A masked section must not carry the rows that it hides something of.
+    let saved = culprit_core::EngineReportKind::all().filter_map(|kind| Some(kind.saved()?.archive));
+    if let Some(archive) = saved.into_iter().find(|archive| archive.name() == Some(analysis.name())) {
+        // A masked report must not carry the rows that it hides something of.
         let rows = value.pointer("/context/records").is_some_and(|rows| !rows.as_array().unwrap().is_empty());
-        assert_eq!(rows, matches!(archive, Some(Archive::Original(_))), "{analysis:?}");
+        assert_eq!(rows, matches!(archive, Archive::Original(_)), "{analysis:?}");
     }
     if ["change-feed", "cdc"].contains(&analysis.name()) {
         let bounds = &report["original_read_bounds"];

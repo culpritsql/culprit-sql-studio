@@ -143,16 +143,12 @@ async fn every_shared_operational_report_reaches_the_existing_english_mcp_operat
         assert_eq!(value["native_sources"].as_array().unwrap().len(), native.sources.len());
         let title_key = match kind {
             kind if kind == own(MssqlReportKind::DatabaseProperties) => "view.database_properties.title",
-            LocalCaptureAnalysisKind::Mssql(culprit_core::local_capture_analysis::MssqlCaptureAnalysis::Section(
-                culprit_mssql_portable::capture::LabelledSection::SuspectPages,
-            )) => "view.suspect_pages.title",
+            kind if kind == own(MssqlReportKind::SuspectPages) => "view.suspect_pages.title",
             LocalCaptureAnalysisKind::Mssql(
                 culprit_core::local_capture_analysis::MssqlCaptureAnalysis::Compilation,
             ) => "view.compilation.title",
             kind if kind == own(MssqlReportKind::PerformanceCounters) => "view.performance_counters.title",
-            LocalCaptureAnalysisKind::Mssql(culprit_core::local_capture_analysis::MssqlCaptureAnalysis::Section(
-                culprit_mssql_portable::capture::LabelledSection::TempdbMetadataMemory,
-            )) => "view.tempdb_metadata_memory.title",
+            kind if kind == own(MssqlReportKind::TempdbMetadataMemory) => "view.tempdb_metadata_memory.title",
             _ => "",
         };
         if !title_key.is_empty() {
@@ -209,11 +205,14 @@ async fn every_shared_operational_report_reaches_the_existing_english_mcp_operat
 /// These sections hold no value from a table or a statement, so an agent sees them before it may see queries.
 #[tokio::test]
 async fn labels_and_values_reach_an_agent_without_the_query_grant() {
-    use culprit_core::local_capture_analysis::MssqlCaptureAnalysis;
-    let mut seen = std::collections::HashSet::new();
+    let sections = culprit_mssql::own_reports::MssqlReport::LABELS;
+    let mut seen = std::collections::BTreeSet::new();
     for case in local_snapshot_evidence_cases() {
-        let kind: LocalCaptureAnalysisKind = serde_json::from_value(json!(case.analysis)).unwrap();
-        let LocalCaptureAnalysisKind::Mssql(MssqlCaptureAnalysis::Section(section)) = kind else { continue };
+        if sections.iter().all(|section| section.id != case.analysis) {
+            continue;
+        }
+        let section = case.analysis;
+        let kind: LocalCaptureAnalysisKind = serde_json::from_value(json!(section)).unwrap();
         seen.insert(section);
         let mut fixture = LocalCaptureFixture::snapshot(case.source, case.records).await;
         drop(fixture.outbox.take());
@@ -228,7 +227,7 @@ async fn labels_and_values_reach_an_agent_without_the_query_grant() {
         }
         assert_eq!(answers[0], answers[1], "{section:?}: the grant for queries adds nothing here");
     }
-    assert_eq!(seen, culprit_mssql_portable::capture::LabelledSection::ALL.iter().copied().collect());
+    assert_eq!(seen, sections.iter().map(|section| section.id).collect());
 }
 
 #[tokio::test]

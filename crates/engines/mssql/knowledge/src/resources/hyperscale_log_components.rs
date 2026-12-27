@@ -1,5 +1,5 @@
 //! Native SQL Server Hyperscale log-rate acquisition, validation and interpretation.
-use crate::labelled::{LabelledRead, LabelledRow};
+use crate::facts::{MssqlFact, snapshot::FactIn};
 use crate::row::{
     NativeRow, RowError, count, fits_bigint, integer, invalid_data, optional_count, optional_counter, optional_text,
     require_primary, text,
@@ -14,7 +14,7 @@ use culprit_model::{
     plan::digest,
     t,
 };
-use culprit_protocol::{CollectionBudget, CollectionStop, NativeReadContext};
+use culprit_protocol::{CollectionBudget, CollectionStop, NativeReadContext, own_rows::HostRow, saved_report::OwnRead};
 use serde::{Deserialize, Serialize};
 use std::collections::BTreeSet;
 use ts_rs::TS;
@@ -285,18 +285,17 @@ impl<'a> ComponentRead<'a> {
     }
 }
 
-pub(crate) fn explain_saved(read: &LabelledRead<'_>) -> Result<GenericSection> {
-    let points = read
-        .rows_of(|row| if let LabelledRow::LogComponent(component) = row { Some(component) } else { None })?
-        .into_iter()
-        .map(|(key, component)| ComponentPoint { key, component })
-        .collect();
+pub(crate) fn explain_saved<Row: HostRow>(read: &OwnRead<'_, FactIn<Row>>) -> Result<GenericSection> {
+    let points = read.rows.iter().map(|row| match row.own()? {
+        MssqlFact::HyperscaleLogComponent(component) => Ok(ComponentPoint { key: row.sample.key, component }),
+        _ => Err(locate_error!(invalid())),
+    });
     explain(&ComponentRead::from_original(
         read.context.clone(),
         read.execution,
-        read.coverage,
-        points,
-        read.read_complete,
+        read.only_source()?,
+        points.collect::<Result<_>>()?,
+        read.is_complete(),
     )?)
 }
 

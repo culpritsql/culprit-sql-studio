@@ -29,13 +29,8 @@ fn fixture_route(id: &str) -> LocalCaptureRoute<'_> {
 
 /// The labels and values that one saved read was explained with.
 fn section(analysis: &LocalSnapshotAnalysis) -> &culprit_model::GenericSection {
-    let LocalSnapshotReport::Mssql(culprit_core::local_capture_analysis::MssqlSnapshotReport::Section {
-        report, ..
-    }) = analysis.report()
-    else {
-        panic!("a section of labels and values")
-    };
-    report
+    let LocalSnapshotReport::Engine(report) = analysis.report() else { panic!("a report that only one engine has") };
+    crate::capture_fixtures::own_reports::labels(report)
 }
 
 async fn read(reader: &OutboxCaptureReader, id: &str) -> Result<LocalPageServerReads> {
@@ -571,9 +566,7 @@ async fn outbox_capture_reader_enforces_roster_and_route_engine_equality_across_
         LocalCaptureAnalysisKind::QueryWaitFragments,
         LocalCaptureAnalysisKind::WaitCounters,
         LocalCaptureAnalysisKind::CatalogObjects,
-        LocalCaptureAnalysisKind::Mssql(MssqlCaptureAnalysis::Section(
-            culprit_mssql_portable::capture::LabelledSection::MemoryClerks,
-        )),
+        crate::capture_fixtures::own_reports::memory_clerks::ANALYSIS,
         LocalCaptureAnalysisKind::SessionCensus,
         LocalCaptureAnalysisKind::Blocking,
     ];

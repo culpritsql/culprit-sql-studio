@@ -62,14 +62,8 @@ impl ArchiveRead {
     }
 }
 
-/// A section that one of the host's engines describes. The Warehouse can't see an engine, so it gets plain data.
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub struct ArchivedSection {
-    pub name: &'static str,
-    pub family: EvidenceFamily,
-}
-
-/// A report that only one engine has. The host says which ones an archive can be read as.
+/// A report that only one engine has. The host says which ones an archive can be read as. The Warehouse can't see an
+/// engine, so it gets plain data.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub struct ArchivedReport {
     pub name: &'static str,
@@ -81,18 +75,16 @@ macro_rules! catalog {
         #[derive(Clone, Copy, Debug, PartialEq, Eq)]
         pub enum Analysis {
             $($analysis,)+
-            Section(ArchivedSection),
             Report(ArchivedReport),
         }
 
         impl Analysis {
-            /// All but the sections, which only the host knows.
+            /// All but the reports of one engine, which only the host knows.
             pub const OWN: &[Self] = &[$(Self::$analysis),+];
 
             pub const fn name(self) -> &'static str {
                 match self {
                     $(Self::$analysis => $name,)+
-                    Self::Section(section) => section.name,
                     Self::Report(report) => report.name,
                 }
             }
@@ -100,7 +92,6 @@ macro_rules! catalog {
             pub(super) const fn read(self) -> ArchiveRead {
                 match self {
                     $(Self::$analysis => $read,)+
-                    Self::Section(section) => Originals(section.family),
                     Self::Report(report) => Scoped(report.family),
                 }
             }
@@ -157,9 +148,9 @@ fn analysis_names_are_unique_and_point_to_their_declared_families() {
     for entry in Analysis::OWN {
         assert_eq!(entry.families().is_empty(), *entry == Analysis::SourceOverhead);
     }
-    let section = ArchivedSection { name: "settings", family: EvidenceFamily::SettingObservations };
-    assert_eq!(Analysis::Section(section).name(), "settings");
-    assert_eq!(Analysis::Section(section).families(), &[EvidenceFamily::SettingObservations]);
-    assert_eq!(Analysis::Section(section).admission(), Admission::Originals);
+    let report = ArchivedReport { name: "settings", family: EvidenceFamily::SettingObservations };
+    assert_eq!(Analysis::Report(report).name(), "settings");
+    assert_eq!(Analysis::Report(report).families(), &[EvidenceFamily::SettingObservations]);
+    assert_eq!(Analysis::Report(report).admission(), Admission::Scoped);
     assert_eq!(Analysis::RuntimeFragments.families(), &[EvidenceFamily::QueryRuntime]);
 }
