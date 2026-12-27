@@ -84,7 +84,12 @@ async fn the_first_worker_read_requires_a_fresh_load_sample_before_asking_for_wo
             let error = reader.capture_worker_starvation(&expected).await.err().unwrap();
             assert_eq!(CollectionStop::from_error(&error), stop);
             assert_eq!(reader.session().calls.len(), index + 1);
-            assert!(reader.session().calls.iter().all(|call| !call.sql.contains("sys.dm_os_workers")));
+            let expected_load = if edition == 5 {
+                crate::resources::reads::sql::DATABASE.latest()
+            } else {
+                crate::resources::instance::pressure::instance_pressure_sql()
+            };
+            assert_eq!(reader.session().calls[index].sql, expected_load);
             assert_eq!(reader.close().await, SourceShutdown::Quiescent);
             assert_eq!(reader.session().closed, 1);
         }
@@ -192,7 +197,7 @@ async fn changed_generation_statement_or_missing_request_keeps_raw_assignment_an
     }
 }
 #[tokio::test]
-async fn permission_unknown_role_and_transport_generation_change_cannot_publish_a_worker_point() {
+async fn conflicting_worker_visibility_cannot_publish_a_worker_point() {
     let expected = expected_from_owner().await;
     let mut changed = replies(3);
     changed[TASKS] = Ok(vec![row(3), replace(&row(3), &[("worker_visibility", Val::Int(0))])]);
@@ -200,10 +205,22 @@ async fn permission_unknown_role_and_transport_generation_change_cannot_publish_
     assert!(reader.capture_worker_starvation(&expected).await.is_err());
     assert_eq!(reader.session().calls.len(), 5);
     assert_eq!(reader.close().await, SourceShutdown::Quiescent);
-    let mut reader = reader_with_io(FakeRead::new(replies(3)).with_generation(1).change_generation_at(4));
-    assert!(reader.capture_worker_starvation(&expected).await.is_err());
-    assert_eq!(reader.close().await, SourceShutdown::Quiescent);
 }
+
+#[tokio::test]
+async fn the_load_census_and_final_proof_belong_to_one_connection() {
+    let expected = expected_from_owner().await;
+    for (last_reply, calls) in [(LOAD, 4), (CHECKED_AFTER, 5), (SERVER, 6)] {
+        let session = FakeRead::new(replies(3)).with_generation(1).change_generation_at((last_reply + 1) as u32);
+        let mut reader = reader_with_io(session);
+        let refused = reader.capture_worker_starvation(&expected).await.err().unwrap();
+        assert_eq!(CollectionStop::from_error(&refused), CollectionStop::SourceChanged);
+        assert_eq!(reader.query_count(), calls);
+        assert_eq!(reader.close().await, SourceShutdown::Quiescent);
+        assert_eq!(reader.session().closed, 1);
+    }
+}
+
 #[tokio::test]
 async fn a_pool_is_asked_only_in_the_process_that_was_read_as_its_own() {
     use culprit_model::{NativeIdentity, SharedResourceIdentity};
