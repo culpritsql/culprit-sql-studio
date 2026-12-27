@@ -1,6 +1,5 @@
-//! One statement of the follow-up runs into its time limit on a real SQL Server: the one that asks for the texts, while
-//! somebody changes a procedure that takes part. The incident still names the session that everybody waits for and says
-//! why its statement is missing. The next question gets the statement.
+//! The waiter calls a procedure which another session is altering. Its text times out. The idle holder's client batch
+//! was already saved, and the lock proof can still be read. The next question gets the procedure's statement too.
 
 use super::native_mssql_output_retention::{capture, capture_from, lock_wait, reopen_all, synthesize};
 use super::*;
@@ -50,18 +49,18 @@ async fn prove(fixture: &mut LateTextFixture<'_>, cancellation: &CancellationTok
     }
 
     assert_only_the_text_is_late(&first)?;
+    let waited = waiter_statement(&second)?;
+    assert!(waited.whole_text().is_some_and(|sql| sql.contains("page_fixture_select")), "{waited:#?}");
     let originals = reopen_all(&captures, &[&poll, &first, &second]).await?;
     let [poll, first, second] = originals.captures().collect::<Vec<_>>()[..] else { panic!() };
     let (after_the_first, incident) = incident(&originals, poll, first, case, 996_200).await?;
-    let head = head(&incident);
-    assert!(head.statements.is_empty(), "the test has to delay this text: {:#?}", head.statements);
+    assert_holder_batch(&incident);
     let words = serde_json::to_string(&incident).unwrap();
     assert!(words.contains(TOO_LATE), "nobody reads why the statement is missing: {words}");
 
     // The next poll asks again, and this time nobody changes the procedure.
     let (_, incident) = self::incident(&originals, poll, second, after_the_first.episode, 996_201).await?;
-    let ran = serde_json::to_string(&self::head(&incident).statements).unwrap();
-    assert!(ran.contains("page_fixture_select"), "{ran}");
+    assert_holder_batch(&incident);
     let words = serde_json::to_string(&incident).unwrap();
     assert!(!words.contains(TOO_LATE), "{words}");
     Ok(())
@@ -87,15 +86,28 @@ fn chain_question(poll: &Captured, case: &DiagnosticEpisode) -> culprit_model::R
     Ok(question.activity_selection().unwrap())
 }
 
-/// The text of the session with the lock was the late one, and the questions after it still got their answers.
+fn assert_holder_batch(incident: &DerivedIncident) {
+    let shown = serde_json::to_string(&head(incident).statements).unwrap();
+    assert!(shown.contains("UPDATE dbo.page_fixture_select"), "{shown}");
+}
+
+fn waiter_statement(answer: &Captured) -> culprit_model::Result<DefinitionPayload> {
+    let (_, result) = answer.source()?.observation.focused_blocking_result().unwrap();
+    let waiter = result.chain.answers.iter().find(|one| one.waited_for.is_some()).unwrap();
+    Ok(waiter.statement.clone())
+}
+
+/// The holder's client batch came before the stalled module read. The lock proof came after it.
 fn assert_only_the_text_is_late(answer: &Captured) -> culprit_model::Result<()> {
     let (_, result) = answer.source()?.observation.focused_blocking_result().unwrap();
     assert_eq!(result.chain.missing, [MissingPart { part: AnswerPart::Statements, reason: MissingReason::NotInTime }]);
     let head = result.chain.answers.iter().find(|one| one.key.request.is_none()).unwrap();
     let too_late = DefinitionPayload::Unavailable { reason: PayloadUnavailable::NotInTime };
-    assert_eq!(head.statement, too_late, "{head:#?}");
+    assert_eq!(waiter_statement(answer)?, too_late);
+    assert_eq!(head.statement, DefinitionPayload::Unavailable { reason: PayloadUnavailable::Missing });
+    let batch = head.code.as_ref().and_then(|code| code.batch()).and_then(DefinitionPayload::whole_text);
+    assert!(batch.is_some_and(|sql| sql.contains("UPDATE dbo.page_fixture_select")), "{head:#?}");
     assert!(head.held.is_some(), "the proof of the lock came after the text: {head:#?}");
-    assert!(result.chain.answers.iter().any(|one| one.waited_for.is_some()), "{:#?}", result.chain.answers);
     Ok(())
 }
 
