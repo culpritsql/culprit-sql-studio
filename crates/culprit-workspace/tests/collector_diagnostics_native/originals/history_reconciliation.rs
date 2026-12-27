@@ -282,12 +282,12 @@ async fn history_that_no_archive_can_be_asked_for_rests_its_input_and_names_it()
     assert_eq!(pending.parent.capture, input);
 }
 
-/// The archive answers, but it has lost what it knew about the first of two incidents, or about both.
+/// The archive answers, but it has lost what it knew about the first of two incidents, or about both. The same errors happen
+/// again. Nobody can say any more which incident they belong to, so what was lost begins a new one, and the diagnosis says
+/// that its history is missing. From then on, the new one goes on like any other.
 #[tokio::test]
 async fn a_sample_is_diagnosed_without_the_history_that_the_archive_lost_and_other_databases_go_on() {
-    for (fault, found) in
-        [("deleted pointer", 1), ("damaged pointer", 1), ("deleted diagnosis", 0), ("damaged diagnosis", 0)]
-    {
+    for fault in ["deleted pointer", "damaged pointer", "deleted diagnosis", "damaged diagnosis"] {
         let mut fixture = History::new().await;
         let (_, original, revisions) = fixture.process(frame(0, 2)).await;
         let object = if fault.ends_with("pointer") {
@@ -302,13 +302,24 @@ async fn a_sample_is_diagnosed_without_the_history_that_the_archive_lost_and_oth
         if fault.starts_with("deleted") { std::fs::remove_file(object) } else { std::fs::write(object, b"{}") }
             .unwrap();
 
-        for second in [6, 12] {
+        let mut known = BTreeSet::new();
+        if fault.ends_with("pointer") {
+            known.insert(revisions[1].episode.id.clone());
+        }
+        for (second, refused) in [(6, vec![&DiagnosisRefusal::HistoryMissing]), (12, vec![])] {
             let mut repeated = frame(0, 2);
             read_at(&mut repeated, second);
             let (_, diagnosis, seen_again) = fixture.process(repeated).await;
-            assert_eq!(refusals(&diagnosis), [&DiagnosisRefusal::HistoryMissing], "{fault}");
-            assert_eq!(seen_again.len(), found, "{fault}: a lost incident is neither changed nor opened again");
-            assert!(seen_again.iter().all(|revision| revision.episode.id == revisions[1].episode.id), "{fault}");
+            assert_eq!(refusals(&diagnosis), refused, "{fault}, {second}");
+            let ids = seen_again.iter().map(|revision| revision.episode.id.clone()).collect::<BTreeSet<_>>();
+            assert_eq!((seen_again.len(), ids.len()), (2, 2), "{fault}, {second}");
+            assert!(ids.is_superset(&known), "{fault}, {second}: a known incident goes on");
+            for revision in &seen_again {
+                let is_known = known.contains(&revision.episode.id);
+                assert_eq!(revision.previous_revision.is_some(), is_known, "{fault}, {second}");
+                assert!(is_known || revisions.iter().all(|lost| lost.episode.id != revision.episode.id), "{fault}");
+            }
+            known = ids;
 
             let other = format!("other-{second}");
             let (_, diagnosis, opened) = fixture.process(frame_of(Some(&other), 0, 0..1)).await;
