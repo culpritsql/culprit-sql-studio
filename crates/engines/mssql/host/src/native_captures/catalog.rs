@@ -10,13 +10,12 @@ use culprit_mssql_provider::native_test_support::{
     FullTextFixture, OwnedSourceFixture, TableRetentionLayout, finish_case, receipt_directory, require_active,
     save_cost_receipt,
 };
-use culprit_protocol::CollectionStatus;
+use culprit_protocol::{CollectionStatus, CollectionSubject};
 use futures_util::FutureExt;
 use std::{collections::BTreeMap, panic::AssertUnwindSafe, time::Duration};
 use tokio_util::sync::CancellationToken;
 
 const CASE_TIMEOUT: Duration = Duration::from_secs(45);
-const READER_QUERY_CAP: u32 = 12;
 
 #[tokio::test]
 #[ignore = "requires the nonce-owned loopback SQL16 supervisor and private receipt directory; correctness only, no production cost or automatic admission"]
@@ -50,7 +49,12 @@ async fn prove(cancellation: &CancellationToken) -> Result<()> {
     for dataset in datasets {
         require_active(cancellation)?;
         eprintln!("owned native catalog phase: {dataset:?}");
-        let captured = captures.capture_scheduled(CollectionSelection::plain_snapshot(dataset), cancellation).await?;
+        let selection = CollectionSelection::plain_snapshot(dataset);
+        let captured = captures.capture_scheduled(selection.clone(), cancellation).await?;
+        let subject = CollectionSubject::Database;
+        // How much a list sends depends on how many tables the other tests have left in this database.
+        let declared =
+            OwnedCaptures::bound_request(CollectionRequest { subject, selection, budget: Default::default() })?.budget;
         let source = captured.source()?;
         let context = source.snapshot_read_context()?;
         assert_eq!(captured.manifest.status, CollectionStatus::Complete, "{dataset:?}");
@@ -61,7 +65,8 @@ async fn prove(cancellation: &CancellationToken) -> Result<()> {
             source.observation,
             SourceObservation::Snapshot { header: Some(SnapshotCaptureHeader::LocalResource { .. }), scope: None, .. }
         ));
-        assert!(captured.manifest.source_queries <= READER_QUERY_CAP, "{dataset:?}");
+        let (sent, may_send) = (captured.manifest.source_queries, declared.max_queries);
+        assert!(sent <= may_send, "{dataset:?} sent {sent} queries and may send {may_send}");
         let metrics = captured.manifest.read_metrics.as_ref().expect("native owner settlement metrics");
         assert!(!metrics.has_unconfirmed_work(), "{dataset:?}");
         assert_eq!(metrics.active_tasks, 0);
@@ -75,6 +80,7 @@ async fn prove(cancellation: &CancellationToken) -> Result<()> {
             "source": source,
             "manifest": captured.manifest,
             "records": captured.records.len(),
+            "reader_query_cap": may_send,
         }));
     }
     save_cost_receipt(
@@ -82,9 +88,7 @@ async fn prove(cancellation: &CancellationToken) -> Result<()> {
         "mssql-native-catalogs-correctness",
         &serde_json::json!({
             "observations": observations,
-            "reader_query_cap_per_capture": READER_QUERY_CAP,
             "fixture_setup_dispatches": 1,
-            "total_query_cap_per_capture_including_setup": READER_QUERY_CAP + 1,
             "qualification": "unqualified",
             "native_cost_qualified": false,
             "automatic_admission": false,
