@@ -149,7 +149,8 @@ async fn a_deadlock_that_comes_back_is_an_incident_each_time_and_one_finding_wit
 }
 
 /// Long statements are normal, and of a statement in a batch the graph often has only the hash. The answer still has both
-/// of them: the long one whole, and the other one with its hash, until the read of the hour brings its text.
+/// of them: the long one whole, and the other one with its hash. The read of the hour first has the numbers, so the case
+/// names the query, and the texts come with its next step. Each of these is news once.
 #[tokio::test(start_paused = true)]
 async fn a_deadlock_has_the_whole_long_statement_and_gets_the_text_that_its_graph_lacks_from_the_query_history() {
     let columns: Vec<_> = (0..400).map(|column| format!("pages_{column} = 98765")).collect();
@@ -197,9 +198,21 @@ async fn a_deadlock_has_the_whole_long_statement_and_gets_the_text_that_its_grap
     assert_eq!((&named["query_hash"], &named["code"]), (&unnamed["query_hash"], &unnamed["code"]));
     assert!(named["history"].to_string().contains("\"41\""), "the row that has the text: {named:#?}");
 
-    // The archive has both revisions. A person reads of one deadlock, which is as over as before, with both texts.
-    assert_eq!((string(&before, "Revision"), string(&after, "PreviousRevision")), ("1", "1"));
-    assert_eq!((string(&before, "Lifecycle"), string(&after, "Lifecycle")), ("happened", "happened"));
+    // The archive has every revision. A person reads of one deadlock, which is as over as before, with both texts.
+    let delivered = collector.delivered().await;
+    let mut revisions: Vec<_> = delivered
+        .incidents
+        .iter()
+        .map(|row| {
+            let statement = shown(row, "82");
+            let has = (statement["history"].to_string().contains("\"41\""), !statement["sql"]["text"].is_null());
+            assert_eq!(string(row, "Lifecycle"), "happened");
+            (string(row, "Revision"), row["PreviousRevision"].as_str(), has)
+        })
+        .collect();
+    revisions.sort_unstable();
+    let told = [("1", None, (false, false)), ("2", Some("1"), (true, false)), ("3", Some("2"), (true, true))];
+    assert_eq!(revisions, told, "whether the case names the query, and whether it has the text");
     let pages = collector.told_about(SHOP, 2).await;
     let (_, case) = only_incident(&pages);
     assert_eq!(case.case.participants.entries.len(), 2);

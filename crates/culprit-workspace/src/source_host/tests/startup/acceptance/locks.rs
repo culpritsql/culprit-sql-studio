@@ -6,7 +6,8 @@ use super::*;
 /// and says that this one waited. The hour that closes later says how much of all waits for locks that update had.
 #[tokio::test(start_paused = true)]
 async fn a_chain_that_is_gone_before_anybody_asks_is_one_case_with_its_head_and_the_share_of_the_update_that_waited() {
-    const HEADLINE: &str = "Session 71 kept 5 requests waiting. The longest had waited 4.0 s.";
+    const HEADLINE: &str = "Session 71 kept 5 requests waiting. The longest had waited 4.0 s. \
+        3 of them waited behind Session 73, which was waiting itself.";
     let [_, _, empties_carts, _] = SMALLER_ONES;
     let mut server = Server::new(SHOP, vec![]);
     let members = vec![
@@ -295,8 +296,7 @@ async fn a_session_that_waits_for_a_commit_shows_the_commit_and_what_that_waits_
     let [DerivedParticipantStatement::Current { statement }] = commits.statements.as_slice() else {
         panic!("{commits:#?}")
     };
-    // Without its values a COMMIT has only its first word, because the name of a transaction can follow it.
-    assert_eq!(statement.sql.whole_text(), Some("COMMIT …"));
+    assert_eq!(statement.sql.whole_text(), Some("COMMIT TRANSACTION"));
     let own_wait = commits.sightings.iter().find_map(|seen| seen.wait.as_ref()).unwrap();
     assert_eq!(own_wait.wait_type.as_deref(), Some("WRITELOG"), "{commits:#?}");
     // Slow storage would be a part of the case, or a claim that goes beyond what the server showed. There is neither.
@@ -305,7 +305,7 @@ async fn a_session_that_waits_for_a_commit_shows_the_commit_and_what_that_waits_
     assert_eq!(beyond.count(), 0, "{:#?}", case.case.claims);
     assert!(case.blames_no_statement(), "{case:#?}");
     let printed = printed(&pages);
-    for said in [HEADLINE, "COMMIT …", "WRITELOG", "dbo.book_order"] {
+    for said in [HEADLINE, "COMMIT TRANSACTION", "WRITELOG", "dbo.book_order"] {
         assert!(printed.contains(said), "it doesn't say {said:?}:\n{printed}");
     }
 }
