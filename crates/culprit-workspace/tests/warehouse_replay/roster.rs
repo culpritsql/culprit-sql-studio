@@ -510,8 +510,14 @@ async fn compatible_window_refuses_a_foreign_blocker_before_reporting_activity_c
             assert_eq!(narrow_error.detail, CollectionStop::InvalidPage.error().detail);
             assert_eq!(serde_json::to_value(narrow_error).unwrap(), serde_json::to_value(full.unwrap_err()).unwrap());
         } else {
-            let full = full.unwrap();
-            let narrow = result.unwrap();
+            // Each answer says when it read the archive's root. Nothing else may differ.
+            let [full, narrow] = [full, result].map(|report| {
+                let mut report = report.unwrap();
+                for work in [&mut report.archive_work, &mut report.incidents.archive_work] {
+                    work.root.as_mut().unwrap().at.clear();
+                }
+                report
+            });
             assert_eq!(serde_json::to_vec(&narrow).unwrap(), serde_json::to_vec(&full).unwrap());
             for report in [full, narrow] {
                 let activity = report.telemetry.unwrap().activity;
