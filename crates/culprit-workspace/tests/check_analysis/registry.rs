@@ -1,7 +1,7 @@
 //! Every built-in advertises a single catalog entry and binds its diagnosis through the same check macro.
 
 use std::collections::BTreeSet;
-use std::path::Path;
+use std::path::{Path, PathBuf};
 
 fn check_bindings(source: &str) -> impl Iterator<Item = (&str, &str)> {
     source.match_indices("check!(").filter_map(|(offset, marker)| {
@@ -15,7 +15,7 @@ fn check_bindings(source: &str) -> impl Iterator<Item = (&str, &str)> {
     })
 }
 
-fn core_sources() -> Vec<(String, String)> {
+fn core_sources() -> Vec<(PathBuf, String)> {
     let core = Path::new(env!("CARGO_MANIFEST_DIR")).join("../culprit-core/src");
     let mut files = Vec::new();
     for dir in ["analysis/checks", "engines"] {
@@ -39,7 +39,7 @@ fn every_check_has_its_own_id_an_engine_and_a_text() {
 }
 
 /// Every `.rs` file under `dir`, with its text. A folder of tests can hold the checks of a made-up engine.
-fn sources(dir: &Path, out: &mut Vec<(String, String)>) {
+fn sources(dir: &Path, out: &mut Vec<(PathBuf, String)>) {
     for entry in std::fs::read_dir(dir).expect("checks directory") {
         let path = entry.expect("entry").path();
         if path.is_dir() {
@@ -47,7 +47,8 @@ fn sources(dir: &Path, out: &mut Vec<(String, String)>) {
                 sources(&path, out);
             }
         } else if path.extension().is_some_and(|e| e == "rs") {
-            out.push((path.display().to_string(), std::fs::read_to_string(&path).expect("source")));
+            let text = std::fs::read_to_string(&path).expect("source");
+            out.push((path, text));
         }
     }
 }
@@ -58,23 +59,25 @@ const RUNS_LISTED_CHECKS: (&str, &str) = ("analysis/checks/own.rs", "impl KitChe
 // A hand-written Core check would bypass the shared evidence and diagnosis path.
 #[test]
 fn every_built_in_check_decides_before_it_words() {
+    let (file, adapter) = RUNS_LISTED_CHECKS;
     for (path, text) in core_sources() {
-        let (file, adapter) = RUNS_LISTED_CHECKS;
-        for line in text.lines().map(str::trim_start).filter(|line| *line != adapter || !path.ends_with(file)) {
+        let runs_listed_checks = path.ends_with(file);
+        let source = path.display();
+        for line in text.lines().map(str::trim_start).filter(|line| *line != adapter || !runs_listed_checks) {
             assert!(
                 !(line.starts_with("impl Check for")
                     || line.starts_with("impl crate::Check for")
                     || line.starts_with("impl KitCheck for")
                     || (line.starts_with("impl crate::analysis::checks::KitCheck for")
                         && !line.ends_with("for $ty {"))),
-                "{path} implements Check by hand. Register its diagnosis through check!(.., kit = ..)"
+                "{source} implements Check by hand. Register its diagnosis through check!(.., kit = ..)"
             );
         }
         for (name, binding) in check_bindings(&text) {
             let (declaration, diagnosis) = binding.split_once(',').expect("a check needs an owner and diagnosis");
             assert!(
                 !declaration.trim().is_empty() && diagnosis.trim_start().starts_with("kit = "),
-                "{path} declares {name} without a shared owner declaration and diagnosis"
+                "{source} declares {name} without a shared owner declaration and diagnosis"
             );
         }
     }
