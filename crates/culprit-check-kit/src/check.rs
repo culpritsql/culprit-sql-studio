@@ -670,6 +670,47 @@ mod tests {
     }
 
     #[test]
+    fn a_finding_infers_measured_work_only_when_the_check_has_not_identified_a_role() {
+        use culprit_model::{finding::QueryPart, workload::family::FamilyBasis};
+
+        let mut declaration = CheckDecl::new(
+            SharedCheck::HeavyQuery,
+            Category::Queries,
+            crate::who::MEASURED_STATEMENT,
+            &[Requirement::Query(QueryMeasure::Work)],
+            || CheckText { title: String::new(), description: String::new() },
+        );
+        declaration.work = Some(WorkMeasure::Elapsed);
+        let fixture = ScanFixture::healthy().query("orders", "SELECT * FROM orders", |_| {}).admit();
+        let finding = |query_part| {
+            let query = QueryRef { id: "orders".into(), plan_node: None, note: None };
+            let decision = Decision {
+                case: (),
+                subject_key: query.id.clone(),
+                subject: Subject { kind: SubjectKind::Query, name: query.id.clone() },
+                evidence: Evidence { queries: vec![query], ..Default::default() },
+                facts: FindingFacts { query_part, ..Default::default() },
+                rate_basis: RateBasis::Unknown,
+                tense: Tense::Current,
+            };
+            let verdict = Verdict {
+                severity: Severity::High,
+                confidence: Confidence::High,
+                actionability: Actionability::NeedsAttention,
+                category: Category::Queries,
+            };
+            let id = FindingId::new(&declaration.id, &decision.subject_key).unwrap();
+            build_finding(&declaration, &fixture.scan(), id, &decision, verdict, Words::default()).unwrap().facts
+        };
+        let measured = finding(None);
+        assert_eq!(measured.query_part, Some(QueryPart::DidTheWork { basis: FamilyBasis::VerifiedDefinition }));
+        assert!(measured.query_share.is_some());
+        let waiting = finding(Some(QueryPart::HadTheTrouble));
+        assert_eq!(waiting.query_part, Some(QueryPart::HadTheTrouble));
+        assert!(waiting.query_share.is_none());
+    }
+
+    #[test]
     fn ranking_preserves_finite_explicit_scores_and_refuses_nonfinite_scores() {
         for value in [-12.0, 0.0, 124.5] {
             assert_eq!(score(ScoreBasis::Explicit(value), Severity::High).unwrap(), value);

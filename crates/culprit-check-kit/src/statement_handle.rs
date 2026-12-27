@@ -659,6 +659,25 @@ mod tests {
     }
 
     #[test]
+    fn application_statements_only_touch_tables_the_query_can_identify() {
+        let fixture = crate::test_support::ScanFixture::healthy()
+            .query("41", "SELECT * FROM orders WHERE state = 'jobs'", |_| {})
+            .admit();
+        let statement = AppStatement::<()> {
+            position: 0,
+            query: &fixture.base().queries()[0],
+            grammar: fixture.engine().spec().grammar(),
+            plan: None,
+            own: None,
+        };
+        let target = |name| {
+            TableTarget::from_catalog("demo.db", "main", name, [("main", "orders"), ("main", "jobs")].into_iter())
+        };
+        assert!(statement.touches(&target("orders")));
+        assert!(!statement.touches(&target("jobs")));
+    }
+
+    #[test]
     fn word_matching() {
         assert!(mentions_word("SELECT * FROM [dbo].[Orders] m", "orders"));
         assert!(!mentions_word("SELECT * FROM OrdersArchive", "orders"));

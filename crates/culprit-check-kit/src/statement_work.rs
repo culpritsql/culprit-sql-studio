@@ -183,6 +183,32 @@ mod tests {
     }
 
     #[test]
+    fn a_distinct_definition_has_a_share_until_it_needs_weighting() {
+        let row = |digest: &'static str| {
+            move |query: &mut QueryStat| {
+                query.statement = Some(StatementId::Text { schema: "app".into(), text_digest: digest.into() });
+                query.first_seen = Some(ScanFixture::WINDOW_START.into());
+            }
+        };
+        let fixture = || {
+            ScanFixture::healthy().query("41", "SELECT 1", row("0A")).query("42", "SELECT 2", row("0B")).query(
+                "43",
+                "SELECT 3",
+                row("0C"),
+            )
+        };
+        let share =
+            |scan: ScanFixture| found_in(&scan.admit().scan(), &[one()], WorkMeasure::Elapsed).unwrap().run_time;
+        let complete =
+            share(fixture().workload(|all| all.eviction_rounds = Some(culprit_model::Counter::new(0)))).unwrap();
+        assert_eq!((complete.own_extent, complete.whole_extent), (WorkExtent::Exact, WorkExtent::Exact));
+        let lost = share(fixture().workload(|all| all.eviction_rounds = Some(culprit_model::Counter::new(1)))).unwrap();
+        assert_eq!((lost.own_extent, lost.whole_extent), (WorkExtent::AtLeast, WorkExtent::AtLeast));
+        let weighted = fixture().workload(|all| all.hourly_time_ms = Some(all.total_time_ms * 2.0));
+        assert!(share(weighted).is_none());
+    }
+
+    #[test]
     fn a_hash_can_be_of_several_statements() {
         let only_hash = |query: &mut QueryStat| {
             query.statement = Some(StatementId::HashOnly { hash: "0A".into(), schema: None });
