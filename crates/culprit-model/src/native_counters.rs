@@ -62,6 +62,14 @@ impl MeasurementValue {
         }
     }
 
+    /// For a time, a share or a rate, which nobody reads to the last digit. A count above the exact ones still has one.
+    pub fn rounded(&self) -> f64 {
+        match self {
+            Self::Integer(value) => value.get() as f64,
+            Self::Real(value) => *value,
+        }
+    }
+
     pub fn is_valid(&self) -> bool {
         match self {
             Self::Integer(_) => true,

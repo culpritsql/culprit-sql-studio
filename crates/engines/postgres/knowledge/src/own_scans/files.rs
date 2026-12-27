@@ -1,12 +1,7 @@
 //! How long a server took to read, write and flush, from the rows of `pg_stat_io` that a capture saved.
 
 use crate::maintenance::file_io;
-use culprit_model::{
-    ResetMarker,
-    catalog::Setting,
-    native_counters::{MeasurementValue, NativeCounterSet},
-    resources::FileIo,
-};
+use culprit_model::{ResetMarker, catalog::Setting, native_counters::NativeCounterSet, resources::FileIo};
 use culprit_protocol::saved_scan::{SavedCapture, SavedRow};
 use std::collections::BTreeMap;
 
@@ -83,10 +78,7 @@ impl Object<'_> {
 }
 
 fn number(row: &NativeCounterSet, name: &str) -> Option<f64> {
-    Some(match row.counters.iter().find(|counter| counter.key == name)?.value {
-        MeasurementValue::Integer(count) => count.get() as f64,
-        MeasurementValue::Real(value) => value,
-    })
+    Some(row.counters.iter().find(|counter| counter.key == name)?.value.rounded())
 }
 
 #[cfg(test)]

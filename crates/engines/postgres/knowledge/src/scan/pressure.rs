@@ -14,7 +14,7 @@ use culprit_model::{
     counter_rates::AdmittedCounterRate,
     i18n::Message,
     message,
-    native_counters::{NativeCounterSet, counter_number},
+    native_counters::NativeCounterSet,
     resources::{CleanupHolder, Signal, SignalThresholds, SignalUnit, signal_id},
     t,
     waits::{SignalScope, WaitClass, WaitSample, WaitStat, compare_wait_duration},
@@ -76,7 +76,8 @@ impl ScanPressure {
 /// single table: that moves the reset, and leaves these totals.
 fn database_signals(read: &DatabaseOutcomes, start: Option<&CountedFrom>) -> Vec<Signal> {
     let Some(row) = read.observation.as_ref() else { return Vec::new() };
-    let value = |key: &str| counter_number(&row.counters, key);
+    let counters = &row.counters.counters;
+    let value = |key: &str| Some(counters.iter().find(|counter| counter.key == key)?.value.rounded());
     let hours = database_profile(row)
         .and_then(|profile| profile.observed_at(&row.counters))
         .and_then(|at| start?.hours_until(at));
