@@ -228,6 +228,15 @@ mod tests {
     }
 
     #[test]
+    fn a_waiting_capture_needs_one_positive_order_and_a_unique_range_digest() {
+        let id = digest(b"original");
+        for entries in [vec![(0, id.clone())], vec![(1, "damaged".into())], vec![(1, id.clone()), (2, id)]] {
+            let pending = PendingRanges { undiagnosed: entries.into_iter().collect(), ..Default::default() };
+            assert!(pending.validate().is_err());
+        }
+    }
+
+    #[test]
     fn the_list_stays_complete_whatever_order_the_warehouse_takes_the_ranges_in() {
         // Every order in which five ranges can finish: at each step the next one is any of those that are left.
         fn finish(pending: &PendingRanges, left: &BTreeSet<u64>) {

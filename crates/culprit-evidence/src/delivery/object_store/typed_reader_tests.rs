@@ -257,6 +257,38 @@ async fn an_answer_reads_the_root_once_and_again_only_for_a_range_that_is_newer(
 
 /// The root of a collector that has as many databases, and as many captures that wait, as it may have.
 #[test]
+fn finishing_a_diagnosis_retires_only_its_original_and_never_its_publication() {
+    let contract = contract();
+    let mut pending = Root::new(contract.clone()).unwrap().pending;
+    let first = range(contract.clone(), 1);
+    let second = range(contract.clone(), 2);
+    let first_ref = capture_reference(&first).unwrap();
+    let second_ref = capture_reference(&second).unwrap();
+    pending.observe(1, &first, true, None).unwrap();
+    assert!(pending.diagnostic_input_pending(&contract, &first_ref).unwrap());
+    assert!(!pending.diagnostic_input_pending(&contract, &second_ref).unwrap());
+    pending.observe(2, &second, true, None).unwrap();
+    pending.observe(3, &range(contract.clone(), 3), false, Some(&first_ref)).unwrap();
+    assert!(!pending.diagnostic_input_pending(&contract, &first_ref).unwrap());
+    assert!(pending.diagnostic_input_pending(&contract, &second_ref).unwrap());
+    assert_eq!(pending.unpublished(), 3);
+}
+
+#[tokio::test]
+async fn the_reader_accepts_the_written_archive_format_and_rejects_an_unknown_one_before_decoding() {
+    let root = Root::new(contract()).unwrap();
+    let bytes = serde_json::to_vec(&root).unwrap();
+    let saved: serde_json::Value = serde_json::from_slice(&bytes).unwrap();
+    assert_eq!(saved["format"], 3);
+    let at_root = |bytes| ManifestObject { key: ROOT_KEY.into(), bytes };
+    let reopened = super::read_root(&at_root(bytes)).await.unwrap().unwrap();
+    reopened.root.validate(&contract()).unwrap();
+    let unknown = at_root(br#"{"format":999}"#.to_vec());
+    let refusal = super::read_root(&unknown).await.err().unwrap();
+    assert_eq!(refusal.detail, DeliveryProblem::UnsupportedSchema.error().detail);
+}
+
+#[test]
 fn an_archive_at_each_of_its_limits_still_takes_the_next_capture() {
     let mut root = Root::new(contract()).unwrap();
     // The numbers are as long as after a billion commits.

@@ -258,6 +258,39 @@ mod tests {
     use super::*;
 
     #[test]
+    fn the_group_list_checks_the_object_and_each_end_of_its_mapping() {
+        let key = digest(b"group");
+        let pointer = digest(b"pointer");
+        let encoded = |k: &str, p: &str| serde_json::to_vec(&BTreeMap::from([(k, p)])).unwrap();
+        let bytes = encoded(&key, &pointer);
+        let list = OriginalGroupList::from_bytes(&bytes, &digest(&bytes)).unwrap();
+        assert_eq!(list.pointer(&key), Some(pointer.as_str()));
+        assert!(OriginalGroupList::from_bytes(&bytes, &digest(b"another object")).is_err());
+        for malformed in [encoded("damaged", &pointer), encoded(&key, "damaged")] {
+            assert!(OriginalGroupList::from_bytes(&malformed, &digest(&malformed)).is_err());
+        }
+    }
+
+    #[test]
+    fn the_last_group_that_fits_cannot_grow_the_serialized_list_past_eight_mib() {
+        let pointer = digest(b"one pointer");
+        let mut list = OriginalGroupList::default();
+        let entry = |n: usize| format!("{n:064x}");
+        let limit = 8 * 1024 * 1024;
+        list.0.insert(entry(0), pointer.clone());
+        // Every further mapping adds the same two digests, punctuation and one comma.
+        let bytes_per_entry = list.bytes().unwrap().len() - 1;
+        let capacity = (limit - 1) / bytes_per_entry;
+        for n in 1..capacity {
+            list.0.insert(entry(n), pointer.clone());
+        }
+        let bytes = list.bytes().unwrap().len();
+        assert!(bytes <= limit && bytes + bytes_per_entry > limit);
+        list.0.insert(entry(capacity), pointer);
+        assert_eq!(list.bytes().unwrap_err().detail, DeliveryProblem::Capacity.error().detail);
+    }
+
+    #[test]
     fn a_hundred_thousand_groups_leave_the_root_small_and_each_is_found_in_the_one_list_that_it_belongs_to() {
         let keys = (0..100_000u32).map(|group| digest(&group.to_le_bytes())).collect::<Vec<_>>();
         let mut full = BTreeMap::<&str, OriginalGroupList>::new();

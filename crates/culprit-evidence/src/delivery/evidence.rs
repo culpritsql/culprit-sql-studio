@@ -126,3 +126,21 @@ impl BatchManifest {
     }
 }
 pub use culprit_protocol::StreamAdvance;
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::analytical::{
+        catalog::PhysicalCatalog,
+        test_support::{FixtureRecovery, JsonProjection},
+    };
+
+    #[test]
+    fn an_invalid_record_identifier_cannot_acquire_a_row_receipt() {
+        let catalog = PhysicalCatalog::<JsonProjection>::new().unwrap();
+        let mut row = FixtureRecovery::new("file:warehouse", &catalog).unwrap().row;
+        RowReceipt::from_export(&row, 1).unwrap();
+        row.record_id = Some("damaged".into());
+        assert!(RowReceipt::from_export(&row, 1).is_err());
+    }
+}
