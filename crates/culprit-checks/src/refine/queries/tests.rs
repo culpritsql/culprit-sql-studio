@@ -222,6 +222,19 @@ fn a_different_statement_or_a_plan_change_keeps_its_own_finding() {
 }
 
 #[test]
+fn the_slow_tail_needs_an_unstable_query_finding_for_that_same_statement() {
+    let scan = variable_runs(captured_tail());
+    let mut elsewhere = about("unstable-query", "other", &["other"]);
+    elsewhere.facts.refine_role = Some(FindingRole::UnstableQuery);
+    let same_query = about("heavy-query", "report", &["report"]);
+    let mut findings = vec![elsewhere, same_query];
+    findings.extend(parameter_sensitive(&scan));
+    assert_eq!(findings.len(), 3);
+    assert!(refine(Rule(Policy::RunSpread), scan.base().fields(), &mut findings).is_empty());
+    assert_eq!(findings.len(), 3);
+}
+
+#[test]
 fn a_partial_log_or_independent_native_histogram_does_not_explain_the_same_executions() {
     let mut partial = captured_tail();
     partial.population = DistributionPopulation::CapturedSamples { sample_count: Counter::new(500) };
