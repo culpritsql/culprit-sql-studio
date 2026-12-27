@@ -30,6 +30,7 @@ use culprit_protocol::DiagnosticLifecycle;
 use culprit_protocol::{ActivityPopulation, ActivitySnapshotDescription, activity::ActivityCounters};
 use culprit_protocol::{DiagnosticEvidenceRef, SourcePartition, TelemetryRange};
 
+mod blocking_statements;
 mod canonical_positions;
 mod client_waits;
 mod compiler_admission;

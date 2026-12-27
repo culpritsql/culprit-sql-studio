@@ -68,6 +68,16 @@ pub(super) fn memory_frame(sequence: u64, rows: Vec<ActivityObservation>, comple
 
 /// A question about the plans has to go to a database in the same role, so the poll has to say it.
 fn memory_frame_of(writable: Option<bool>, sequence: u64, rows: Vec<ActivityObservation>, complete: bool) -> Poll {
+    qualified_frame("native-activity", writable, sequence, rows, complete)
+}
+
+pub(super) fn qualified_frame(
+    name: &str,
+    writable: Option<bool>,
+    sequence: u64,
+    rows: Vec<ActivityObservation>,
+    complete: bool,
+) -> Poll {
     let roster = culprit_portable_roster::builtin_roster();
     let (mut source, mut input, rows) = super::frame(sequence, rows, complete);
     source.partition = SourcePartition::InstanceLocal {
@@ -80,6 +90,8 @@ fn memory_frame_of(writable: Option<bool>, sequence: u64, rows: Vec<ActivityObse
         epoch: source.observation.activity().unwrap().epoch.clone(),
     };
     let SourceObservation::Activity { snapshot, .. } = &mut source.observation else { unreachable!() };
+    source.source = name.into();
+    snapshot.coverage.source = name.into();
     snapshot.database_writable = writable;
     input.source_scope_id = source.captured_range().unwrap().scope_id;
     let rows = rows
