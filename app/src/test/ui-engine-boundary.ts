@@ -13,12 +13,29 @@ const productIds = new Set<string>(Object.values(engines).flatMap(({ products })
 const formats = new Set(
   Array.from(readFileSync(join(root, "app/src/gen/PlanFormat.ts"), "utf8").matchAll(/"([^"]+)"/g), (match) => match[1]),
 );
-// Only the detail payload belongs to its engine. Its generic parameters can be
-// shared contracts, such as a collection target or a diagnostic reference.
-function detailPayloads(file: string) {
+function generatedContract(file: string) {
   const path = join(root, `app/src/gen/${file}.ts`);
   const parsed = parseSync(path, readFileSync(path, "utf8"));
   if (parsed.errors.length) throw new Error(parsed.errors[0]?.message);
+  return parsed.program;
+}
+
+// A report can reuse a portable section even when no other engine wraps that section yet.
+function portableSections() {
+  const sections = new Set<string>();
+  new Visitor({
+    TSIntersectionType({ types }) {
+      for (const type of types) {
+        if (type.type === "TSTypeReference" && type.typeName.type === "Identifier") sections.add(type.typeName.name);
+      }
+    },
+  }).visit(generatedContract("ReportSection"));
+  return sections;
+}
+
+// Only the detail payload belongs to its engine. Its generic parameters can be
+// shared contracts, such as a collection target or a diagnostic reference.
+function detailPayloads(file: string) {
   const names = new Set<string>();
   new Visitor({
     TSPropertySignature({ key, typeAnnotation }) {
@@ -32,7 +49,7 @@ function detailPayloads(file: string) {
       }
       names.add(payload.typeName.name);
     },
-  }).visit(parsed.program);
+  }).visit(generatedContract(file));
   if (!names.size) throw new Error(`No payloads in ${file}`);
   return names;
 }
@@ -42,7 +59,7 @@ if (!ownReports.length) throw new Error("No engine has a report of its own");
 // A form that the reports of two engines have in common belongs to neither of them.
 const payloads = ["NativeDetail", ...ownReports].flatMap((file) => [...detailPayloads(file)]);
 const nativeReports = new Set(payloads.filter((name) => payloads.indexOf(name) === payloads.lastIndexOf(name)));
-for (const name of detailPayloads("SharedDetail")) nativeReports.delete(name);
+for (const name of [...detailPayloads("SharedDetail"), ...portableSections()]) nativeReports.delete(name);
 const aliases = new Set(["sql server", "postgresql", "timescaledb", "hypertable", "yugabytedb", "azure sql", "mariasql", "tsql", "ysql", "docdb", "showplanxml", "sqlplan"]);
 const nativeSources = new Set(["docdb-activity-history", "query-store", "performance-schema"]);
 const languages = new Set(["StandardSQL", "MSSQL", "PostgreSQL", "MySQL", "MariaSQL", "SQLite"]);
