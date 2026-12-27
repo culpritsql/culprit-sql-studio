@@ -148,8 +148,8 @@ async fn run(case: Case) {
     assert_eq!(metrics.untracked_tasks, 0);
     match case {
         Case::Absolute | Case::Name => {
-            // Reader dispatches and the separately reserved connection SET slot have different owners.
-            assert_eq!(captured.queries, 7);
+            // The reader checks pressure before opening the event files. Connection setup has its own slot.
+            assert_eq!(captured.queries, 8);
             assert_eq!(captured.found_again, Some(0), "the next poll goes on behind the deadlock");
             assert_eq!(
                 bounded("mssql.system-health-deadlocks", &CollectionBudget::default()).max_queries,
