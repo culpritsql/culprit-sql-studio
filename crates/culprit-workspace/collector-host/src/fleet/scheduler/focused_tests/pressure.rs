@@ -906,6 +906,8 @@ fn a_live_question_cannot_reserve_a_reader_until_the_shortage_has_expired() {
     let Work::Focused(asked) = reserve(&mut scheduler, &mut state, 108) else { panic!("waiting request") };
     assert_eq!(asked.key, question.key);
     // Expiry only allows a fresh check. A refusal from that source still backs the question off.
-    settle(&mut scheduler, &mut state, 109, Outcome::Pressure, &refused_for(Pool, Some(DataReads)));
+    let after_check =
+        Outcome::FocusedRetry { reason: FocusRetry::Pressure, attempt: None, source_work: SourceWorkState::Quiescent };
+    settle(&mut scheduler, &mut state, 109, after_check, &refused_for(Pool, Some(DataReads)));
     assert_eq!(refusals(&state, &question.resource), [1]);
 }
