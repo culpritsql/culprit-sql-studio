@@ -40,6 +40,9 @@ pub trait AskingIncident<Request, Signal, Answer> {
     fn own_answer(&self) -> Option<&Answer>;
     /// Whether it is about a request that has run for long.
     fn is_slow_request(&self) -> bool;
+    /// Whether this incident needs the statements of the requests in a blocking chain or sharing a wait.
+    fn asks_about_those_involved(&self) -> bool;
+
     /// Whether one of its polls saw this request.
     fn has_seen(&self, request: &ActivityRequestFocus<Request>) -> bool;
     /// Whether it is about this very request, and not only about something that others wait for too.
