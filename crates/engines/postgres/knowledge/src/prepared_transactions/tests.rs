@@ -120,7 +120,9 @@ async fn everybody_whose_lock_is_in_the_way_is_named_and_nobody_else() {
 async fn one_that_ended_meanwhile_and_too_many_locks_leave_it_without_a_name() {
     assert_eq!(told(&[]).await, [("0".into(), Ended)]);
     assert_eq!(told(&[Lock { named: None, ..ROW }]).await, [("0".into(), Ended)]);
-    let many: Vec<_> = (0..=MAX_LOCKS).map(|_| ROW).collect();
+    // A full page of 512 can still identify one transaction. One extra row proves the answer is incomplete.
+    let many: Vec<_> = (0..513).map(|_| ROW).collect();
+    assert_eq!(told(&many[..512]).await, [known("1943", "'order-7'")]);
     assert_eq!(told(&many).await[0], ("0".into(), OneOfSeveral));
 }
 

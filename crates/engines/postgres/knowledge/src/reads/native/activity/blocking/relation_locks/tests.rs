@@ -222,3 +222,36 @@ async fn a_server_that_does_not_say_since_when_somebody_waits_is_not_asked() {
     assert!(!read(&mut reader, &mut frame(), MIN_LOCK_VERSION, &BTreeSet::new()).await.unwrap(), "nobody waits");
     assert!(reader.calls.is_empty());
 }
+
+#[tokio::test]
+async fn the_wait_duration_and_the_conflicting_grant_belong_to_the_observed_lock() {
+    use crate::fixtures::scripted::lock_point;
+    use crate::secondary_recovery::PostgresRelationLockMode::AccessShare;
+
+    for (resource, mode, elapsed, relation) in
+        [("relation", "AccessExclusiveLock", 60_000, true), ("transactionid", "ShareLock", 1, false)]
+    {
+        let mut frame = activity_frame(vec![metadata(42, "42", true), metadata(43, "42", false)]);
+        // A transaction can hold a grant even while its session is idle.
+        let owner = frame.records[1].facts.as_mut().unwrap();
+        owner.key.request = None;
+        owner.statement_identity = None;
+        let observed = lock_point(resource, mode, &[("43", true), ("44", false)]);
+        let mut reader = Reader::new(vec![Ok(vec![observed])]);
+        read(&mut reader, &mut frame, MIN_LOCK_VERSION, &[0].into()).await.unwrap();
+        let wait = frame.records[0].facts.as_ref().unwrap().wait.as_ref().unwrap();
+        assert_eq!(wait.elapsed_ms.unwrap().get(), elapsed);
+        let point = frame.locks[0].native.as_ref().unwrap();
+        assert_eq!(point.resource.is_some(), relation);
+        let matching = &point.blockers[0];
+        let unrelated = &point.blockers[1];
+        assert!(unrelated.actor.is_none() && unrelated.granted_modes.is_empty());
+        if relation {
+            assert_eq!(matching.granted_modes, [AccessShare]);
+            assert_eq!(point.edge(matching), NativeRelationLockEdge::GrantedConflict);
+        } else {
+            assert!(matching.granted_modes.is_empty());
+            assert_eq!(point.edge(matching), NativeRelationLockEdge::Unknown);
+        }
+    }
+}
