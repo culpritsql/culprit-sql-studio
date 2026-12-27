@@ -44,7 +44,7 @@ one-engine-code = 41
 #   row through, and an engine with incident rows of its own has to answer it: validate_dataset.
 # - NativePressure, NativeRequests: a reading that only one engine offers today, such as SQL Server's worker queue or its
 #   plan cache. Without it the report has one part less.
-one-engine-questions = 14
+one-engine-questions = 12
 # This one doesn't have to reach 0. About 170 are values that an engine states about itself, such as its quote
 # characters, and a shared rule reads them without knowing the engine. About ten switch on code that only one engine
 # needs. That code moves to its engine.
@@ -83,7 +83,7 @@ one-engine-settings = 174
 # it names an engine or sits in a file named after one. The goal is 0. A package that isn't listed has none.
 [limits.engine-lines]
 "crates/culprit-cloud" = 0
-"crates/culprit-core" = 2175
+"crates/culprit-core" = 1990
 "crates/culprit-native-collector" = 0
 "crates/culprit-workspace" = 628
 
@@ -112,7 +112,7 @@ one-engine-settings = 174
 "collect_session_memory" = 10
 "collect_task_space" = 10
 "configured_log_rates" = 2
-"instance_resources" = 12
+"instance_resources" = 11
 
 # Places that take the value out of a `Secret` or copy one, for each package. A package that isn't listed has none. Only
 # where a value was taken out can it be printed or written, so read each new place.
