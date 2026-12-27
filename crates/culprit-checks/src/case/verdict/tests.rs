@@ -435,6 +435,24 @@ fn the_longest_wait_of_all_looks_is_told_and_never_that_of_somebody_else() {
     assert_eq!(two_looks("62"), "Session 61 kept 1 request waiting. The longest had waited 4.0 s.");
 }
 
+/// A poll sees three waiters. The question after it follows one of them to the blocker and proves its statement.
+#[test]
+fn a_question_that_followed_one_waiter_never_makes_the_others_disappear() {
+    let two_looks = |blocker_of_the_poll: &str| {
+        let others = [waited("76", FIRST, Some(3_000)), waited("77", FIRST, Some(2_000))];
+        let mut polled = case(others.into_iter().chain([affected("75"), head(blocker_of_the_poll)]));
+        polled.connect(edge("75", blocker_of_the_poll, 4_000)).unwrap();
+        let named = with(seen("61", Role::HeadBlocker, LATER, Some(false)), responsible(native("s"), OWN_TRANSACTION));
+        polled.merge(case([named, waited("75", LATER, Some(9_000))]).participants).unwrap();
+        let judged = polled.judge(ANYBODY);
+        (headline(&judged).unwrap(), judged.verdict.impact.waiting.unwrap().requests)
+    };
+    let all = "Session 61 kept 3 requests waiting. The longest had waited 9.0 s.";
+    assert_eq!(two_looks("61"), (all.into(), 3), "the sentence says the same number as the field");
+    // Somebody else held them up at the poll, so nobody knows if all three waited for this one.
+    assert_eq!(two_looks("62").0, "Session 61 kept 1 request waiting. The longest had waited 9.0 s.");
+}
+
 #[test]
 fn a_blocker_that_may_have_waited_itself_is_named_with_that_doubt() {
     let judged =

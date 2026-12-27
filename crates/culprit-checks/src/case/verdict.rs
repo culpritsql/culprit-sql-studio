@@ -376,22 +376,26 @@ fn headline(judged: &Case, status: Status, waits: &Waits) -> Option<Message> {
         at_least: counted.at_least,
     });
     let who = names(&named, count);
-    // The ones who waited can have been read at another moment than who held them up. That is no doubt if nobody else did.
+    // If nobody else held anybody up, all who waited did so for the ones who are named, and the look that saw the most of
+    // them is told. The look that names a blocker often followed only one of its waiters.
     let is_only_end = ends.iter().all(|end| is_named(&end));
-    let overall = waits.impact.waiting.as_ref().filter(|_| is_only_end);
-    let waiting = waits.at(first.when).map(|moment| (moment.requests, moment.is_counted));
-    let overall = overall.map(|waiting| {
-        let is_counted = waits.moments.get(&waiting.observed_at).is_some_and(|moment| moment.is_counted);
-        (waiting.requests, is_counted)
+    let most = waits.impact.waiting.as_ref().filter(|_| is_only_end);
+    let most_at = most.map(|waiting| DerivedWhen::Look { at: waiting.observed_at.clone() });
+    let most = most.map(|waiting| {
+        let moment = waits.moments.get(&waiting.observed_at);
+        // An earlier answer saw a look that isn't in this one.
+        (waiting.requests, moment.map_or(waiting.at_least, |moment| moment.is_counted))
     });
+    let waiting = most.or_else(|| waits.at(first.when).map(|moment| (moment.requests, moment.is_counted)));
     // How many waited was counted at one moment. How long they waited is only known from the last one at which they did.
     let longest = if is_only_end {
         waits.longest_ms
     } else {
         ends.iter().filter(is_named).filter_map(|end| waits.at(end.when)?.longest_ms).max()
     };
-    let mut said = vec![waited_for(who, is_part, waiting.or(overall), longest)];
-    said.extend(in_between(judged, first.when));
+    let mut said = vec![waited_for(who, is_part, waiting, longest)];
+    let in_front = most_at.and_then(|when| in_between(judged, &when));
+    said.extend(in_front.or_else(|| in_between(judged, first.when)));
     let held = match counted {
         Some(counted) => counted.together.clone(),
         None => held_together(&named, first.when),
