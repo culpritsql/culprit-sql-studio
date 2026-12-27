@@ -1168,20 +1168,7 @@ mod window;
 pub use window::{artifacts, window, window_artifact_choices};
 
 mod prepared;
-pub(crate) use prepared::{PreparedSection, prepared_sections};
 pub use prepared::{scan_markdown, scan_text};
-
-#[cfg(test)]
-fn assert_markdown_scan_section(text: String, fence: &str, populate: impl FnOnce(&mut culprit_core::Report)) {
-    let mut scan: culprit_core::Report = serde_json::from_str(include_str!(concat!(
-        env!("CARGO_MANIFEST_DIR"),
-        "/../../fixtures/mssql-demo.report.json"
-    )))
-    .unwrap();
-    scan.sections = Default::default();
-    populate(&mut scan);
-    assert_eq!(scan_markdown(&scan.sections), format!("{fence}text\n{text}\n{fence}\n"));
-}
 
 #[cfg(test)]
 fn assert_no_json_keys(value: &serde_json::Value, forbidden: &[&str]) {

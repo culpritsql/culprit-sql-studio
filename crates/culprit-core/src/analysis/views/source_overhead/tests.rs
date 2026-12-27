@@ -51,7 +51,6 @@ fn evidence() -> SourceOverheadEvidence {
 }
 
 fn native_evidence() -> SourceOverheadEvidence {
-    use crate::telemetry::*;
     use culprit_model::DatabaseIdentity;
     use culprit_model::{
         NativeActivityIdentity,

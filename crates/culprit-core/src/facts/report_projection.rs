@@ -3,7 +3,7 @@
 use super::{EngineFact, ask};
 use crate::{CommitPipelineFact, Observation};
 use culprit_check_kit::{
-    own_cleanup::{CleanupFinding, OwnCleanup},
+    own_cleanup::OwnCleanup,
     own_commits::{CommitRow, CommitWords, OwnCommits},
     own_health::OwnHealth,
 };
@@ -49,11 +49,6 @@ impl EngineFact {
 }
 
 impl Observation {
-    /// What this row says about cleanup, if its engine puts it into that report.
-    pub(crate) fn cleanup_finding(&self) -> Option<CleanupFinding> {
-        ask!(cleanup, self.body.engine_fact()?, |fact| fact.cleanup_finding(&self.source), None)
-    }
-
     /// Whether the report on cleanup also explains an incident that rests on this row.
     pub(crate) fn has_a_cleanup_incident(&self) -> bool {
         let Some(fact) = self.body.engine_fact() else { return false };

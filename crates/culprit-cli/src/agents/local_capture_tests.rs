@@ -361,7 +361,6 @@ fn section_cell(values: &serde_json::Value, key: &str) -> Option<serde_json::Val
 
 #[tokio::test]
 async fn one_local_tool_explains_real_shared_clerk_captures_with_exact_values_coverage_and_bounded_private_output() {
-    use culprit_workspace::LocalCaptureAnalysisKind;
     for (groups, state) in [(2, SourceState::Collected), (7, SourceState::Partial), (0, SourceState::Unavailable)] {
         let (source, rows) = clerk_originals(groups, state);
         let native = source.snapshot_read_context().unwrap();

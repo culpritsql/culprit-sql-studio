@@ -5,14 +5,14 @@ use culprit_check_kit::own_reports::OwnReport;
 use culprit_core::{EngineReport, HistoricalSourceOverhead, ProviderAcquisitionReport, SectionSet};
 use culprit_model::presentation::section::markdown_text_block;
 
-pub(crate) enum PreparedSection<'a> {
+enum PreparedSection<'a> {
     /// A report that only the scan's own engine has.
     Own(&'a EngineReport),
     ProviderAcquisition(&'a ProviderAcquisitionReport),
     HistoricalAcquisition(&'a [HistoricalSourceOverhead]),
 }
 
-pub(crate) fn prepared_sections(report: &SectionSet) -> impl Iterator<Item = PreparedSection<'_>> {
+fn prepared_sections(report: &SectionSet) -> impl Iterator<Item = PreparedSection<'_>> {
     report.engine_reports().map(PreparedSection::Own).chain(
         [
             report.provider_acquisition().map(PreparedSection::ProviderAcquisition),

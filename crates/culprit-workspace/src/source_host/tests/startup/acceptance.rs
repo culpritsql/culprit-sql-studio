@@ -141,14 +141,6 @@ async fn incident(collector: &Collector, title: &str) -> Row {
     last
 }
 
-/// The sessions that have this role, in the order of the answer.
-fn with_role(incident: &Row, role: &str) -> Vec<String> {
-    let participants = parsed(incident, "Participants");
-    let has_role = |one: &&Value| super::scripted_server::roles(one).contains(&role);
-    let with_role = participants.as_array().unwrap().iter().filter(has_role);
-    with_role.map(|one| one["id"].as_str().unwrap().to_owned()).collect()
-}
-
 /// How much of all waits for locks in the hour the statement of the case had: its own and all of them, in milliseconds.
 fn lock_waits(incident: &Row) -> Vec<(f64, f64)> {
     let shares = parsed(incident, "Shares");

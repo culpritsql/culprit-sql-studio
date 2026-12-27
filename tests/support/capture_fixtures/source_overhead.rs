@@ -32,7 +32,6 @@ pub fn source_overhead_read_metrics() -> ReadWorkMetrics {
 
 /// Independent synthetic source-session authority. A shared dataset does not identify its connected database.
 pub fn native_source_overhead_read_metrics() -> ReadWorkMetrics {
-    use culprit_core::telemetry::*;
     use culprit_model::DatabaseIdentity;
     use culprit_model::{
         NativeActivityIdentity,

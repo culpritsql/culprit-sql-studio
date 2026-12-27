@@ -1,5 +1,4 @@
 use super::fixture::Fixture;
-use super::*;
 use crate::capture_fixtures::own_reports;
 use crate::capture_fixtures::pool_settings::PoolSettingsCase;
 use crate::capture_fixtures::pool_settings::pool_settings_evidence;
