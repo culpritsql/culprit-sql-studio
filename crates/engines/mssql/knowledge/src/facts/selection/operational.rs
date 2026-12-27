@@ -164,6 +164,8 @@ where
         let Some(snapshot) = source.operational_header() else { return invalid() };
         let bounds = || ObservationBounds::new(&snapshot.observed_from, &snapshot.observed_until);
         Ok(match self {
+            // The original poll owns every participant. The reply is entirely in this header.
+            Self::BlockingStatementsScope { .. } => false,
             Self::FocusedRequestMemoryScope { result } => {
                 let Some(Self::ExecutionGrant(grant)) = row.native_fact() else { return Ok(false) };
                 result.focus.matches_capture_scope(source)
