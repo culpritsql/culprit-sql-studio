@@ -437,7 +437,12 @@ async fn a_crowd_at_one_page_is_one_case_with_every_sample_and_blames_nobody_who
     assert!(said.contains("In all of these samples together, 36 requests waited for it."), "{said}");
     let shared = parsed(&case, "SharedWaits");
     let first = &shared[0];
-    assert_eq!(first["resource"]["native"]["id"], page, "{shared:#}");
+    let waited_for = &first["waited_for"];
+    assert_eq!(
+        (&waited_for["kind"], &waited_for["data"]["native"]["id"]),
+        (&"resource".into(), &page.into()),
+        "{shared:#}"
+    );
     let by_type = first["by_type"].as_array().unwrap().iter();
     let by_type = by_type.map(|one| (one["wait_type"].as_str().unwrap(), one["waiters"].as_u64().unwrap()));
     assert_eq!(by_type.collect::<BTreeMap<_, _>>(), [("PAGELATCH_EX", 7), ("PAGELATCH_SH", 11)].into());

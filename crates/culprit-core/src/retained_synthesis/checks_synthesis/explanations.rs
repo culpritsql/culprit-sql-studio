@@ -530,7 +530,8 @@ impl<'a> IncidentExplanations<'a> {
         })
     }
 
-    /// Everybody whom this poll saw. No other request can stand in for the one of the incident.
+    /// Everybody whom this poll saw. The incident says which requests can show it. If many wait for the same thing or behind
+    /// the same session, each poll can have another one of them. Nobody else can stand in for them.
     fn taking_part(
         &self,
         episode: &DiagnosticEpisode,
@@ -542,7 +543,7 @@ impl<'a> IncidentExplanations<'a> {
         let TelemetryRecord::Activity(actor) = &poll.records()[position].row().record else {
             return Ok(PollSaid::NoRequest);
         };
-        if episode.signal.activity_key() != Some(&actor.key) {
+        if !episode.can_be_shown_by(&actor.key) {
             return Err(locate_error!(invalid()));
         }
         let owner = roster.require(&poll.source().target.engine())?;

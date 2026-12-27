@@ -8,15 +8,17 @@ use super::{
 };
 use crate::evidence::NativeProjection;
 use crate::retained_synthesis::{EarlierAnalyses, EarlierAnswers};
-use crate::telemetry::{DiagnosticEpisode, DiagnosticOriginalCondition, DiagnosticReport, DiagnosticSignal};
+use crate::telemetry::{
+    DiagnosticEpisode, DiagnosticOriginalCondition, DiagnosticReport, DiagnosticSignal, TelemetryRecord,
+};
 use culprit_checks::case::{CasePart, JudgedExplanation};
 use culprit_model::{
-    derived_diagnosis::DerivedParticipantRole, error_detail::DeliveryProblem, i18n::MessageValue, ledger::EarlierPages,
-    message,
+    Counter, derived_diagnosis::DerivedParticipantRole, error_detail::DeliveryProblem, i18n::MessageValue,
+    ledger::EarlierPages, message,
 };
 use culprit_protocol::{
-    ActivityBlockingStatus, ActivityCondition, DiagnosticEvidenceRef, DiagnosticRecoveryProof,
-    derived_diagnosis::participants::DerivedParticipant, diagnostic_revision::KeptAnswer,
+    ActivityBlockingStatus, ActivityCondition, ActivityWaitOwner, DiagnosticEvidenceRef, DiagnosticRecoveryProof,
+    blocking::WaitHead, derived_diagnosis::participants::DerivedParticipant, diagnostic_revision::KeptAnswer,
 };
 
 type Refer = fn(&mut DiagnosticEpisode, DiagnosticEvidenceRef);
@@ -171,6 +173,43 @@ async fn an_answer_begins_with_a_later_poll_only_if_nobody_can_use_the_first_one
         assert_eq!(heads_and_a_later_beginning(&answer), expected);
         assert!(is_from(&answer, poll));
     }
+}
+
+/// Several requests wait behind session 64, and the last poll shows the incident with another one of them. It says how long
+/// the waits went on, and who held them up if nobody has the first poll. An incident about one request has only that one.
+#[tokio::test]
+async fn a_later_poll_tells_about_an_incident_with_any_request_that_can_show_it() {
+    let first = idle_transaction(true).await;
+    let second = poll_at(Some((2, FIVE_MINUTES_LATER)), true, |row| {
+        if let Some(wait) = &mut row.wait {
+            wait.elapsed_ms = Some(Counter::new(340_000));
+        }
+    });
+    let second = second.await;
+    let [first, second] = [&first, &second].map(|poll| poll.verified_original().unwrap());
+    let TelemetryRecord::Activity(holder) = &first.records()[2].row().record else { panic!("expected activity") };
+    let (id, generation) = (holder.key.session.id.clone(), Some(holder.key.session.generation.clone()));
+    let head = Some(WaitHead { owner: ActivityWaitOwner::Session { id, generation }, transaction: None });
+    let mut behind_one = opened(&first, 0, |key| DiagnosticSignal::LockWait { key, head });
+    behind_one.latest = second.reference(1).unwrap();
+    assert_ne!(behind_one.latest.native_key, behind_one.first.native_key);
+
+    let roster = culprit_portable_roster::builtin_roster();
+    let longest = |said: &JudgedExplanation| said.verdict.impact.waiting.as_ref().unwrap().longest_ms;
+    let (both, only_later) = ([&first, &second], [&second]);
+    for (captures, begins_later) in [(both.as_slice(), false), (only_later.as_slice(), true)] {
+        let (said, refused) = IncidentExplanations::new(captures).from_what_is_usable(&behind_one, &roster).unwrap();
+        assert!(refused.is_empty(), "{refused:?}");
+        assert_eq!(heads_and_a_later_beginning(&said), (vec!["64"], begins_later));
+        assert_eq!(longest(&said), Some(Counter::new(340_000)));
+    }
+
+    let mut about_one = opened(&first, 0, activity(ActivityCondition::Blocked));
+    about_one.latest = second.reference(1).unwrap();
+    let (said, refused) = IncidentExplanations::new(&both).from_what_is_usable(&about_one, &roster).unwrap();
+    let [reason] = refused.as_slice() else { panic!("{refused:?}") };
+    assert!(said.explanation.limitations.contains(&CasePart::SeenLater.missing(reason)));
+    assert_eq!(longest(&said), Some(Counter::new(40_000)));
 }
 
 /// The incident is found by the hour that showed it last. Without that one it has none, and everything else stays: what the
