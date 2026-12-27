@@ -5,7 +5,7 @@ use crate::{
     own_scopes::tests::{Own, Read, member, saved},
     plan_cache::reads::grants,
 };
-use culprit_model::MeasurementScope;
+use culprit_model::{MeasurementScope, StateSourceCoverage};
 use culprit_protocol::{
     ObservedSourceId,
     own_rows::{StoredRow, test_support::SavedRow},
