@@ -50,6 +50,7 @@ fn the_question_raises_the_limits_of_the_view_for_itself_alone() {
         assert!(sql.contains(setting), "{setting}");
     }
     assert!(sql.contains("set_config(s.name,w.setting,true)"), "nothing of it outlives the statement");
+    assert!(sql.contains("pg_catalog.left(l.tablet_id,15) AS tablet"), "match the tablet prefix in ASH");
     assert!(sql.contains(">=64)") && sql.ends_with("LIMIT 257"), "{sql}");
 }
 

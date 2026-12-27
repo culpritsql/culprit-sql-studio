@@ -184,3 +184,16 @@ async fn young_locks_are_left_out_if_the_server_keeps_its_setting_and_a_lost_ses
     let live = view(&mut reader).await.unwrap();
     assert_eq!(live.missing, [MissingPart { part: AnswerPart::Locks, reason: MissingReason::NotInTime }]);
 }
+
+#[tokio::test]
+async fn only_a_notice_from_the_lock_read_marks_its_list_partial() {
+    let replies = answers(vec![backend("42", WAITING)], Ok(vec![lock()]));
+    let lock_read = replies.len();
+    let partial = t!("provider.yugabyte.sessions.locks_partial");
+    for (when, warned) in [(lock_read - 1, false), (lock_read, true)] {
+        let mut reader = Reader { replies: replies.clone().into(), warns_with: Some(when), ..Reader::default() };
+        let live = view(&mut reader).await.unwrap();
+        assert_eq!(live.locks.len(), 1);
+        assert_eq!(live.notes.iter().any(|note| note.as_str() == partial), warned);
+    }
+}

@@ -630,3 +630,20 @@ fn a_request_with_too_many_owners_names_as_many_as_a_poll_can_hold() {
         assert_eq!((told.waits(2).1.len(), told.waits(2).2), (64, status), "{owners}");
     }
 }
+
+#[test]
+fn an_unrelated_writer_does_not_inflate_the_tablet_wait_count() {
+    let locks = vec![wait(None, HOLDER, "1", NODE)];
+    let history = vec![sample("3", PART, VIEWED)];
+    let told = ask(vec![holder(), writer(3), writer(4)], vec![Ok(locks), Ok(history)]);
+    assert_eq!(told.waits(3), (Some(true), named(&holder()), ActivityBlockingStatus::Concluded, Some(7_000)));
+    assert_eq!(told.waits(4), (None, vec![], ActivityBlockingStatus::Unknown, None));
+}
+
+#[test]
+fn only_an_active_storage_wait_uses_a_slot_for_a_named_transaction() {
+    let mut other = session(3, Some("TableWrite"), Some(OTHER), 40_000);
+    other.wait.as_mut().unwrap().native_type = Some("IO: DataFileRead".into());
+    let waiting = poll(vec![holder(), other, waiter()]);
+    assert_eq!(waiting.asked_by_name(), [WAITER]);
+}

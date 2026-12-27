@@ -106,3 +106,24 @@ fn of_session<Server: Borrow<Identity>>(
     let database = DatabaseIdentity::server(culprit_yugabyte_portable::ID, database, host, port, None);
     Ok(Metadata { probe, node, backend, database })
 }
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::reads::fixture::{Reader, probe};
+
+    #[tokio::test]
+    async fn an_action_is_bound_to_a_named_node_and_one_backend_through_completion() {
+        let row = probe(&[("node", Some("aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa")), ("backend", Some("23"))]);
+        let mut reader = Reader { replies: [Ok(vec![row.clone()]), Ok(vec![row])].into(), ..Reader::default() };
+        let mut before = activity(&mut reader, "fixture.invalid", 5433).await.unwrap();
+        let mut after = activity(&mut reader, "fixture.invalid", 5433).await.unwrap();
+        after.backend = 24;
+        assert!(before.completed_action_context(&after).is_none());
+        after.backend = before.backend;
+        assert!(before.completed_action_context(&after).is_some());
+        before.node = "0".repeat(32);
+        after.node.clone_from(&before.node);
+        assert!(before.completed_action_context(&after).is_none());
+    }
+}
