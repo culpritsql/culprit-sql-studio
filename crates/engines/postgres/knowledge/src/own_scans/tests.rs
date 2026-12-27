@@ -1,3 +1,5 @@
+mod pressure;
+
 use super::*;
 use crate::replication_errors::PostgresReplicationError;
 use culprit_model::{
@@ -14,10 +16,10 @@ use std::collections::BTreeSet;
 
 const AT: &str = "2026-01-02T03:04:00Z";
 
-/// What `pg_database` says about one database.
-struct Database(ObservedSourceId, NativeCounterSet);
+/// One set of counters and the source that supplied it.
+struct CounterRow(ObservedSourceId, NativeCounterSet);
 
-impl SavedRow for Database {
+impl SavedRow for CounterRow {
     fn sample(&self) -> ObservedSample<'_> {
         ObservedSample::plain(&self.0, &self.1.identity.id, self.1.scope)
     }
@@ -29,7 +31,7 @@ impl SavedRow for Database {
     }
 }
 
-fn database(name: &str, age: u64) -> Database {
+fn database(name: &str, age: u64) -> CounterRow {
     let scope = MeasurementScope::Database;
     let set = NativeCounterSet {
         identity: NativeIdentity::new(name),
@@ -46,14 +48,33 @@ fn database(name: &str, age: u64) -> Database {
         ratio_gaps: vec![],
         properties: [(crate::connection_outcomes::DATABASE.into(), name.into())].into(),
     };
-    Database(ObservedSourceId::new(DATABASE_AGE), set)
+    CounterRow(ObservedSourceId::new(DATABASE_AGE), set)
 }
 
 /// The scan's part of a capture with these rows. It read another view first and then `pg_database`.
-fn scan(rows: &[Database]) -> Result<ScanParts<FreezeAge, PostgresParts>> {
+fn scan(rows: &[CounterRow]) -> Result<ScanParts<FreezeAge, PostgresParts>> {
     let ages = StateSourceCoverage::collected(DATABASE_AGE.into(), rows.len() as u32);
-    let source = SavedRead {
-        target: DatabaseIdentity::server(crate::ID, "shop", "db.example.test", 5432, None).into(),
+    let limit = Setting {
+        name: MULTIXACT_FREEZE_MAX_AGE.into(),
+        value: "400000000".into(),
+        default_value: None,
+        scope: "server".into(),
+    };
+    saved(shop(), rows, vec![StateSourceCoverage::not_applicable(IO_SOURCE.into()), ages], &[limit])
+}
+
+fn shop() -> culprit_protocol::CollectionTarget {
+    DatabaseIdentity::server(crate::ID, "shop", "db.example.test", 5432, None).into()
+}
+
+fn saved(
+    target: culprit_protocol::CollectionTarget,
+    rows: &[CounterRow],
+    sources: Vec<StateSourceCoverage>,
+    settings: &[Setting],
+) -> Result<ScanParts<FreezeAge, PostgresParts>> {
+    let source = SavedRead::<PostgresDataset> {
+        target,
         partition: SourcePartition::Target,
         source: "fixture".into(),
         snapshot: StateSnapshotDescription {
@@ -61,16 +82,10 @@ fn scan(rows: &[Database]) -> Result<ScanParts<FreezeAge, PostgresParts>> {
             observed_from: AT.into(),
             observed_until: AT.into(),
             records: rows.len() as u32,
-            sources: vec![StateSourceCoverage::not_applicable("pg_stat_io".into()), ages],
+            sources,
         },
         continuity: SourceContinuity::Unverified,
         bare: true,
-    };
-    let limit = Setting {
-        name: MULTIXACT_FREEZE_MAX_AGE.into(),
-        value: "400000000".into(),
-        default_value: None,
-        scope: "server".into(),
     };
     let identity = CaptureIdentity {
         observation_id: "0f0e0d0c-0b0a-4908-8706-050403020100".into(),
@@ -80,13 +95,17 @@ fn scan(rows: &[Database]) -> Result<ScanParts<FreezeAge, PostgresParts>> {
         identity: &identity,
         source: &source,
         scope: None,
-        settings: &[limit],
+        settings,
         statements: None,
         before: None,
         rows: rows.iter().enumerate().collect(),
         complete: true,
     };
-    operational::<_, SavedRead<PostgresDataset>, _>(&capture, |age| age)
+    match source.target {
+        culprit_protocol::CollectionTarget::Database(_) => operational(&capture, |age| age),
+        culprit_protocol::CollectionTarget::Shared(_) => instance(&capture),
+        _ => unreachable!("the fixture only builds database and shared captures"),
+    }
 }
 
 fn states(parts: &ScanParts<FreezeAge, PostgresParts>) -> Vec<(&str, SourceState)> {
