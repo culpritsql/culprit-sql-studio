@@ -189,6 +189,49 @@ fn a_history_from_the_archive_keeps_the_saved_words_and_knows_which_revisions_ar
     assert_eq!(part.source_state, Some(SourceState::Partial));
 }
 
+/// Each analysis repeats the general limits. Whoever reads the history looks for what changed.
+#[test]
+fn a_revision_in_the_history_of_an_archive_says_only_what_the_one_before_it_did_not() {
+    let revisions = {
+        let first = opened();
+        let second = after(&first, |history| history.lifecycle = DiagnosticLifecycle::Uncertain);
+        let third = after(&second, |history| history.lifecycle = DiagnosticLifecycle::Active);
+        [first, second, third]
+    };
+    let said = |revision, words: &[&str]| {
+        let reasons = words.iter().map(|word| ReportText::from(Message::from(*word)));
+        IncidentHistoryEntry { reasons: reasons.collect(), ..saved(revision) }
+    };
+    let entries = [
+        said(&revisions[0], &["one read", "no answer yet"]),
+        said(&revisions[1], &["one read", "answered"]),
+        said(&revisions[2], &["one read", "no answer yet"]),
+    ];
+    let shown = |entries: &[IncidentHistoryEntry]| {
+        let history = recorded(entries.iter(), PublishedRow, true).unwrap();
+        let is_shortened = history.limitations.contains(&t!("view.incident_history.limit.repeated"));
+        let words = |entry: IncidentHistoryEntry| entry.reasons.iter().map(ToString::to_string).collect::<Vec<_>>();
+        (history.entries.into_iter().map(words).collect::<Vec<_>>(), is_shortened)
+    };
+    let news = vec![vec!["one read", "no answer yet"], vec!["answered"], vec!["no answer yet"]];
+    assert_eq!(shown(&entries), (news.into_iter().map(owned).collect(), true));
+
+    // The one before it isn't here, so nobody could look it up there.
+    let [first, _, third] = entries;
+    let (words, is_shortened) = shown(&[first.clone(), third]);
+    assert!(words[1].starts_with(&owned(vec!["one read", "no answer yet"])), "{words:?}");
+    assert!(!is_shortened);
+
+    let mut other = first.clone();
+    other.episode_id = digest(b"another incident");
+    let both = vec![owned(vec!["one read", "no answer yet"]); 2];
+    assert_eq!(shown(&[first, other]), (both, false), "another incident is no predecessor");
+}
+
+fn owned(words: Vec<&str>) -> Vec<String> {
+    words.into_iter().map(str::to_owned).collect()
+}
+
 /// Nobody may read "authenticated" about an original that nobody opened.
 #[test]
 fn a_history_says_what_proves_it() {

@@ -158,8 +158,8 @@ pub fn explain<E: ReportedEpisode>(
     Ok(report(entries, provenance, read_complete))
 }
 
-/// The history of the revisions that an archive shows. The collector saved the words with its analysis of each. Only
-/// whether the one before is here too depends on what was read now.
+/// The history of the revisions that an archive shows. The collector saved the words with its analysis of each, and every
+/// analysis repeats what still holds. Here a revision has only its news. Its incident keeps the whole list.
 pub fn recorded<'a>(
     saved: impl ExactSizeIterator<Item = &'a IncidentHistoryEntry>,
     provenance: IncidentHistoryProvenance,
@@ -174,8 +174,14 @@ pub fn recorded<'a>(
             value: entry,
         })
     });
+    let mut before: Option<&IncidentHistoryEntry> = None;
+    let mut is_shortened = false;
     let entries = ordered(revisions)?.map(|(saved, predecessor_selected)| {
         let mut entry = saved.clone();
+        if let Some(before) = before.replace(saved).filter(|before| follows(saved, before)) {
+            entry.reasons.retain(|reason| !before.reasons.contains(reason));
+            is_shortened |= entry.reasons.len() < saved.reasons.len();
+        }
         if entry.predecessor_selected != predecessor_selected {
             entry.predecessor_selected = predecessor_selected;
             let not_here = ReportText::from(without_predecessor());
@@ -185,7 +191,15 @@ pub fn recorded<'a>(
         entry
     });
     let entries = entries.collect();
-    Ok(report(entries, provenance, read_complete))
+    let mut history = report(entries, provenance, read_complete);
+    history.limitations.extend(is_shortened.then(|| t!("view.incident_history.limit.repeated")));
+    Ok(history)
+}
+
+fn follows(entry: &IncidentHistoryEntry, before: &IncidentHistoryEntry) -> bool {
+    entry.previous_revision == Some(before.revision)
+        && entry.episode_id == before.episode_id
+        && entry.controller_version == before.controller_version
 }
 
 fn without_predecessor() -> Message {
