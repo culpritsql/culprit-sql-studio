@@ -14,7 +14,7 @@ use culprit_evidence::{
         catalog::{LogicalCatalog, PhysicalCatalog},
         publication,
         schema::LogicalSchema,
-        test_support::JsonProjection,
+        test_support::{JsonProjection, replay_contract},
     },
     delivery::{
         contract::Contract,
@@ -34,28 +34,30 @@ const CAPTURES: &str = "../../tests/support/delivered-captures.json.gz";
 /// The contract, and then each column with its digest.
 const COLUMNS: &str = "../../tests/support/delivered-columns.txt";
 const RECORD: &str = "CULPRIT_RECORD_DELIVERED_ROWS";
-const DESTINATION: &str = "logical:delivered-again";
 
 type Capture = (CollectionDescription, Vec<TelemetryRecord>);
 type Columns = BTreeMap<String, Vec<Value>>;
 
 struct Writer {
+    contract: Contract,
     logical: LogicalCatalog,
     physical: PhysicalCatalog<JsonProjection>,
 }
 impl Writer {
     fn new() -> Self {
-        Self { logical: LogicalCatalog::new().unwrap(), physical: PhysicalCatalog::new().unwrap() }
-    }
-
-    fn contract(&self) -> String {
-        let schema = self.logical.digest().into();
-        Contract::new("pipeline".into(), "shard-0".into(), DESTINATION.into(), schema).unwrap().id().unwrap()
+        let logical = LogicalCatalog::new().unwrap();
+        Self { contract: replay_contract(&logical), logical, physical: PhysicalCatalog::new().unwrap() }
     }
 
     /// Adds what a collector sends for this capture: its rows in each table, and the row that says that it is complete.
     async fn deliver(&self, sequence: u64, (source, records): Capture, columns: &mut Columns) -> Result<()> {
-        let archive = Recovery::try_capture(DESTINATION, self.logical.digest(), source, records, sequence)?;
+        let archive = Recovery::try_capture(
+            self.contract.destination(),
+            self.contract.schema_digest(),
+            source,
+            records,
+            sequence,
+        )?;
         let range = reopen(&archive, &archive.manifest.range_id).await?;
         let mut written = Vec::new();
         for batch in range.manifest().batches.iter().filter(|batch| batch.delivery_required) {
@@ -149,7 +151,7 @@ async fn record(writer: &Writer) {
     serde_json::to_writer(&mut file, &delivered).unwrap();
     fs::write(CAPTURES, file.finish().unwrap()).unwrap();
     let digests = digests.iter().map(|(column, digest)| format!("{column} {digest}\n")).collect::<String>();
-    fs::write(COLUMNS, format!("{}\n{digests}", writer.contract())).unwrap();
+    fs::write(COLUMNS, format!("{}\n{digests}", writer.contract.id().unwrap())).unwrap();
 }
 
 #[tokio::test]
@@ -161,7 +163,7 @@ async fn a_range_that_is_delivered_again_writes_the_rows_that_the_warehouse_has(
         Err(error) => panic!("Could not read {COLUMNS} ({error})"),
     };
     let mut lines = recorded.lines();
-    if lines.next() != Some(writer.contract().as_str()) {
+    if lines.next() != Some(writer.contract.id().unwrap().as_str()) {
         // Nobody can record again under the same contract, because that would only hide the contradiction.
         let is_asked = std::env::var(RECORD).as_deref() == Ok("1");
         assert!(is_asked, "Ranges are delivered under another contract now. Run this test once with {RECORD}=1.");

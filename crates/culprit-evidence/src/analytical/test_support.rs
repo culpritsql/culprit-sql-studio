@@ -20,14 +20,28 @@ pub use window_arrival::window_arrival;
 pub use window_parts::window_parts;
 
 use crate::{
-    analytical::ranked_answers::AnalysisRules,
-    delivery::object_store::transport::{
-        ObjectRead, ObjectReadTransport, ObjectTransport, ObjectWrite, WriteCondition,
+    analytical::{catalog::LogicalCatalog, ranked_answers::AnalysisRules},
+    delivery::{
+        contract::Contract,
+        object_store::transport::{ObjectRead, ObjectReadTransport, ObjectTransport, ObjectWrite, WriteCondition},
     },
 };
 use async_trait::async_trait;
 use culprit_model::{ComponentVersion, Result};
 use std::{collections::BTreeMap, path::Path, sync::Mutex};
+
+/// Identity used to replay the saved delivery captures across schema and preparation changes.
+pub fn replay_contract(catalog: &LogicalCatalog) -> Contract {
+    Contract::new("pipeline".into(), "shard-0".into(), "logical:delivered-again".into(), catalog.digest().into())
+        .unwrap()
+}
+
+#[test]
+fn replay_contract_matches_the_committed_delivery_columns() {
+    let columns = include_str!("../../../../tests/support/delivered-columns.txt");
+    let contract = replay_contract(&LogicalCatalog::new().unwrap());
+    assert_eq!(contract.id().unwrap(), columns.lines().next().unwrap(), "review the saved delivery replay");
+}
 
 /// The rules of a reader that made none of the analyses it finds.
 pub fn reader_rules() -> AnalysisRules {
