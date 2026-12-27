@@ -172,6 +172,18 @@ GRANT VIEW DATABASE STATE{smaller}, VIEW DEFINITION, SHOWPLAN TO {login};""", da
         variables = {name: size[name] for name in ("tables", "partitions", "rowgroups", "in_memory", "captured", "searched", "jobs", "outcomes",
                                                    "backups", "suspects", "databases", "pools")}
         self.sql((ROOT / "dev/mssql/investigation-size.sql").read_text(), database="measured", variables=variables)
+        # The history read finds these in Query Store.
+        self.run_statements(size)
+        # A shorter length ends the running interval with the next minute, so the history read finds all of this in a finished one.
+        self.sql("""EXEC sys.sp_query_store_flush_db;
+ALTER DATABASE measured SET QUERY_STORE (INTERVAL_LENGTH_MINUTES = 1); WAITFOR DELAY '00:01:01';
+ALTER DATABASE measured SET QUERY_STORE (INTERVAL_LENGTH_MINUTES = 60);""", database="measured")
+        # Each change of the length takes the plans of the database out of the cache. The reads of the cache have to find them.
+        self.run_statements(size)
+        self.fill_system_health(size["health_mb"])
+
+    def run_statements(self, size):
+        """As many statements as a server of this size keeps plans of, and some with a large plan."""
         self.sql(f"""SET NOCOUNT ON; DECLARE @i int = 0, @sql nvarchar(400);
 IF (SELECT COUNT(*) FROM sys.dm_exec_cached_plans) >= {size['plans']} SET @i = {size['plans']};
 WHILE @i < {size['plans']} BEGIN SET @i += 1;
@@ -182,12 +194,7 @@ DECLARE @branches nvarchar(max) = (SELECT STRING_AGG(CAST(CONCAT(N'SELECT id, va
  FROM app.series(1, 500)); SET @i = 0;
 WHILE @i < {NAMED} BEGIN SET @i += 1;
  DECLARE @wide nvarchar(max) = CONCAT(N'DECLARE @r int; SELECT @r = COUNT(*) FROM (SELECT TOP (1000000) * FROM (', @branches,
-   N') u ORDER BY value) w /* measured wide ', @i, N' */'); EXEC (@wide); END;
-EXEC sys.sp_query_store_flush_db;
--- A shorter length ends the running interval with the next minute, so the history read finds all of this in a finished one.
-ALTER DATABASE measured SET QUERY_STORE (INTERVAL_LENGTH_MINUTES = 1); WAITFOR DELAY '00:01:01';
-ALTER DATABASE measured SET QUERY_STORE (INTERVAL_LENGTH_MINUTES = 60);""", database="measured")
-        self.fill_system_health(size["health_mb"])
+   N') u ORDER BY value) w /* measured wide ', @i, N' */'); EXEC (@wide); END;""", database="measured")
 
     def fill_system_health(self, megabytes):
         """Events that nobody asks for, and one failure for every 5 of them."""
@@ -446,8 +453,11 @@ def statements(server):
     read = lambda count, alias, rows: json.loads(server.value(
         f"SELECT ISNULL(({of_a_request.format(count, *[alias] * 4)}{rows} FOR JSON PATH), N'[]')", database="measured"))
     waiting = read(1, "r", "sys.dm_exec_requests r WHERE r.wait_type = N'RESOURCE_SEMAPHORE' AND r.database_id = DB_ID()")
-    return waiting + read(NAMED - len(waiting), "s", "sys.dm_exec_query_stats s CROSS APPLY sys.dm_exec_sql_text(s.sql_handle) t "
-                                                     "WHERE t.text LIKE N'%/* measured wide [0-9]%'")
+    found = waiting + read(NAMED - len(waiting), "s", "sys.dm_exec_query_stats s CROSS APPLY sys.dm_exec_sql_text(s.sql_handle) t "
+                                                      "WHERE t.text LIKE N'%/* measured wide [0-9]%'")
+    if not found:
+        raise RuntimeError("the large plans have left the cache, so the question would name nobody and cost nothing")
+    return found
 
 
 def send(server, harness, reads, rounds, login="sa"):
