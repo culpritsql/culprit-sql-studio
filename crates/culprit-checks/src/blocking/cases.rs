@@ -124,6 +124,14 @@ impl<'a, S: ActivitySession, L: ActivityLock> Waits<'a, ActivityPoint<S, L>> {
         Some((at, *self.groups[at].affected.first()?))
     }
 
+    /// Whether one of those of whom nobody knows for what they wait can have waited already when this case was shown last.
+    /// Only a read that sees everybody shows that they all came later.
+    fn has_somebody_unnamed_from<Id>(&self, case: &OpenCase<'_, Id>) -> bool {
+        let unnamed = self.groups.iter().filter(|group| group.is_about_one_waiter());
+        let mut waiting = unnamed.flat_map(|group| &group.affected);
+        !self.complete || waiting.any(|row| waited_ms(row).is_none() || case.has_waited_before(row))
+    }
+
     /// Continues the case of each group, and opens one for a group that has none.
     ///
     /// Several cases that began without a known head can turn out to be about the same group. The oldest goes on then, and
@@ -146,7 +154,7 @@ impl<'a, S: ActivitySession, L: ActivityLock> Waits<'a, ActivityPoint<S, L>> {
             may_be_theirs |= !case.is_about_one_waiter()
                 && match shown {
                     Some((at, _)) => self.groups[at].is_about_one_waiter(),
-                    None => !self.exclude(&case),
+                    None => !self.exclude(&case) && self.has_somebody_unnamed_from(&case),
                 };
             let Some((at, shown_by)) = shown else {
                 missing.push(case);

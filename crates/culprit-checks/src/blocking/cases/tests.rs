@@ -153,18 +153,21 @@ fn a_read_that_misses_the_head_carries_the_case_on_with_the_waiter_it_saw_last()
     let first = read(&[behind("60", "51"), idle("51", "9001")], &[]);
     assert_eq!(only(&read(&[waiter("60", unnamed(), 2_000)], &first)).id, 1);
     let other = read(&[waiter("61", unnamed(), 2_000)], &first);
-    assert_eq!(only(&other).id, 2, "nothing connects another waiter with the head");
+    assert_eq!(only(&other).id, 2, "nothing connects somebody with the head who came after the last read");
+    assert!(read(&[waiter("61", unnamed(), A_MINUTE_MS)], &first).is_empty(), "this one may have waited for it then");
 }
 
 #[test]
-fn a_case_without_a_known_head_ends_with_its_request() {
+fn a_case_that_began_without_a_head_goes_on_behind_the_one_that_a_later_read_names() {
     let first = read(&[waiter("60", unnamed(), 1_000)], &[]);
     assert_eq!(only(&first).told(), (1, "60", None, "60"));
     let rows = [behind("60", "51"), waiter("61", Some(session("51")), 9_000), idle("51", "9001")];
     let next = read(&rows, &first);
     assert_eq!(only(&next).told(), (1, "60", None, "60"), "the waiter carries it, also once the head is known");
     let gone = read(&[behind("61", "51"), idle("51", "9001")], &next);
-    assert_eq!(only(&gone).told(), (2, "61", Some("9001"), "61"));
+    assert_eq!(only(&gone).told(), (1, "60", None, "61"), "it's the same trouble, although the first waiter is gone");
+    let somebody_else = read(&[behind("61", "52"), idle("52", "9002")], &next);
+    assert_eq!(only(&somebody_else).told(), (2, "61", Some("9002"), "61"));
 }
 
 /// The server says the number of a session out of sight, and nothing else about it.
@@ -252,12 +255,14 @@ fn many_waiters_of_whom_the_server_says_nothing_more_open_only_a_few_cases() {
 fn a_read_that_learns_nothing_about_a_known_queue_opens_no_case_for_those_who_can_be_in_it() {
     let named: Vec<_> = (60..200).map(|id| behind(&id.to_string(), "51")).chain([idle("51", "9001")]).collect();
     let first = read(&named, &[]);
-    let nothing: Vec<_> = (60..200).map(|id| waiter(&id.to_string(), None, 5_000)).collect();
-    let second = read(&nothing, &first);
+    let nothing = |ids: std::ops::Range<u64>, minutes: u64| -> Vec<_> {
+        ids.map(|id| waiter(&id.to_string(), None, minutes * A_MINUTE_MS + 1_000)).collect()
+    };
+    let second = read(&nothing(60..200, 1), &first);
     assert_eq!((only(&second).id, only(&second).head.is_some()), (1, true));
     // Nobody who showed the case waits any more. The others can be behind the same session.
-    let third = read(&nothing[100..], &second);
-    assert!(third.iter().all(|case| case.id == 1), "{third:?}");
+    let third = read(&nothing(160..200, 2), &second);
+    assert!(third.is_empty(), "{third:?}");
     // Now the server says that it's somebody else.
     let other = read(&[behind("300", "52"), idle("52", "9002")], &second);
     assert_eq!(only(&other).id, 2);
