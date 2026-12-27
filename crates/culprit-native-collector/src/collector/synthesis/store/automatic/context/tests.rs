@@ -21,15 +21,14 @@ fn reference(number: usize) -> DiagnosticCaptureRef {
     }
 }
 
-/// A request that waited in this capture.
+/// A request that waited in this capture, with the longest name that a server gives one: its largest numbers, and times
+/// with their zone. The transaction of a request that runs isn't a part of its name.
 fn waiting_row(anchor: &DiagnosticCaptureRef) -> DiagnosticEvidenceRef {
-    let native =
-        |id: &str| NativeActivityIdentity { id: id.into(), generation: "2020-01-01T11:58:59.123456789Z".into() };
-    let key = ActivityKey {
-        session: native("1234567"),
-        request: Some(native("1234567")),
-        transaction: Some("12345678901234567890".into()),
+    let native = || NativeActivityIdentity {
+        id: u64::MAX.to_string(),
+        generation: "2020-01-01T11:58:59.123456789+00:00".into(),
     };
+    let key = ActivityKey { session: native(), request: Some(native()), transaction: None };
     let native_key = NativeRecordIdentity::Activity(key);
     DiagnosticEvidenceRef {
         origin: Default::default(),
@@ -83,14 +82,14 @@ fn largest() -> ContextPlan {
 /// The queue has a fixed place for a plan. If one were too large for it, its analysis would fail each time it's tried.
 #[test]
 fn the_largest_plan_fits_into_the_place_that_the_queue_has_for_it() {
-    let plan = largest();
-    let again = decode_plan(&encode_plan(&plan).unwrap()).unwrap();
-    assert_eq!((again.context, again.issues, again.refused), (plan.context, plan.issues, plan.refused));
+    let saved = encode_plan(&largest()).unwrap();
+    assert_eq!(encode_plan(&decode_plan(&saved).unwrap()).unwrap(), saved);
 }
 
 #[test]
 fn a_plan_that_names_more_than_an_analysis_may_name_is_refused() {
     let mut plan = largest();
+    assert!(encode_plan(&plan).is_ok());
     plan.refused.push(KeptRefusal::from(&RefusedOriginal::no_room(reference(999))));
     assert!(encode_plan(&plan).is_err());
 }
