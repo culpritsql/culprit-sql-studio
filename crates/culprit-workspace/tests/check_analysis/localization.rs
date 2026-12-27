@@ -2,9 +2,24 @@ use culprit_core::{Report, SnapshotDraft as Snapshot};
 use culprit_model::{i18n, refinement::RefinementOutcome};
 use serde_json::{Value, json};
 
+/// Without the words of each sentence that names its message. What it says stays: the message with its arguments.
+fn without_words(mut value: Value) -> Value {
+    match &mut value {
+        Value::Object(fields) => {
+            if fields.get("source").is_some_and(|source| source["kind"] == "catalog") {
+                fields.remove("text");
+            }
+            fields.values_mut().for_each(|field| *field = without_words(field.take()));
+        }
+        Value::Array(items) => items.iter_mut().for_each(|item| *item = without_words(item.take())),
+        _ => {}
+    }
+    value
+}
+
 /// Compare the decisions clients act on, retaining finding order (rank), evidence, measurements and executable SQL.
 fn decisions(report: &Report) -> Value {
-    json!({
+    without_words(json!({
         "findings": report.findings.iter().map(|finding| {
             json!({
                 "id": finding.id, "check": finding.check, "category": finding.category,
@@ -20,7 +35,7 @@ fn decisions(report: &Report) -> Value {
         "locked": report.locked.iter().map(|locked| json!({"id": locked.check.id, "missing": locked.missing})).collect::<Vec<_>>(),
         "coverage": report.assessments.iter().map(|a| json!({"check": a.check, "status": a.status, "queries": a.assessed_queries})).collect::<Vec<_>>(),
         "refinement": report.refinement.iter().filter(|d| !matches!(d.outcome, RefinementOutcome::Presentation {..})).collect::<Vec<_>>(),
-    })
+    }))
 }
 
 #[test]
