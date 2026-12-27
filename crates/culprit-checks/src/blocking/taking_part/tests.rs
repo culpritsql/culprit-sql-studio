@@ -934,8 +934,10 @@ fn a_transaction_that_began_with_its_request_needs_no_second_question() {
 #[test]
 fn whatever_the_server_said_about_a_lock_names_the_read_in_which_it_said_so() {
     let basis = DerivedLockBasis::ServerListed;
+    let concluded = DerivedLockBasis::ConcludedFromTransaction;
     for (end, lock) in [
         (request("51"), LockTaker::Statement { basis }),
+        (request("51"), LockTaker::Statement { basis: concluded }),
         (request("51"), LockTaker::ProbablyStatement),
         (after_request(idle_session("51"), "10:58", "10:59"), LockTaker::LastRequest { basis }),
     ] {

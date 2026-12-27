@@ -129,8 +129,9 @@ pub(super) fn proven_for(
 ) -> Statement {
     let statement = DerivedStatement::new(sql("INSERT INTO totals SELECT ?"));
     let evidence = vec![receipt("7")];
-    // The server is asked about a lock. Its answer stands with that read.
-    let relation = relation.said_in(&evidence[0].capture_ref());
+    // The server is asked about a lock, and its answer stands with that read. When a transaction began is in the row.
+    let concluded = DerivedStatementProof::StatementTransaction { basis: DerivedLockBasis::ConcludedFromTransaction };
+    let relation = if proof == concluded { relation } else { relation.said_in(&evidence[0].capture_ref()) };
     Statement::Responsible {
         statement: ResponsibleStatement::new(identity, statement, vec![relation], proof, evidence).unwrap(),
     }

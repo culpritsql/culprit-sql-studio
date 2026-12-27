@@ -540,9 +540,15 @@ fn joined_proofs(proven: &ResponsibleStatement, weaker: &Statement) -> Option<Re
     let mut evidence = proven.evidence().to_vec();
     let mut proof = proven.proof().clone();
     if let Statement::Responsible { statement } | Statement::Disputed { statement, .. } = weaker {
-        add_new(&mut relations, statement.relations());
-        add_new(&mut evidence, statement.evidence());
         proof = both_proofs(&proof, statement.proof())?;
+        // Both count for the same times. What only the weaker one was seen with doesn't show the stronger one.
+        if proof != *proven.proof() {
+            relations.clear();
+        }
+        if proof == *statement.proof() {
+            add_new(&mut relations, statement.relations());
+        }
+        add_new(&mut evidence, statement.evidence());
     }
     let statement = with_details(proven.statement().clone(), weaker.statement().clone());
     ResponsibleStatement::new(statement.identity.clone()?, statement, relations, proof, evidence).ok()

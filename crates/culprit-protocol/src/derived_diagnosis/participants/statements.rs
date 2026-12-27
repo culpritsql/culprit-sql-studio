@@ -602,9 +602,10 @@ impl DerivedStatementProof {
         }
     }
 
-    /// The server was asked for it after the wait was seen, and no row of the evidence shows what it answered.
+    /// Only the server's list of the locks shows it, and no row of the evidence has that. What somebody concludes from a
+    /// transaction can stand in the row of the session itself.
     fn is_an_answer(&self) -> bool {
-        matches!(self, Self::StatementTransaction { .. })
+        matches!(self, Self::StatementTransaction { basis: DerivedLockBasis::ServerListed })
     }
 
     /// Only a statement that ran has a request, a task, a reservation or a transaction.
