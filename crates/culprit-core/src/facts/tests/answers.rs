@@ -212,15 +212,39 @@ fn index_build(engine: &str, work: (&str, Value)) -> EngineFact {
     fact(engine, "maintenance-progress", data)
 }
 
-#[test]
-fn a_commit_report_keeps_the_native_row_that_explains_the_log() {
-    let original = || culprit_protocol::reports::commit_pipeline::CommitPipelineOriginal {
+fn original() -> culprit_protocol::reports::commit_pipeline::CommitPipelineOriginal {
+    culprit_protocol::reports::commit_pipeline::CommitPipelineOriginal {
         reference: crate::test_support::captures::query_reference(),
         context: crate::telemetry::read_context(),
         source_state: culprit_model::SourceState::Collected,
         complete_source_scope: true,
         read_complete: true,
+    }
+}
+
+#[test]
+fn the_commit_report_keeps_only_the_transaction_that_wrote_to_the_log() {
+    use crate::facts::MssqlFact;
+    use culprit_mssql::operations::transactions::{MssqlCleanupHorizon, MssqlCleanupTransaction};
+    let transaction: MssqlCleanupTransaction = serde_json::from_value(json!({
+        "session": {"id": "42", "generation": "login"}, "transaction": {"id": "7", "generation": "begin"},
+        "observed_time_without_offset": "2020-01-01T08:00:00.000",
+        "log_record_count": "3", "log_bytes_used": "512", "row_version_participant": false
+    }))
+    .unwrap();
+    let horizon = EngineFact::Mssql(MssqlFact::MssqlCleanupHorizon(MssqlCleanupHorizon {
+        oldest_confirmed: Some(Box::new(transaction.clone())),
+        oldest_unattributed_versioning: None,
+    }));
+    assert!(horizon.log_file_reset().is_none());
+    let Some(CommitPipelineFact::Engine { fact, .. }) = horizon.commit_observation(original()) else {
+        panic!("the cleanup horizon identified a writer")
     };
+    assert_eq!(fact, EngineFact::Mssql(MssqlFact::MssqlCleanupTransaction(Box::new(transaction))));
+}
+
+#[test]
+fn a_commit_report_keeps_the_native_row_that_explains_the_log() {
     let postgres = index_build("postgres", ("work", json!({"kind": "index-build", "progress": {}})));
     let yugabyte = index_build("yugabyte", ("progress", json!({})));
     let [io, file, component] = log_facts();
