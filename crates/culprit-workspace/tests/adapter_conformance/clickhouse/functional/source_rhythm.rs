@@ -93,7 +93,7 @@ async fn only_a_source_that_is_late_by_its_own_rhythm_raises_the_alarm() {
     let rule = &assets.operator.alerts["groups"][1]["rules"][0]["data"][0]["model"]["rawSql"];
     let (alarm, settings) = rule.as_str().unwrap().rsplit_once(" SETTINGS ").unwrap();
     let raised = format!("SELECT ResourceId,LogicalSourceId,Kind FROM ({alarm}) WHERE Value>0 SETTINGS {settings}");
-    let raised = strings(raised, &["ResourceId", "LogicalSourceId", "Kind"]).await;
+    let raised = server.asked_by_grafana(&raised).into_iter().map(row).collect();
     assert_alarms(&three(raised).collect::<Vec<_>>());
 
     // Two versions of a read that contradict each other prove nothing, so the one before it is the newest.

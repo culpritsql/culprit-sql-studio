@@ -142,12 +142,12 @@ fn alarm(installed: &Installed, number: usize) -> (&str, &str) {
 }
 
 /// Which incidents the alarm about missing data names, as their database and their episode.
-async fn named_as_held_back(server: &Server, installed: &Installed) -> Vec<(String, String)> {
+fn named_as_held_back(server: &Server, installed: &Installed) -> Vec<(String, String)> {
     let (alarm, settings) = alarm(installed, 1);
     let query = format!(
         "SELECT ConnectionAlias,EpisodeId FROM ({alarm}) WHERE Kind='{HELD_BACK_INCIDENT}' AND Value>0 AND Incident!='' SETTINGS {settings}"
     );
-    let named = server.values(query, BTreeMap::new(), &[("ConnectionAlias", "String"), ("EpisodeId", "String")]).await;
+    let named = server.asked_by_grafana(&query);
     named.iter().map(|row| [0, 1].map(|cell| row[cell].as_str().unwrap().to_owned()).into()).collect()
 }
 
@@ -166,26 +166,25 @@ async fn an_alert_tells_once_what_arrived_whenever_it_happened() {
         steps[step + 1] = number(&server, now).await;
         let (database, episode) = held_back();
         let expected = if step == 0 { vec![(database.to_owned(), episode)] } else { vec![] };
-        assert_eq!(named_as_held_back(&server, &installed).await, expected, "until its first record arrives");
+        assert_eq!(named_as_held_back(&server, &installed), expected, "until its first record arrives");
     }
 
     let (incidents, settings) = alarm(&installed, 0);
     let named = format!(
         "SELECT ConnectionAlias,SeenFrom!='' AND ArrivedAt!='' AS BothTimes FROM ({incidents}) WHERE Kind='{NAMED_INCIDENT}' SETTINGS {settings}"
     );
-    let named = server.values(named, BTreeMap::new(), &[("ConnectionAlias", "String"), ("BothTimes", "Bool")]).await;
+    let named = server.asked_by_grafana(&named);
     let named = named.iter().map(|row| (row[0].as_str().unwrap().to_owned(), row[1].as_bool().unwrap()));
     assert_both_times(&named.collect::<Vec<_>>());
 
     let sums = format!(
         "SELECT Kind,toUInt64(count()) AS Alarms,toUInt64(sum(Value)) AS Incidents FROM ({incidents}) GROUP BY Kind ORDER BY Kind SETTINGS {settings}"
     );
-    let columns = [("Kind", "String"), ("Alarms", "UInt64"), ("Incidents", "UInt64")];
     // The copied analysis has an incident too.
     let (named, others) = alarms(1);
     let expected =
         [[json!(NAMED_INCIDENT), json!(named), json!(named)], [json!(OTHER_INCIDENTS), json!(1), json!(others)]];
-    assert_eq!(server.values(sums, BTreeMap::new(), &columns).await, expected);
+    assert_eq!(server.asked_by_grafana(&sums), expected);
 
     let (database, first_seen, last_seen) = OVER;
     let over = format!(

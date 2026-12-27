@@ -57,11 +57,13 @@ async fn two_copies_that_differ_in_any_column_show_neither() {
             let rows = server.values(query, BTreeMap::new(), &[(column, "String")]).await;
             rows.iter().map(|row| row[0].as_str().unwrap().to_owned()).collect::<Vec<_>>()
         };
-        assert_withheld(view, &written, &shown(view, "RangeId").await);
         if table == PUBLICATIONS {
+            // Two views read this table in ClickHouse: one for the analyses, and one for the sources.
             assert_withheld("AnalysisReads", &written, &shown("AnalysisReads", "RangeId").await);
             assert_withheld("Sources", &written, &shown("Sources", "LogicalSourceId").await);
             assert_eq!(shown("Names", "ConnectionAlias").await, [description.display.connection_alias.as_str()]);
+        } else {
+            assert_withheld(view, &written, &shown(view, "RangeId").await);
         }
     }
 }

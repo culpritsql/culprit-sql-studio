@@ -72,7 +72,7 @@ async fn assert_all_counted(server: &Server, began: i64, now: &str) {
             "SELECT Alias,toUInt64(ActiveIncidents) AS Active,toUInt64(UncertainIncidents) AS Uncertain,{own},toUInt64(IncidentsWithoutNews) AS WithoutNews,{oldest} FROM Pilot{view}({arguments}asof={now},max_age_seconds=1800)"
         );
         let numbers = ["Active", "Uncertain", "NotShown", "First", "WithoutNews"].map(|name| (name, "UInt64"));
-        let columns = [&[("Alias", "String")][..], &numbers, &[("Oldest", "Int64")]].concat();
+        let columns = [&[("Alias", "Nullable(String)")][..], &numbers, &[("Oldest", "Int64")]].concat();
         let rows = server.values(query, BTreeMap::new(), &columns).await;
         let counted = rows.iter().map(|row| {
             let [active, uncertain, not_shown, without_first_record, without_news] =

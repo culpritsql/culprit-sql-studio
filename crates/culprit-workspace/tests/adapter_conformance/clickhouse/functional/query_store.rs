@@ -354,7 +354,7 @@ async fn a_long_window_counts_one_read_per_interval_and_prints_its_cost() {
 /// small server. The number is the same on any machine.
 async fn assert_planned_at_most(server: &Server, query_id: &str, limit: u64) {
     let logged = format!(
-        "SELECT query_duration_ms,read_rows,formatReadableSize(read_bytes),formatReadableSize(memory_usage),ProfileEvents['SelectQueriesWithSubqueries'] FROM system.query_log WHERE type='QueryFinish' AND query_id='{query_id}' FORMAT TSV"
+        "SELECT query_duration_ms,read_rows,formatReadableSize(read_bytes),formatReadableSize(memory_usage),ProfileEvents['SelectQueriesWithSubqueries'] FROM system.query_log WHERE type='QueryFinish' AND query_id='{query_id}' ORDER BY event_time_microseconds DESC LIMIT 1 FORMAT TSV"
     );
     // The server answers first and writes its log afterwards.
     let mut cost = String::new();

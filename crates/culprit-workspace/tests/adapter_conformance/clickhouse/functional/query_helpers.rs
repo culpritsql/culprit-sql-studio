@@ -144,7 +144,7 @@ pub(super) async fn run(server: &Server, catalog: &SchemaCatalog) {
                 "SELECT Alias,DatabaseNameKnown,toBool(OutputRowsComplete) AS OutputRowsComplete FROM FriendlySmokeResources(asof=fromUnixTimestamp64Nano({after}))"
             ),
             BTreeMap::new(),
-            &[("Alias", "String"), ("DatabaseNameKnown", "Bool"), ("OutputRowsComplete", "Bool")],
+            &[("Alias", "Nullable(String)"), ("DatabaseNameKnown", "Bool"), ("OutputRowsComplete", "Bool")],
         )
         .await;
     assert_eq!(names, vec![vec![json!(output.description.display.connection_alias), json!(false), json!(true)]]);
