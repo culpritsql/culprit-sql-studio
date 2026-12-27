@@ -3,6 +3,7 @@
 use super::*;
 use crate::collector::{
     diagnostics::record_investigation,
+    fleet::investigations::tests::support::boxed,
     outbox::{
         CompletedCaptureBudget,
         tests::synthesis::automatic::{
@@ -126,18 +127,18 @@ impl Asked {
 
 /// A server that is busy twice and then answers.
 async fn told_if_it_starts_again_after(restart_after: Option<usize>) -> (Vec<(u64, Option<u64>)>, usize) {
-    let mut asked = Asked::new().await;
+    let mut asked = boxed(Asked::new).await;
     let mut steps = 0;
     for is_busy in [true, true, false] {
-        asked.begin().await;
+        boxed(|| asked.begin()).await;
         steps += 1;
         if restart_after == Some(steps) {
-            asked = asked.restart().await;
+            asked = boxed(|| asked.restart()).await;
         }
-        asked.end(is_busy).await;
+        boxed(|| asked.end(is_busy)).await;
         steps += 1;
         if restart_after == Some(steps) {
-            asked = asked.restart().await;
+            asked = boxed(|| asked.restart()).await;
         }
     }
     let stored = asked.runtime.stored_revisions(&asked.incident).await;
@@ -152,13 +153,13 @@ async fn told_if_it_starts_again_after(restart_after: Option<usize>) -> (Vec<(u6
 
 #[tokio::test]
 async fn a_busy_server_is_news_once_and_so_is_its_answer_however_often_the_collector_asks_and_starts_again() {
-    let (told, stored) = told_if_it_starts_again_after(None).await;
+    let (told, stored) = boxed(|| told_if_it_starts_again_after(None)).await;
     let [(1, None), (put_off, Some(1)), (answered, Some(before))] = told.as_slice() else { panic!("{told:?}") };
     assert_eq!(before, put_off, "an answer names the last revision that a reader has, not the last step");
     assert!(answered - put_off > 3, "a second try began and ended between them: {told:?}");
     // Between the start of a try and its end, and between a step that nobody was told and the next news.
     for restart_after in [1, 3, 4] {
-        let again = told_if_it_starts_again_after(Some(restart_after)).await;
+        let again = boxed(|| told_if_it_starts_again_after(Some(restart_after))).await;
         assert_eq!(again, (told.clone(), stored), "after step {restart_after}");
     }
 }
@@ -176,11 +177,11 @@ enum Loss {
 #[tokio::test]
 async fn what_never_reached_a_reader_comes_with_the_next_step_although_that_says_nothing_new() {
     for loss in [Loss::AnalysisFailed, Loss::Damaged, Loss::SetAside] {
-        let mut asked = Asked::new().await;
-        asked.begin().await;
+        let mut asked = boxed(Asked::new).await;
+        boxed(|| asked.begin()).await;
         assert_eq!(asked.told().len(), 1, "that a question runs is no news");
         asked.fail.store(loss == Loss::AnalysisFailed, Ordering::SeqCst);
-        asked.end(true).await;
+        boxed(|| asked.end(true)).await;
         asked.fail.store(false, Ordering::SeqCst);
         let last = asked.published.last().unwrap().clone();
         if loss == Loss::Damaged {
@@ -195,9 +196,9 @@ async fn what_never_reached_a_reader_comes_with_the_next_step_although_that_says
             asked.runtime.fixture.outbox.delivery().note_set_aside(&last).await.unwrap();
         }
         let before = asked.told().len();
-        asked.begin().await;
+        boxed(|| asked.begin()).await;
         assert_eq!(asked.told().len(), before + 1, "{loss:?}");
-        asked.end(true).await;
+        boxed(|| asked.end(true)).await;
         assert_eq!(asked.told().len(), before + 1, "{loss:?}: now a reader has it");
     }
 }
