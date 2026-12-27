@@ -933,7 +933,7 @@ async fn read(
                     return Err(ReadError::Stopped(CollectionStop::Cancelled).into());
                 }
                 limits.row_started()?;
-                let row = crate::value::from_tds(&row);
+                let row = crate::value::from_owned_tds(row);
                 progress.row_arrived();
                 let row_bytes = row.value_bytes();
                 progress.bytes.fetch_add(row_bytes as u64, std::sync::atomic::Ordering::Relaxed);

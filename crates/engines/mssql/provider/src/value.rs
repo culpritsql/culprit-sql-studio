@@ -9,6 +9,22 @@ pub(crate) fn from_tds(row: &Row) -> Rec {
     Rec::new(row.cells().map(|(column, data)| (column.name(), to_val(data))))
 }
 
+/// The stream owns its rows. Copy the names while they are accessible, then move out the buffers.
+/// Starting from the paired cells preserves the same column order and length as the borrowed reader.
+pub(crate) fn from_owned_tds(row: Row) -> Rec {
+    let mut record = Rec::new(row.cells().map(|(column, _)| (column.name(), Val::Null)));
+    for (index, data) in row.into_iter().enumerate() {
+        let Some((_, cell)) = record.column_mut(index) else { break };
+        *cell = match data {
+            ColumnData::String(Some(text)) => Val::Text(text.into_owned()),
+            ColumnData::Xml(Some(xml)) => Val::Text(xml.into_owned().into_string()),
+            ColumnData::Binary(Some(bytes)) => Val::Bytes(bytes.into_owned()),
+            other => to_val(&other),
+        };
+    }
+    record
+}
+
 fn to_val(data: &ColumnData<'_>) -> Val {
     match data {
         ColumnData::U8(v) => v.map_or(Val::Null, |v| Val::Int(v.into())),
@@ -98,6 +114,32 @@ fn datetime_offset_iso(v: DateTimeOffset) -> String {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn owned_rows_move_native_buffers_without_changing_columns_or_values() {
+        use std::borrow::Cow;
+        use tiberius::{ColumnType, xml::XmlData};
+        let plan = format!("<ShowPlanXML>{}</ShowPlanXML>", " ".repeat(32 * 1024));
+        let xml = XmlData::new("<sample>🦀</sample>");
+        let binary = vec![3, 5, 8, 13];
+        let pointers = (plan.as_ptr(), xml.as_ref().as_ptr(), binary.as_ptr());
+        let row = Row::builder()
+            .column("Plan", ColumnType::NVarchar, ColumnData::String(Some(Cow::Owned(plan))))
+            .column("Detail", ColumnType::Xml, ColumnData::Xml(Some(Cow::Owned(xml))))
+            .column("Handle", ColumnType::BigVarBin, ColumnData::Binary(Some(Cow::Owned(binary))))
+            .column("Plan", ColumnType::NVarchar, ColumnData::String(Some(Cow::Borrowed("fallback"))))
+            .column("Absent", ColumnType::NVarchar, ColumnData::String(None))
+            .column("Count", ColumnType::Int4, ColumnData::I32(Some(17)))
+            .build();
+        let borrowed = from_tds(&row);
+        let owned = from_owned_tds(row);
+        assert!(owned.columns().eq(borrowed.columns()));
+        let mut cells = owned.columns();
+        let Some(("plan", Val::Text(plan))) = cells.next() else { panic!("plan") };
+        let Some(("detail", Val::Text(xml))) = cells.next() else { panic!("xml") };
+        let Some(("handle", Val::Bytes(binary))) = cells.next() else { panic!("binary") };
+        assert_eq!((plan.as_ptr(), xml.as_ptr(), binary.as_ptr()), pointers);
+    }
 
     #[test]
     fn converts_dates() {
