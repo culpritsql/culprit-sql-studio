@@ -38,9 +38,10 @@ pub(crate) async fn describe_switches(
         }
         described += 1;
         authorize()?;
-        let a = provider.stored_plan(&change.query_id, &switch.from).await?;
+        // A plan is large, and every function that waits for this one would carry both of them.
+        let a = provider.stored_plan(&change.query_id, &switch.from).await?.map(Box::new);
         authorize()?;
-        let b = provider.stored_plan(&change.query_id, &switch.to).await?;
+        let b = provider.stored_plan(&change.query_id, &switch.to).await?.map(Box::new);
         let (Some(a), Some(b)) = (a, b) else {
             continue;
         };
