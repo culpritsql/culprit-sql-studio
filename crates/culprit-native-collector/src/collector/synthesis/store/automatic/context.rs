@@ -64,9 +64,11 @@ impl ContextPlan {
 }
 pub(super) fn encode_plan(plan: &ContextPlan) -> Result<String> {
     plan.validate()?;
-    let bytes = crate::collector::durable_fs::json_bytes(plan, MAX_SYNTHESIS_PLAN_BYTES)
-        .map_err(|_| locate_error!(storage()))?;
-    String::from_utf8(bytes).map_err(|_| locate_error!(integrity()))
+    let encoded = capture_journal::encode(plan)?;
+    if encoded.len() > MAX_SYNTHESIS_PLAN_BYTES {
+        return Err(locate_error!(storage()));
+    }
+    Ok(encoded)
 }
 pub(super) fn decode_plan(value: &str) -> Result<ContextPlan> {
     if value.len() > MAX_SYNTHESIS_PLAN_BYTES {

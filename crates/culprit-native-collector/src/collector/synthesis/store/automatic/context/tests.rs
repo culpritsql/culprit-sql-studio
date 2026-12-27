@@ -82,7 +82,11 @@ fn largest() -> ContextPlan {
 /// The queue has a fixed place for a plan. If one were too large for it, its analysis would fail each time it's tried.
 #[test]
 fn the_largest_plan_fits_into_the_place_that_the_queue_has_for_it() {
-    let saved = encode_plan(&largest()).unwrap();
+    let plan = largest();
+    plan.validate().unwrap();
+    let (bytes, place) = (capture_journal::encode(&plan).unwrap().len(), MAX_SYNTHESIS_PLAN_BYTES);
+    assert!(bytes <= place, "the largest plan has {bytes} bytes, and its place {place}");
+    let saved = encode_plan(&plan).unwrap();
     assert_eq!(encode_plan(&decode_plan(&saved).unwrap()).unwrap(), saved);
 }
 
