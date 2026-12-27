@@ -30,7 +30,8 @@ fn longest_wait(every_seconds: u32) -> Duration {
 /// before one that can start, so it has no rank here. The first question about a new wait needs only the usual rest of
 /// its pool. Any other one comes a minute after the last, which leaves time for the others. The SQL and plans of the
 /// costliest queries can wait that long. They go before the rest because the counters name queries that nobody can read
-/// without them.
+/// without them. After waiting its full allowance for an opening, query history competes with the top queries.
+/// Otherwise a busy sibling can keep using the pool's turn without giving that read a chance.
 ///
 /// Query history alone can use every opening between the polls of a pool. So a pool owes a turn to query history and one
 /// to the other reads from time to time. Costly polls leave no place at all, so what has looked for one long enough goes
@@ -200,7 +201,7 @@ impl PeriodicDeadlines<'_> {
         if self.a_poll_is_waiting || self.a_question_is_waiting {
             return None;
         }
-        let own_turn = pending.late_at().map(|at| at.saturating_add(poll_gaps::looks_for(&pending.job.schedule)));
+        let own_turn = pending.opening_deadline();
         self.pools_turn_is_over_at(pending).into_iter().chain(own_turn).min()
     }
 
@@ -230,6 +231,10 @@ impl PeriodicDeadlines<'_> {
             Rank::Expiring
         } else if last.and_then(|last| last.owes_turn_at(&pending.job.schedule)).is_some_and(|at| at <= now) {
             Rank::Owed
+        } else if matches!(pending.job.schedule.collection, ScheduledCollection::QueryHistory { .. })
+            && pending.opening_deadline().is_some_and(|at| at <= now)
+        {
+            Rank::TopQueries
         } else if pending.late_at().is_some_and(|at| at <= now) {
             pending.rank().max(Rank::Late)
         } else {
@@ -277,6 +282,11 @@ impl<N> ScheduledJob<N> {
             ScheduleClass::for_schedule(schedule) == ScheduleClass::Background && ScheduleClass::short_batch(schedule);
         let was_due = Moment::ago(self.late_by, self.due);
         short.then(|| was_due.plus(longest_wait(schedule.every_seconds)).max(self.due))
+    }
+
+    /// The same deadline governs when a read can fit beside a poll and when another batch must leave it a turn.
+    fn opening_deadline(&self) -> Option<Duration> {
+        self.late_at().map(|at| at.saturating_add(poll_gaps::looks_for(&self.job.schedule)))
     }
 
     /// A refused read stays due, but the others that wait for the same load have their turn before its next one. Perhaps

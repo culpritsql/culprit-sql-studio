@@ -71,6 +71,28 @@ fn settled_background_rest_uses_the_largest_observed_cost_with_a_bounded_delay()
 }
 
 #[test]
+fn overdue_history_counters_get_a_turn_between_top_query_batches() {
+    let mut fleet = inventory();
+    fleet.targets.truncate(2);
+    for target in &mut fleet.targets {
+        target.schedules = vec![history()];
+    }
+    let mut scheduler = Scheduler::new(&fleet, "one").unwrap();
+    let counters = scheduled(scheduler.take(Duration::ZERO).unwrap().unwrap()).target;
+    scheduler.finish(seconds(1), Outcome::More).unwrap();
+
+    // The other database already has counters. Its most expensive queries go first while the next
+    // regular read is still looking for an opening.
+    for at in [30, 70, 110, 150, 190, 230, 270] {
+        let job = scheduled(scheduler.take(seconds(at)).unwrap().unwrap());
+        assert_ne!(job.target, counters);
+        scheduler.finish(seconds(at + 1), Outcome::ContinueBatch(NextBatch::TopQueries)).unwrap();
+    }
+    let next = scheduled(scheduler.take(seconds(310)).unwrap().unwrap());
+    assert_eq!(next.target, counters);
+}
+
+#[test]
 fn only_a_settled_single_lane_history_batch_can_resume_early() {
     let mut fleet = inventory();
     fleet.targets.truncate(1);
