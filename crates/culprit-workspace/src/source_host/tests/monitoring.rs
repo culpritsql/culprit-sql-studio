@@ -45,7 +45,7 @@ use std::sync::{
 mod day;
 
 /// What the question about who blocks a PostgreSQL request may ask, with the setup of its session.
-const BLOCKING_QUERIES: u32 = 26;
+const BLOCKING_QUERIES: u32 = 27;
 
 struct NativeState {
     context: Mutex<NativeReadContext>,
