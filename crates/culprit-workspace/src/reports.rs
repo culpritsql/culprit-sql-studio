@@ -36,14 +36,17 @@ pub use display::{DisplayReport, display};
 pub fn displayed_detail<'a>(wire: &'a serde_json::Value, family: &str, id: &str) -> Option<&'a serde_json::Value> {
     assert!(wire.get(id).is_none(), "unexpected legacy {id} field");
     let sections = wire["sections"].as_array().expect("typed report section list");
-    let mut matching =
-        sections.iter().filter(|section| section["header"]["id"] == id || section["detail"]["kind"] == id);
+    // An engine's own report says first whose it is.
+    let report = |section: &'a serde_json::Value| {
+        if section["kind"] == "engine" { &section["detail"]["report"] } else { &section["detail"] }
+    };
+    let mut matching = sections.iter().filter(|section| section["header"]["id"] == id || report(section)["kind"] == id);
     let section = matching.next()?;
     assert!(matching.next().is_none(), "duplicate {id} section");
     assert_eq!(section["kind"], family);
     assert_eq!(section["header"]["id"], id);
-    assert_eq!(section["detail"]["kind"], id);
-    Some(section["detail"].get("body").expect("tagged section body"))
+    assert_eq!(report(section)["kind"], id);
+    Some(report(section).get("body").expect("tagged section body"))
 }
 
 /// Only private sidecars carry a route hint. Replay still checks the report itself.
