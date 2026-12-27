@@ -1,3 +1,5 @@
+mod boundaries;
+
 use super::*;
 use crate::{
     family::catalog::CatalogRow,
@@ -441,9 +443,9 @@ impl Tables {
         let all = these.len().to_string();
         let row = |(oid, name): &&(u32, &str)| {
             let (table, index) = (oid.to_string(), (oid + 100_000).to_string());
+            let table_key = if sql.contains(" AS relation_id") { "relation_id" } else { "table_oid" };
             fields(&[
-                ("table_oid", Some(table.as_str())),
-                ("relation_id", Some(table.as_str())),
+                (table_key, Some(table.as_str())),
                 ("index_oid", Some(index.as_str())),
                 ("schema_name", Some("public")),
                 ("table_name", Some(name)),
