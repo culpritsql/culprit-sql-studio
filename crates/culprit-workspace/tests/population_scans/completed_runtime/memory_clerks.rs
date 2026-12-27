@@ -92,6 +92,8 @@ async fn shared_clerk_originals_attach_after_shutdown_save_and_reanalyze_without
     .await
     .unwrap();
     assert_original(&reports.requested, &source);
+    let clerks = reports.requested.sections.section("memory_clerks").unwrap();
+    assert_eq!(clerks.header.status, SectionStatus::Collected);
     assert_eq!(state.active.load(Ordering::SeqCst), 0);
     assert_eq!(state.acquisitions.load(Ordering::SeqCst), 1);
     assert!(reports.populations.iter().all(|report| {

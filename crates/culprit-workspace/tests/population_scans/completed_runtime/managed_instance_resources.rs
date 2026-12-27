@@ -49,7 +49,7 @@ async fn selected_original_mi_history_settles_once_and_survives_source_free_save
         assert_eq!(
             *culprit_workspace::reports::displayed_detail(
                 &serde_json::to_value(culprit_workspace::reports::display(&replay)).unwrap(),
-                "native",
+                "engine",
                 "managed_instance_resources"
             )
             .unwrap(),

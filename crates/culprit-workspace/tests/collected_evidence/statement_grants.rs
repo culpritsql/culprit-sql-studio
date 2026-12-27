@@ -192,13 +192,9 @@ async fn wrong_dataset_family_subject_partition_or_native_fact_is_not_cached_gra
                 ));
             }
         }
-        let wrong = Fixture::read_after_refusal(
-            source,
-            records,
-            EvidenceFamily::OperationalSamples,
-            OriginalRefusal::CachedSample,
-        )
-        .await;
+        // A read of statement counters holds nothing but these on any engine. That rule comes before SQL Server's own.
+        let refusal = if change == 0 { OriginalRefusal::UnscopedSample } else { OriginalRefusal::CachedSample };
+        let wrong = Fixture::read_after_refusal(source, records, EvidenceFamily::OperationalSamples, refusal).await;
         let expected = if change <= 1 { DeliveryProblem::UnsupportedSchema } else { DeliveryProblem::Integrity };
         assert_eq!(
             collected_resources::statement_grants(&wrong).unwrap_err().detail,

@@ -19,7 +19,7 @@ use std::collections::BTreeSet;
 fn texts(section: &str) -> (&'static [&'static str], Vec<TelemetryRecord>) {
     match section {
         "suspect_pages" => (
-            &["active_rows", "database", "key", "kind", "observed_at", "read", "retained_rows", "scope", "source"],
+            &["active_rows", "database", "engine", "key", "kind", "observed_at", "retained_rows", "scope", "source"],
             suspect_page_history_evidence(SuspectPageHistoryCase::RepairedOnly).1,
         ),
         "configured_log_rates" => (
