@@ -10,10 +10,12 @@ pub use uses::{Most, Uses};
 
 /// Source limits count the native queries before session setup. Inclusive limits
 /// already constrain the complete request, including the driver's session batch.
+/// A list counts as a source does, and it alone may take more than [`CollectionBudget::ordinary_read`].
 #[derive(Clone, Copy)]
 pub enum CaptureLimit {
     Source(fn(&CollectionBudget) -> CollectionBudget),
     Inclusive(fn(&CollectionBudget) -> CollectionBudget),
+    List(fn(&CollectionBudget) -> CollectionBudget),
 }
 
 const SUSPECT_RECIPE: crate::declared_read::CaptureRecipe<crate::suspect_pages::SuspectPages> =

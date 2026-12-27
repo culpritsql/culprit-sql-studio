@@ -27,7 +27,7 @@ fn a_poll_needs_no_table_of_the_database() {
     let polls = DECLARED.iter().filter(|read| matches!(read.selects, Selects::Activity));
     let mut asked = 0;
     for poll in polls {
-        let (CaptureLimit::Source(bound) | CaptureLimit::Inclusive(bound)) = poll.limit;
+        let (CaptureLimit::Source(bound) | CaptureLimit::List(bound) | CaptureLimit::Inclusive(bound)) = poll.limit;
         for statement in poll.sql.templates(&bound(&CollectionBudget::upper_limits())).unwrap() {
             assert_eq!(tables_of_the_database(&statement), BTreeSet::new(), "{}: {statement}", poll.id);
             asked += 1;

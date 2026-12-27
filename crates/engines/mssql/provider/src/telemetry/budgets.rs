@@ -9,7 +9,8 @@ pub fn declared_budget(recipe: &CaptureRead) -> CollectionBudget {
 
 /// What a declared read may take for this caller. The collector starts a read with an approval by itself.
 pub(crate) fn of(read: &CaptureRead, caller: &CollectionBudget) -> CollectionBudget {
-    if read.builtin_safety || read.measured_profile {
+    let is_list = matches!(read.limit, CaptureLimit::List(_));
+    if (read.builtin_safety || read.measured_profile) && !is_list {
         bind(read.limit, &caller.intersection(&CollectionBudget::ordinary_read()))
     } else {
         bind(read.limit, caller)
@@ -18,7 +19,9 @@ pub(crate) fn of(read: &CaptureRead, caller: &CollectionBudget) -> CollectionBud
 
 pub(crate) fn bind(limit: CaptureLimit, caller: &CollectionBudget) -> CollectionBudget {
     match limit {
-        CaptureLimit::Source(bound) => crate::read::ReadSession::budget_including_setup(caller, bound(caller)),
+        CaptureLimit::Source(bound) | CaptureLimit::List(bound) => {
+            crate::read::ReadSession::budget_including_setup(caller, bound(caller))
+        }
         CaptureLimit::Inclusive(bound) => bound(caller),
     }
 }
@@ -84,10 +87,10 @@ mod tests {
         for (recipe, expected_native_queries) in [
             (declared("mssql.system-health-deadlocks"), 7),
             (declared("mssql.deadlock-history"), 12),
-            (declared("mssql.tables"), 34),
-            (declared("mssql.indexes"), 34),
-            (declared("mssql.columns"), 34),
-            (declared("mssql.statistics"), 34),
+            (declared("mssql.tables"), 231),
+            (declared("mssql.indexes"), 231),
+            (declared("mssql.columns"), 231),
+            (declared("mssql.statistics"), 231),
             (declared("mssql.tuning"), 19),
             (declared("mssql.hyperscale-log-components"), 10),
             (declared("mssql.pool-operational"), 21),

@@ -261,7 +261,22 @@ mod tests {
             );
         }
         larger.sort_unstable();
-        assert_eq!(larger, ["mysql.indexes", "mysql.tables", "postgres.indexes", "postgres.tables"]);
+        let lists = [
+            "mssql.check-constraints",
+            "mssql.columns",
+            "mssql.foreign-keys",
+            "mssql.indexes",
+            "mssql.objects",
+            "mssql.partitions",
+            "mssql.statistics",
+            "mssql.tables",
+            "mssql.triggers",
+            "mysql.indexes",
+            "mysql.tables",
+            "postgres.indexes",
+            "postgres.tables",
+        ];
+        assert_eq!(larger, lists);
     }
 
     /// The rule for every engine: a baseline read with a built-in policy belongs to the default schedule. The answer

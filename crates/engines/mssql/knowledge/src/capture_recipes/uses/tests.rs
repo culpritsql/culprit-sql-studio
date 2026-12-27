@@ -63,7 +63,7 @@ struct Cost {
 
 /// Everything that the read can send, also to prove who owns it and to check the load.
 fn statements(read: &CaptureRead) -> Vec<String> {
-    let (CaptureLimit::Source(bound) | CaptureLimit::Inclusive(bound)) = read.limit;
+    let (CaptureLimit::Source(bound) | CaptureLimit::List(bound) | CaptureLimit::Inclusive(bound)) = read.limit;
     read.sql.templates(&bound(&CollectionBudget::upper_limits())).unwrap()
 }
 
