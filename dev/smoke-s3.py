@@ -7,7 +7,7 @@ import subprocess
 import time
 import urllib.error
 import urllib.request
-from telemetry_fixture import command, container_name, test_binary, run_test
+from telemetry_fixture import command, container_name, remove, run_test, test_binary
 
 IMAGE = "rustfs/rustfs@sha256:1cfa82fb394a7c6a4ffc24f5333b52afee608d258503f94b37fcce5cc965c896"
 OWNER_LABEL = "dev.culprit.s3-recovery"
@@ -45,7 +45,7 @@ def fixture():
         command(["docker", "logs", container], timeout=10)
         raise
     finally:
-        command(["docker", "rm", "--force", "--volumes", container], timeout=30, stdout=subprocess.DEVNULL)
+        remove(container)
 
 
 def main():

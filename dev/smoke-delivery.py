@@ -8,7 +8,7 @@ import time
 import urllib.error
 import urllib.request
 from datetime import datetime, timezone
-from telemetry_fixture import command, test_binary, run_test
+from telemetry_fixture import command, remove, run_test, test_binary
 
 IMAGE = "mcr.microsoft.com/azure-storage/azurite@sha256:830430c1da1a2d537e08f3e6764dd1f5ae00cf0346bcaf625b968ec3f0971fd5"
 OWNER_LABEL = "dev.culprit.delivery"
@@ -63,7 +63,7 @@ def main():
         command(["docker", "logs", container], timeout=10)
         raise
     finally:
-        command(["docker", "rm", "--force", container], timeout=30, stdout=subprocess.DEVNULL)
+        remove(container)
 
 
 if __name__ == "__main__":

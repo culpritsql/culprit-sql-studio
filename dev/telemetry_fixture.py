@@ -21,6 +21,11 @@ def container_name(kind):
     return ["--name", f"{prefix}-{kind}"] if prefix else []
 
 
+def remove(container):
+    """With its data. The image of a server puts that into a volume, which Docker keeps unless somebody asks for it."""
+    command(["docker", "rm", "--force", "--volumes", container], timeout=30, stdout=subprocess.DEVNULL)
+
+
 def test_binary(package, *, integration=None, features=()):
     selection = ["--test", integration] if integration else ["--lib"]
     if features:

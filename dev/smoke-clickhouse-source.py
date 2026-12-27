@@ -14,7 +14,7 @@ from pathlib import Path
 from urllib.parse import urlencode
 
 from restart_on_request import restarts_on_request
-from telemetry_fixture import run_test, test_binary
+from telemetry_fixture import remove, run_test, test_binary
 from test_workspace import launcher
 
 # For the protocols of ClickHouse itself, MySQL and PostgreSQL. The server opens them without being told.
@@ -90,7 +90,7 @@ def server(image, http, *, cpus="2", settings_xml=""):
             raise RuntimeError("ClickHouse did not start")
         yield db
     finally:
-        subprocess.run(["docker", "rm", "-fv", container], check=True, stdout=subprocess.DEVNULL)
+        remove(container)
 
 
 def verify_cli(cli, port, password, db):

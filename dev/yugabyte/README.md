@@ -146,7 +146,7 @@ session read does not contact an unrelated failed peer. These are local correctn
 Remove only this disposable cluster when finished (its synthetic data is discarded):
 
 ```sh
-docker compose -f dev/yugabyte/cluster.compose.yml down
+docker compose -f dev/yugabyte/cluster.compose.yml down --volumes
 ```
 
 Verify native node resource observations and their distinct administrative permissions:

@@ -131,7 +131,7 @@ def run(binary, licenses, keep_image):
         finally:
             for name in containers:
                 if owned_container(name, owner):
-                    subprocess.run(["docker", "rm", "--force", name], check=True, timeout=30)
+                    subprocess.run(["docker", "rm", "--force", "--volumes", name], check=True, timeout=30)
             if built and not keep_image:
                 subprocess.run(["docker", "image", "rm", image], check=True, timeout=30)
 

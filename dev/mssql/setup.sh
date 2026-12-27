@@ -17,7 +17,7 @@ sqlcmd() {
 }
 
 if [[ "${1:-all}" == "down" ]]; then
-  docker rm -f "$CONTAINER"
+  docker rm --force --volumes "$CONTAINER"
   exit 0
 fi
 

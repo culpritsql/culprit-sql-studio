@@ -110,6 +110,21 @@ class DevRunnerTimeout(unittest.TestCase):
                         process.wait(timeout=10)
 
 
+class NothingStaysBehind(unittest.TestCase):
+    def test_whoever_removes_a_container_removes_its_volume_too(self):
+        """Docker keeps the data of a server otherwise, until nothing else fits on the disk."""
+        kept = []
+        for path in subprocess.check_output(["git", "ls-files", "-z", "dev", "deploy", "docs"], cwd=Path(__file__).parents[1],
+                                            text=True).split("\0"):
+            if not path.endswith((".py", ".sh", ".md")) or Path(path).name.startswith("test_"):
+                continue
+            for line in (Path(__file__).parents[1] / path).read_text().splitlines():
+                removes = re.search(r"""docker rm\b|docker["'], ["']rm\b|docker\(["']rm\b""", line)
+                if removes and not re.search(r"--volumes|-v\b|-fv\b", line):
+                    kept.append(f"{path}: {line.strip()}")
+        self.assertEqual(kept, [])
+
+
 class DisposableOwnership(unittest.TestCase):
     def database(self, owner=None):
         database = smoke.Database(smoke.FIXTURES[0], files_on_disk=True)

@@ -5,7 +5,7 @@ import subprocess
 import time
 import urllib.error
 import urllib.request
-from telemetry_fixture import command, container_name, test_binary, run_test
+from telemetry_fixture import command, container_name, remove, run_test, test_binary
 
 IMAGE = "clickhouse/clickhouse-server@sha256:d426d2f612e1e189c90f9a3f8dcd85a03c6851273833817a296bb327e63aa7a7"
 TESTS = (
@@ -61,7 +61,7 @@ def fixture():
         command(["docker", "logs", container], timeout=10)
         raise
     finally:
-        command(["docker", "rm", "--force", "--volumes", container], timeout=30, stdout=subprocess.DEVNULL)
+        remove(container)
 
 
 def main():
