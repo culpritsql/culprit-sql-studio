@@ -75,3 +75,55 @@ fn a_file_without_a_log_says_nothing_about_one_and_two_logs_are_refused() {
     assert!(without.about_the_database.is_empty());
     assert!(scan(&[log(1), log(2)], true).is_err());
 }
+
+#[test]
+fn only_query_plans_report_no_saved_plans() {
+    let live = <SqliteFact as SavedScans<(), Gauge>>::only_live;
+    assert_eq!(live(Capability::QueryPlans), Some(OnlyLive::NoSavedPlans));
+    assert_eq!(live(Capability::TerminalQueryLog), None);
+}
+
+#[test]
+fn the_log_check_distinguishes_a_missing_file_measurement_from_zero_bytes() {
+    use culprit_check_kit::own_checks::{OwnChecks, OwnFacts};
+    let check = SqliteFact::CHECKS.iter().find(|check| check.declaration.id == SqliteCheck::SqliteWal.name()).unwrap();
+    let observed = check.observed.unwrap();
+    let measured = |rows: &[Gauge]| {
+        let read = scan(rows, true).unwrap();
+        observed(&OwnFacts { observed: read.facts.iter().collect(), recorded: None, failures: vec![] })
+    };
+    assert!(!measured(&[pages()]));
+    assert!(measured(&[pages(), log(0)]));
+    assert!(measured(&[pages(), log(4096)]));
+}
+
+#[test]
+fn a_saved_file_measurement_needs_its_own_dataset_and_database_scope() {
+    use crate::{own_rows::tests::saved, reads::FileDataset};
+    use culprit_protocol::own_rows::{OwnRows, RowFits, RowView, RowsOf, SharedBody, StoredRow};
+
+    struct Envelope {
+        scope: MeasurementScope,
+        gauge: Gauge,
+    }
+    impl StoredRow for Envelope {
+        fn sample(&self) -> ObservedSample<'_> {
+            ObservedSample { scope: self.scope, ..self.gauge.sample() }
+        }
+        fn is_valid(&self) -> bool {
+            self.sample().is_valid() && self.gauge.1.is_valid()
+        }
+        fn shared_body(&self) -> Option<SharedBody<'_>> {
+            Some(SharedBody::Counters(&self.gauge.1))
+        }
+    }
+
+    let observed = |dataset, scope| {
+        let row = Envelope { scope, gauge: log(50) };
+        let view = RowView { row: &row, own: None };
+        SqliteFact::row_fits(&saved(dataset), RowsOf::Dataset(dataset.recorded()), view).unwrap()
+    };
+    assert_eq!(observed(FileDataset::Operational, MeasurementScope::Database), RowFits::Yes);
+    assert_eq!(observed(FileDataset::Operational, MeasurementScope::Server), RowFits::No);
+    assert_eq!(observed(FileDataset::Settings, MeasurementScope::Database), RowFits::No);
+}

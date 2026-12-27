@@ -71,3 +71,32 @@ impl SavedCatalog for SqliteFact {
         declared(read).map_or(Ok(None), |declared| declared.catalog_section(read))
     }
 }
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::{own_rows::tests::saved, reads::FileDataset};
+    use culprit_protocol::saved_catalog::CatalogUse;
+
+    #[test]
+    fn only_a_declared_table_read_can_establish_an_empty_catalog() {
+        let mut file = saved(FileDataset::Tables);
+        file.snapshot.sources[0] = culprit_model::StateSourceCoverage::collected(file.source.clone(), 0);
+        let mut read = CatalogRead {
+            target: &file.target,
+            used: CatalogUse::Judged,
+            dataset: file.snapshot.dataset,
+            observed_until: &file.snapshot.observed_until,
+            sources: &file.snapshot.sources,
+            rows: vec![],
+            complete: true,
+        };
+        let empty = SqliteFact::project(&mut (), &read).unwrap().unwrap();
+        assert!(empty.complete && empty.rows.is_empty());
+        read.sources = &[];
+        assert!(SqliteFact::project(&mut (), &read).unwrap().is_none());
+        let other = saved(FileDataset::Settings);
+        read.sources = &other.snapshot.sources;
+        assert!(SqliteFact::project(&mut (), &read).unwrap().is_none());
+    }
+}

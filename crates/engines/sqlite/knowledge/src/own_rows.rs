@@ -79,7 +79,7 @@ where
 }
 
 #[cfg(test)]
-mod tests {
+pub(crate) mod tests {
     use super::*;
     use crate::{
         ID,
@@ -94,7 +94,7 @@ mod tests {
 
     type File = SavedRead<Infallible>;
 
-    fn saved(dataset: FileDataset) -> File {
+    pub(crate) fn saved(dataset: FileDataset) -> File {
         let mut database = DatabaseIdentity::file(ID, "orders", "/fixture/orders.db".into());
         database.incarnation = Some("generation-1".into());
         let read = dataset.read();
