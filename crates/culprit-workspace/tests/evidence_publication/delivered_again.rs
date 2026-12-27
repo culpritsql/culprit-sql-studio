@@ -108,12 +108,20 @@ fn shows_a_new_field(value: &Value, path: &str, known: &mut BTreeSet<String>) ->
     match value {
         Value::Object(fields) if !fields.is_empty() => {
             let kind = ["stream", "kind"].iter().find_map(|tag| fields.get(*tag)?.as_str()).unwrap_or_default();
-            fields.iter().fold(false, |is_new, (name, value)| {
-                shows_a_new_field(value, &format!("{path}{kind}.{name}"), known) || is_new
-            })
+            // Visit every child so subsequent captures see the complete set of recorded paths.
+            let mut found = false;
+            for (name, value) in fields {
+                found |= shows_a_new_field(value, &format!("{path}{kind}.{name}"), known);
+            }
+            found
         }
         Value::Array(values) if !values.is_empty() => {
-            values.iter().fold(false, |is_new, value| shows_a_new_field(value, &format!("{path}[]"), known) || is_new)
+            let item_path = format!("{path}[]");
+            let mut found = false;
+            for value in values {
+                found |= shows_a_new_field(value, &item_path, known);
+            }
+            found
         }
         value => {
             let is_empty = value.is_null() || value.is_object() || value.is_array();
