@@ -42,6 +42,7 @@ static HIDDEN: Differences = Differences {
         ("query.query.plans[].compiled", "the values that a plan was made for"),
         ("waits.waits.categories[].queries[].text", "SQL that is cut, so its last word can be the start of a value"),
         ("finding.finding.facts.case.participants.entries[].evidence[].record_id", ID_OF_A_ROW),
+        ("finding.finding.facts.case.participants.entries[].statements[].statement.evidence[].record_id", ID_OF_A_ROW),
         ("finding.finding.facts.case.participants.parts[].evidence[].record_id", ID_OF_A_ROW),
     ],
     added: &[],
