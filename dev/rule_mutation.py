@@ -372,11 +372,14 @@ def bullets(title, changes):
     return [f"\n{title}\n", *(f"- {change}" for change in changes)] if changes else []
 
 
-def publish(lines):
-    print("\n".join(lines))
+def publish(lines, pending=()):
+    """Keep the full queue in the job log without crowding test failures out of the step summary."""
+    print("\n".join([*lines, *bullets("Not tried yet, the next run does it:", pending)]))
     if summary := os.environ.get("GITHUB_STEP_SUMMARY"):
         with open(summary, "a", encoding="utf-8") as file:
             file.write("\n".join(lines) + "\n")
+            if pending:
+                file.write(f"Remaining rule changes for the next run: {len(pending)}. See the job log for the list.\n\n")
 
 
 def report_sample(package, most, seed, minutes):
@@ -438,7 +441,7 @@ def check_changed(since, packages, state, minutes):
         publish([headline(package, tried), *bullets("No test noticed:", unlisted),
                  *bullets("No test noticed, and the list says why:",
                           [f"{change}: {listed[change.rule]}" for change in survived if change.rule in listed]),
-                 *bullets("Not tried yet, the next run does it:", left), ""])
+                 ""], pending=left)
         missed += unlisted
         needless += [change for change, outcome in tried if outcome == "noticed" and change.rule in listed]
         waiting += len(left)

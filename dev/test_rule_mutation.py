@@ -166,6 +166,23 @@ class ChangedRules(unittest.TestCase):
         self.assertNotIn("Not tried yet", output)
         self.assertEqual(json.loads(self.state.read_text()), {"since": head, "done": []})
 
+    def test_a_long_pending_queue_stays_in_the_log_while_the_summary_keeps_failures_and_counts(self):
+        summary = self.root / "summary.md"
+        mutation.os.environ["GITHUB_STEP_SUMMARY"] = str(summary)
+        failed = "no test noticed the change to the worker limit"
+        pending = [f"pending-{i}-" + "x" * 256 for i in range(5000)]
+        with contextlib.redirect_stdout(io.StringIO()) as log:
+            mutation.publish([failed], pending=pending)
+            mutation.publish(["next package"])
+        self.assertIn(failed, log.getvalue())
+        self.assertIn(pending[-1], log.getvalue())
+        short = summary.read_text(encoding="utf-8")
+        self.assertIn(failed, short)
+        self.assertIn("5000", short)
+        self.assertIn("next package", short)
+        self.assertNotIn("pending-", short)
+        self.assertLess(len(short.encode()), 1024)
+
     def test_a_branch_keeps_its_starting_point_and_goes_on_with_what_is_left(self):
         base = self.commit("const TESTED_A: u32 = 1;\n")
         self.commit("const TESTED_A: u32 = 1;\nconst TESTED_B: u32 = 2;\nconst TESTED_C: u32 = 3;\n")
