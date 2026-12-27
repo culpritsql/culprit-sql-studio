@@ -9,7 +9,7 @@ use culprit_model::{
     MeasurementScope::{self, Database, Pool},
     error::PressureReading,
 };
-use culprit_protocol::{CollectionStop, recipes::ReadUse};
+use culprit_protocol::CollectionStop;
 
 const MAX_SAMPLE_AGE_SECONDS: u32 = 60;
 const PRESSURE_CPU_PERCENT: f64 = 70.0;
@@ -23,9 +23,7 @@ pub async fn admit_resources<R: SqlServerSession>(reader: &mut R) -> ReadResult<
     })?;
     let latest = latest.ok_or_else(|| without_sample(Database, None))?;
     let values = |metric: Metric| (metric.scope(), latest.sample.value(metric));
-    let passed = admit_values(reader.declared_use(), Database, latest.age_seconds(), values)?;
-    reader.measured_loads(culprit_protocol::read_metrics::ReadLoads::passed(passed));
-    Ok(())
+    admit_values(reader, Database, latest.age_seconds(), values)
 }
 
 pub(super) fn without_sample(scope: MeasurementScope, age: Option<u32>) -> ReadError {
@@ -34,11 +32,11 @@ pub(super) fn without_sample(scope: MeasurementScope, age: Option<u32>) -> ReadE
 
 /// The loads that have room.
 fn admit_values(
-    uses: ReadUse,
+    reader: &mut impl SqlServerSession,
     sampled: MeasurementScope,
     age: Option<i64>,
     value: impl Fn(Metric) -> (MeasurementScope, Option<f64>),
-) -> ReadResult<Vec<MeasuredLoad>> {
+) -> ReadResult<()> {
     let age = age.and_then(|age| u32::try_from(age).ok());
     let Some(age) = age.filter(|age| *age <= MAX_SAMPLE_AGE_SECONDS) else {
         return Err(without_sample(sampled, age));
@@ -59,7 +57,7 @@ fn admit_values(
             limit: Limit::At(limit),
         }
     });
-    load_check::admit(uses, &readings, age).map_err(|reading| reading.refusal().into())
+    load_check::check(reader.declared_use(), &readings, age).report_to(reader)
 }
 
 /// The pool route checks the pool, never substitutes an idle anchor's database pressure.
@@ -75,11 +73,9 @@ pub async fn admit_pool_resources(reader: &mut impl SqlServerSession) -> ReadRes
         .zip(sampled)
         .filter(|(observed, sampled)| observed >= sampled)
         .map(|(observed, sampled)| (observed - sampled).num_seconds());
-    let passed = admit_values(reader.declared_use(), Pool, age, |metric| {
+    admit_values(reader, Pool, age, |metric| {
         sample.metric_for_column(metric.native_column()).map_or((Pool, None), |metric| (metric.scope, metric.value))
-    })?;
-    reader.measured_loads(culprit_protocol::read_metrics::ReadLoads::passed(passed));
-    Ok(())
+    })
 }
 
 #[cfg(test)]

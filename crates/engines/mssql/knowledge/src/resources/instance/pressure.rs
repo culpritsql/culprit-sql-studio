@@ -3,7 +3,6 @@
 use crate::resources::load_check::{self, Limit, Reading};
 use crate::row::{NativeRow as Rec, Val};
 use culprit_model::{
-    Error,
     LimitedResource::{self, Cpu, DataReads, LogWrites, MemoryGrants, ServerMemory, Workers},
     MeasuredLoad,
     MeasurementScope::Server,
@@ -126,13 +125,12 @@ impl InstancePressurePoint {
     pub fn is_complete(&self) -> bool {
         self.observation().is_ok_and(|point| point.has_complete_population())
     }
-    /// The loads that have room, if a read that uses this may go on. The point comes straight from the server, so its
-    /// sample is always new.
-    pub fn admit(&self, uses: ReadUse) -> Result<Vec<MeasuredLoad>, Error> {
+    /// The point comes directly from the server at the time of this check.
+    pub(crate) fn check(&self, uses: ReadUse) -> load_check::Decision {
         if !self.is_complete() {
-            return Err(PressureReading::without_sample(Server, Some(0)).refusal());
+            return load_check::Decision::missing(PressureReading::without_sample(Server, Some(0)));
         }
-        load_check::admit(uses, &self.readings(), 0).map_err(PressureReading::refusal)
+        load_check::check(uses, &self.readings(), 0)
     }
     /// A pending I/O can be for the data as well as for the log, and so can a wait for one. So both are taken for full.
     fn readings(&self) -> Vec<Reading> {

@@ -1,7 +1,8 @@
 //! One rule for every check of the load before an optional read. A limit stops only the reads that add to what it
 //! measures, and a number that nobody knows stops them all.
+use crate::session::{ReadResult, SqlServerSession};
 use culprit_model::{MeasuredLoad, error::PressureReading};
-use culprit_protocol::recipes::ReadUse;
+use culprit_protocol::{read_metrics::ReadLoads, recipes::ReadUse};
 
 /// What the server says about one load, and from which value on that is too much.
 pub(crate) struct Reading {
@@ -43,26 +44,48 @@ impl Reading {
     }
 }
 
-/// The loads that have room, if a read that uses this may go on. One that is at its limit isn't among them, also if
-/// this read passes it, because the others still wait for it.
-pub(crate) fn admit(
-    uses: ReadUse,
-    readings: &[Reading],
-    sample_age_seconds: u32,
-) -> Result<Vec<MeasuredLoad>, PressureReading> {
-    let is_unknown = |reading: &&Reading| reading.value.is_none();
-    let stops = |reading: &&Reading| reading.is_at_its_limit() && uses.adds_to(reading.load.resource);
-    if let Some(reading) = readings.iter().find(is_unknown).or_else(|| readings.iter().find(stops)) {
-        return Err(reading.pressure(sample_age_seconds));
+/// Keep the reason this read stopped separate from all the shortages the check observed.
+pub(crate) struct Decision {
+    measured: ReadLoads,
+    refused_by: Option<PressureReading>,
+}
+
+impl Decision {
+    pub(crate) fn missing(sample: PressureReading) -> Self {
+        Self { measured: ReadLoads::default(), refused_by: Some(sample) }
     }
-    let mut room = Vec::new();
-    for reading in readings {
-        let is_full = readings.iter().any(|other| other.load == reading.load && other.is_at_its_limit());
-        if !is_full && !room.contains(&reading.load) {
-            room.push(reading.load);
+
+    /// The source can report additional shortages even when it refuses this read. Only a
+    /// successful check may say that any load had room.
+    pub(crate) fn report_to(self, reader: &mut impl SqlServerSession) -> ReadResult<()> {
+        reader.measured_loads(self.measured);
+        match self.refused_by {
+            Some(pressure) => Err(pressure.refusal().into()),
+            None => Ok(()),
         }
     }
-    Ok(room)
+}
+
+pub(crate) fn check(uses: ReadUse, readings: &[Reading], sample_age_seconds: u32) -> Decision {
+    let unknown = readings.iter().find(|reading| reading.value.is_none());
+    let mut measured = ReadLoads::default();
+    for reading in readings.iter().filter(|reading| reading.value.is_some() && reading.is_at_its_limit()) {
+        if !measured.high.iter().any(|high| high.load() == Some(reading.load)) {
+            measured.high.push(reading.pressure(sample_age_seconds));
+        }
+    }
+    let refused_by = unknown.map(|missing| missing.pressure(sample_age_seconds)).or_else(|| {
+        measured.high.iter().find(|high| high.resource.is_some_and(|resource| uses.adds_to(resource))).cloned()
+    });
+    if refused_by.is_none() {
+        for reading in readings {
+            let full = measured.high.iter().any(|high| high.load() == Some(reading.load));
+            if !full && !measured.passed.contains(&reading.load) {
+                measured.passed.push(reading.load);
+            }
+        }
+    }
+    Decision { measured, refused_by }
 }
 
 #[cfg(test)]

@@ -5,13 +5,17 @@ use crate::session::scripted::FakeRead;
 use culprit_model::LimitedResource::{self, Cpu, DataReads, LogWrites, MemoryGrants, ServerMemory, Workers};
 use culprit_protocol::recipes::ReadUse;
 
+fn admit(point: &InstancePressurePoint, uses: ReadUse) -> culprit_model::Result<()> {
+    point.check(uses).report_to(&mut FakeRead::new(vec![])).map_err(ReadError::into_error)
+}
+
 #[tokio::test]
 async fn healthy_native_instance_point_uses_one_read_without_azure_percentages_or_retry() {
     let mut reader = FakeRead::new(vec![Ok(vec![instance_pressure_row()])]);
     let point = read_instance_pressure(&mut reader).await.unwrap();
     assert_eq!(point.observed_at, "2026-11-18T12:00:00.000000000Z");
     assert!(point.is_complete());
-    assert!(point.admit(ReadUse::EVERYTHING).is_ok());
+    assert!(admit(&point, ReadUse::EVERYTHING).is_ok());
     assert_eq!(reader.calls.len(), 1);
     assert_eq!(reader.calls[0].limit, 1);
     assert!(reader.calls[0].parameters.is_empty());
@@ -112,6 +116,9 @@ async fn a_server_that_is_short_of_one_resource_answers_the_reads_that_add_nothi
         let full = |load: &&culprit_model::MeasuredLoad| resources.contains(&load.resource);
         assert_eq!(reader.measured_loads.passed.iter().find(full), None, "{changes:?}");
         assert_eq!(reader.measured_loads.passed.len(), if answered { 6 - resources.len() } else { 0 });
+        let high: Vec<_> = reader.measured_loads.high.iter().filter_map(|reading| reading.resource).collect();
+        assert_eq!(high, resources, "{changes:?}");
+        assert!(reader.measured_loads.is_valid());
         for resource in [Workers, DataReads, LogWrites, MemoryGrants] {
             let mut reader = FakeRead::new(vec![Ok(vec![row.clone()])]).declaring(uses(resource));
             let expected = answered && !resources.contains(&resource);
@@ -144,7 +151,7 @@ async fn documented_wait_and_os_pending_counts_keep_their_independent_thresholds
     let point = read_instance_pressure(&mut reader).await.unwrap();
     assert_eq!(point.pending_io.os_pending, Some(0));
     assert_eq!(point.pending_io.completion_pending, Some(32));
-    assert!(point.admit(ReadUse::EVERYTHING).is_ok());
+    assert!(admit(&point, ReadUse::EVERYTHING).is_ok());
 }
 
 #[tokio::test]
@@ -192,7 +199,7 @@ async fn bounded_overflow_and_missing_native_populations_cannot_be_admitted() {
         let point = read_instance_pressure(&mut reader).await.unwrap();
         assert!(!point.is_complete());
         assert_eq!(
-            CollectionStop::from_error(&point.admit(ReadUse::EVERYTHING).unwrap_err()),
+            CollectionStop::from_error(&admit(&point, ReadUse::EVERYTHING).unwrap_err()),
             CollectionStop::PressureUnavailable
         );
         assert_eq!(reader.calls.len(), 1);
@@ -225,7 +232,7 @@ async fn native_null_flags_and_partial_summaries_remain_unknown_with_accessible_
         let point = read_instance_pressure(&mut reader).await.unwrap();
         assert_eq!(point.memory.physical_used_kib, Some(32768));
         assert_eq!(
-            CollectionStop::from_error(&point.admit(ReadUse::EVERYTHING).unwrap_err()),
+            CollectionStop::from_error(&admit(&point, ReadUse::EVERYTHING).unwrap_err()),
             CollectionStop::PressureUnavailable
         );
     }
@@ -250,7 +257,7 @@ async fn optional_native_memory_detail_keeps_exact_large_zero_and_null_without_r
     assert_eq!(point.memory.virtual_available_kib, None);
     assert_eq!(point.memory.system_total_kib, None);
     assert_eq!(point.memory.system_available_kib, Some(0));
-    assert!(point.admit(ReadUse::EVERYTHING).is_ok());
+    assert!(admit(&point, ReadUse::EVERYTHING).is_ok());
     let row = replace(
         &instance_pressure_row(),
         &[
@@ -369,7 +376,7 @@ async fn a_quiet_matching_prefix_never_hides_an_oversized_full_native_population
         assert_eq!(point.io_waits.longest_wait_ms, None);
         assert!(!point.is_complete());
         assert_eq!(
-            CollectionStop::from_error(&point.admit(ReadUse::EVERYTHING).unwrap_err()),
+            CollectionStop::from_error(&admit(&point, ReadUse::EVERYTHING).unwrap_err()),
             CollectionStop::PressureUnavailable
         );
         assert_eq!(reader.calls.len(), 1);
@@ -395,7 +402,7 @@ async fn complete_unrelated_native_populations_keep_independent_matching_counts(
     assert_eq!(point.io_waits.population_rows, 256);
     assert_eq!(point.io_waits.observed_rows, 0);
     assert!(point.is_complete());
-    assert!(point.admit(ReadUse::EVERYTHING).is_ok());
+    assert!(admit(&point, ReadUse::EVERYTHING).is_ok());
 }
 
 #[tokio::test]
@@ -407,7 +414,7 @@ async fn unknown_metadata_in_an_unmatched_native_task_prefix_is_still_unavailabl
         let point = read_instance_pressure(&mut reader).await.unwrap();
         assert_eq!(point.io_waits.observed_rows, 0);
         assert_eq!(
-            CollectionStop::from_error(&point.admit(ReadUse::EVERYTHING).unwrap_err()),
+            CollectionStop::from_error(&admit(&point, ReadUse::EVERYTHING).unwrap_err()),
             CollectionStop::PressureUnavailable
         );
     }
@@ -474,7 +481,7 @@ async fn a_blocked_server_has_a_known_load_and_more_waits_for_io_than_fit_make_i
     ] {
         let mut reader = FakeRead::new(vec![Ok(vec![replace(&instance_pressure_row(), &changes)])]);
         let point = read_instance_pressure(&mut reader).await.unwrap();
-        let answer = |uses| point.admit(uses).map(drop).map_err(|error| CollectionStop::from_error(&error));
+        let answer = |uses| admit(&point, uses).map_err(|error| CollectionStop::from_error(&error));
         assert_eq!((answer(ReadUse::EVERYTHING), answer(nothing)), (everything, frugal), "{changes:?}");
     }
 }

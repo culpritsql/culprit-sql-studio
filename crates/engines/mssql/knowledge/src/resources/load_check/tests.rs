@@ -8,6 +8,15 @@ const NOTHING: ReadUse =
 const EXPLAINS_CPU: ReadUse = ReadUse { may_run_at_high_cpu: true, ..NOTHING };
 const EVERY: [LimitedResource; 6] = [Cpu, ServerMemory, Workers, DataReads, LogWrites, MemoryGrants];
 
+fn admit(uses: ReadUse, readings: &[Reading], age: u32) -> Result<Vec<MeasuredLoad>, PressureReading> {
+    let checked = check(uses, readings, age);
+    assert!(checked.measured.is_valid());
+    match checked.refused_by {
+        Some(pressure) => Err(pressure),
+        None => Ok(checked.measured.passed),
+    }
+}
+
 fn load(resource: LimitedResource) -> MeasuredLoad {
     MeasuredLoad { scope: Database, resource }
 }
@@ -73,4 +82,15 @@ fn a_load_with_two_numbers_has_room_only_if_both_are_low() {
     assert_eq!(two(1.0, 1.0), [load(Workers), of_server]);
     assert_eq!(two(90.0, 1.0), [of_server]);
     assert_eq!(two(1.0, 90.0), [of_server]);
+}
+
+#[test]
+fn an_unknown_measurement_wins_the_refusal_but_never_fabricates_another_shortage() {
+    let mut readings = all_idle_but(Workers, None);
+    readings.extend([reading(load(DataReads), Some(84.0)), reading(load(DataReads), Some(82.0))]);
+    let checked = check(NOTHING, &readings, 4);
+    assert!(!checked.refused_by.unwrap().is_known());
+    assert!(checked.measured.passed.is_empty());
+    assert_eq!(checked.measured.high.len(), 1);
+    assert_eq!(checked.measured.high[0].load(), Some(load(DataReads)));
 }

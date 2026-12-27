@@ -4,6 +4,7 @@ use crate::{
     session::scripted::FakeRead,
 };
 use culprit_model::{LimitedResource, MeasurementScope::Server};
+use culprit_protocol::recipes::ReadUse;
 
 /// An idle database whose server is as busy as `server`, sampled 12 seconds ago.
 fn idle_database(server: Val) -> NativeRow {
@@ -175,4 +176,26 @@ async fn a_read_that_passes_one_full_load_still_waits_for_the_next_one() {
     let load = [("avg_log_write_percent", Val::Float(100.0)), ("max_worker_percent", Val::Float(50.0))];
     let (ended, passed) = checked(writes_no_log, &load).await;
     assert_eq!((reading(ended).resource, passed), (Some(Workers), vec![]));
+}
+
+#[tokio::test]
+async fn one_pressure_read_records_multiple_shortages_even_for_an_exempt_client() {
+    let busy = replace(
+        &idle_database(Val::Float(5.0)),
+        &[("avg_data_io_percent", Val::Float(99.0)), ("avg_log_write_percent", Val::Float(88.0))],
+    );
+    for uses in [ReadUse::EVERYTHING, NOTHING] {
+        let mut reader = FakeRead::new(vec![Ok(vec![busy.clone()])]).declaring(uses);
+        let admitted = admit_resources(&mut reader).await.is_ok();
+        assert_eq!(admitted, !uses.data_reads);
+        assert!(reader.measured_loads.is_valid());
+        let high = reader.measured_loads.high;
+        assert_eq!(high.len(), 2);
+        assert_eq!(high[0].load(), Some(MeasuredLoad { scope: Database, resource: DataReads }));
+        assert_eq!(high[1].load(), Some(MeasuredLoad { scope: Database, resource: LogWrites }));
+        assert_eq!((high[0].value, high[1].value), (Some(99.0), Some(88.0)));
+        assert_eq!(high[0].sample_age_seconds, Some(12));
+        assert_eq!(reader.measured_loads.passed.is_empty(), !admitted);
+        assert_eq!(reader.calls.len(), 1);
+    }
 }
