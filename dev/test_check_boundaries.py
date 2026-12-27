@@ -620,11 +620,19 @@ class DependencyBoundaryTests(unittest.TestCase):
             {"browser-catalog"},
         )
         rules = BOUNDARIES.default_rules()
-        for front_door in ("culprit-app", "culprit-mcp"):
-            self.assertNotIn("async-process", rules[front_door])
-            self.assertLessEqual({"duct", "xshell", "cmd_lib"}, rules[front_door])
-        for non_keychain in ("culprit-core", "culprit-archive-web", "culprit-warehouse", "culprit-collector"):
-            self.assertLessEqual(BOUNDARIES.PROCESS_HELPER_CRATES, rules[non_keychain])
+        for package, forbidden in rules.items():
+            self.assertLessEqual(BOUNDARIES.PROCESS_HELPER_CRATES, forbidden, package)
+
+    def test_only_workspace_front_doors_may_inherit_native_credential_stores(self):
+        stores = {"keyring", "keyring-core", "apple-native-keyring-store", "windows-native-keyring-store",
+                  "zbus-secret-service-keyring-store"}
+        for package, forbidden in BOUNDARIES.default_rules().items():
+            if package in {"culprit-app", "culprit-mcp"}:
+                self.assertFalse(stores & forbidden, package)
+            else:
+                self.assertLessEqual(stores, forbidden, package)
+        self.assertLessEqual(stores, BOUNDARIES.KNOWLEDGE_IO)
+        self.assertLessEqual(stores, BOUNDARIES.final_forbidden_dependencies("culprit-protocol", []))
 
     def test_neutral_owner_forbids_source_destination_and_credential_discovery_dependencies(self):
         forbidden = BOUNDARIES.default_rules()["culprit-evidence"]

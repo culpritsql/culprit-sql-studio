@@ -120,7 +120,7 @@ flate2 = "1.1.11"
 futures-util = "0.3.34"
 httparse = "1.10.1"
 icu_locale_core = { version = "2.4.0", features = ["alloc"] }
-keyring = "4.2.0"
+keyring-core = "1.1.0"
 ring = "0.17.14"
 mysql_async = { version = "0.37.1", default-features = false, features = ["minimal-rust", "default-rustls"] }
 roxmltree = "0.21.1"

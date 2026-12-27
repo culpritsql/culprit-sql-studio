@@ -118,8 +118,10 @@ PORTABLE_OWNERS = {
 DATABASE_DRIVERS = {"tiberius", "tokio-postgres", "postgres-protocol", "postgres-types", "mysql_async",
                     "mysql_common", "sqlx", "sqlx-core", "sqlx-mysql", "sqlx-postgres", "sqlx-sqlite",
                     "rusqlite", "libsqlite3-sys"}
-NATIVE_IO = {"tokio", "tokio-util", "reqwest", "hyper", "object_store", "azure_core", "aws-config",
-             "aws-sdk-s3", "ssh2", "openssh", "libssh2-sys"}
+KEYCHAIN = {"keyring", "keyring-core", "apple-native-keyring-store", "windows-native-keyring-store",
+            "zbus-secret-service-keyring-store"}
+NATIVE_IO = KEYCHAIN | {"tokio", "tokio-util", "reqwest", "hyper", "object_store", "azure_core", "aws-config",
+                        "aws-sdk-s3", "ssh2", "openssh", "libssh2-sys"}
 PROCESS_HELPER_CRATES = {"duct", "xshell", "async-process", "cmd_lib"}
 DRIVER_STREAM = "culprit-driver-stream"
 PORTABLE_FORBIDDEN = ({DRIVER_STREAM} | FLEET | SOURCES | PGWIRE_SHARED | AUTHENTICATION | CLOUD | NOTIFICATIONS | LOCAL_DATABASE_FILES |
@@ -260,7 +262,7 @@ def verify_read_features(package, features=None, *, target=None, graph=None):
 
 def default_rules():
     lower_than_synthesis = {"culprit-workspace", "culprit-warehouse", "culprit-synthesis"}
-    archive_host_forbidden = COLLECTION | {"culprit-read", DRIVER_STREAM, "culprit-workspace", "culprit-querylog", "keyring", "dirs", "toml"}
+    archive_host_forbidden = COLLECTION | {"culprit-read", DRIVER_STREAM, "culprit-workspace", "culprit-querylog", "dirs", "toml"}
     rules = {
         "culprit-mcp": FLEET | NOTIFICATIONS | {"culprit-warehouse"},
         "culprit-app": COLLECTION | NOTIFICATIONS,
@@ -271,7 +273,7 @@ def default_rules():
         "culprit-synthesis": (
             SYNTHESIS_FORBIDDEN_CHECKS | FLEET | SOURCES | PGWIRE_SHARED | AUTHENTICATION | CLOUD | NOTIFICATIONS | LOCAL_DATABASE_FILES |
             DATABASE_DRIVERS | {"reqwest", "hyper", "object_store", "azure_core", "aws-config", "aws-sdk-s3",
-                                "ssh2", "openssh", "libssh2-sys", "keyring", "culprit-process", "process-wrap", "ureq",
+                                "ssh2", "openssh", "libssh2-sys", "culprit-process", "process-wrap", "ureq",
                                 "culprit-auth", "culprit-warehouse", "culprit-workspace"}
         ),
     }
@@ -318,14 +320,11 @@ def default_rules():
     for package in NOTIFICATIONS:
         sibling_sinks = NOTIFICATIONS - {"culprit-notify", package}
         rules[package] = notify_forbidden | sibling_sinks
-    # On Linux, keyring's Secret Service D-Bus backend (zbus) pulls async-process into workspace front doors;
-    # verify_process_spawn_boundary still forbids direct/workspace declarations of async-process everywhere.
-    keychain_front_doors = {"culprit-app", "culprit-mcp"}
-    for package in list(rules):
-        forbidden_helpers = (
-            PROCESS_HELPER_CRATES - {"async-process"} if package in keychain_front_doors else PROCESS_HELPER_CRATES
-        )
-        rules[package] = rules[package] | forbidden_helpers
+    # Only Workspace owns native credential stores. Its front doors inherit them through Workspace.
+    for package, forbidden in rules.items():
+        rules[package] = forbidden | PROCESS_HELPER_CRATES
+        if package not in {"culprit-app", "culprit-mcp"}:
+            rules[package] |= KEYCHAIN
     return rules
 
 
@@ -374,7 +373,7 @@ def verify_foundation_dependencies(*, include_knowledge=True):
             continue
         forbidden = KNOWLEDGE_IO if package in {"culprit-mssql", MODEL_PACKAGE, "culprit-protocol"} else set()
         if package == "culprit-protocol":
-            forbidden |= {"keyring", "process-wrap", "ring"}
+            forbidden = forbidden | {"ring"}
         edges = "normal,build,dev" if package in LOWER_TRANSPORT else "normal,build"
         verify(package, ALL_FEATURES, forbidden, target="all", allowed_workspace=allowed, edges=edges)
     verify("culprit-check-kit", ALL_FEATURES, PORTABLE_FORBIDDEN, target="all", edges="normal,build,dev")
@@ -505,13 +504,13 @@ PROCESS_FORBIDDEN_PACKAGES = {
 
 
 def final_forbidden_dependencies(package, knowledge_rules):
-    forbidden = {"culprit-core"}
+    forbidden = KEYCHAIN | {"culprit-core"}
     if package not in {"culprit-read", DRIVER_STREAM}:
         forbidden.add("culprit-read")
     if package != DRIVER_STREAM:
         forbidden.add(DRIVER_STREAM)
     if package == "culprit-protocol":
-        forbidden |= KNOWLEDGE_IO | {"keyring", "process-wrap", "ring"}
+        forbidden |= KNOWLEDGE_IO | {"ring"}
     if package in ENGINE_NEUTRAL_GRAPHS:
         forbidden |= SOURCES | PORTABLE_ENGINE_PACKAGES | {ROSTER_PACKAGE, KNOWLEDGE_ROSTER}
         forbidden.update(owner for _, owner, _, _ in knowledge_rules)
@@ -2270,7 +2269,7 @@ def verify_lower_transport_manifests(root=ROOT):
     """Check all declared local edges, including optional, target and dev dependencies."""
     for package in sorted(LOWER_TRANSPORT):
         allowed = FOUNDATION_LAYERS[package] | FOUNDATION_LAYERS[MODEL_PACKAGE]
-        prohibited = (KNOWLEDGE_IO | {"keyring", "process-wrap", "ring"}) if package == "culprit-protocol" else set()
+        prohibited = (KNOWLEDGE_IO | {"ring"}) if package == "culprit-protocol" else set()
         manifest = root / "crates" / package / "Cargo.toml"
         for site, _, _, name, _, _ in resolved_dependency_entries(root, manifest):
             if name in prohibited or (name.startswith("culprit-") and name not in allowed):

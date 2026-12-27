@@ -12,9 +12,6 @@ all-features = true
 yanked = "deny"
 unsound = "all"
 ignore = [
-    { id = "RUSTSEC-2026-0370", reason = "zvariant (unmaintained): keyring's Linux Secret Service backend, through zbus" },
-    { id = "RUSTSEC-2026-0371", reason = "zbus_names (unmaintained): keyring's Linux Secret Service backend, through zbus" },
-    { id = "RUSTSEC-2026-0372", reason = "zvariant_derive (unmaintained): keyring's Linux Secret Service backend, through zbus" },
     { id = "RUSTSEC-2026-0543", reason = "chrono (unmaintained, no patched version): retain the pinned native timestamp semantics pending a separately validated move to a maintained date library; maintenance-only exception" },
 ]
 
