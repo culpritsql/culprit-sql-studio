@@ -3,12 +3,13 @@ use super::{ReadError, ReadResult};
 use crate::value::Rec;
 use culprit_driver_stream::{RetentionControl, RowOutput};
 use culprit_protocol::{CollectionStop, ReadBudget};
+use std::collections::VecDeque;
 use tokio::sync::mpsc;
 pub(crate) type ReadBatch = culprit_read::ReadBatch<Rec>;
 
 /// A batch may return several results. Each has its own row limit, and all share the same response budget.
 pub(super) struct AnswerLimits {
-    rows: std::vec::IntoIter<usize>,
+    rows: VecDeque<usize>,
     remaining: usize,
     page: ReadBudget,
 }
@@ -20,11 +21,11 @@ impl AnswerLimits {
 
     pub fn of_batch(rows: &[usize], bytes: u32) -> Self {
         let total = rows.iter().copied().fold(0usize, usize::saturating_add);
-        Self { rows: rows.to_vec().into_iter(), remaining: 0, page: ReadBudget::new(total, bytes as usize) }
+        Self { rows: rows.iter().copied().collect(), remaining: 0, page: ReadBudget::new(total, bytes as usize) }
     }
 
     pub fn begin_result(&mut self) -> ReadResult<()> {
-        self.remaining = self.rows.next().ok_or(ReadError::Stopped(CollectionStop::InvalidPage))?;
+        self.remaining = self.rows.pop_front().ok_or(ReadError::Stopped(CollectionStop::InvalidPage))?;
         Ok(())
     }
 
