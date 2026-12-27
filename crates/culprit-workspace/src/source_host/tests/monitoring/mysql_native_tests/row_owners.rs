@@ -130,8 +130,8 @@ async fn normal_builtin_mysql_row_owner_is_a_prepared_transaction_that_inserted_
     .await;
 }
 
-/// The poll sees that a session waits. Whom it waits for stands in a list of locks that only the question reads, and by
-/// then the wait is over. So the case shows the statement that waited, and nobody is called responsible.
+/// The poll already saw who held the row. When the question runs too late to collect SQL, the original
+/// session evidence must survive without turning either statement into the cause.
 #[tokio::test]
 #[ignore = "requires explicit nonce-owned MySQL8.4 or MariaDB11.8 supervisor and private safety receipt directory"]
 async fn normal_builtin_mysql_row_owner_gave_the_row_back_before_the_question() {
@@ -141,11 +141,12 @@ async fn normal_builtin_mysql_row_owner_gave_the_row_back_before_the_question() 
             let pages = told(fixture, true).await;
             let ((answer, case), printed) = (only_incident(&pages), printed(&pages));
             assert_eq!(role(answer), Some(AnsweredStatementKind::Suffered), "{answer:#?}");
-            assert!(sql(answer).unwrap().starts_with("UPDATE "), "{answer:#?}");
-            assert!(case.with(Role::HeadBlocker).is_empty(), "nobody saw who had the row:\n{printed}");
-            for session in fixture.waiter_ids().into_iter().chain([fixture.holder_id]) {
-                assert!(!printed.contains(&format!("Session {session} kept")), "{printed}");
-            }
+            assert_eq!(answer.status, DerivedAttributionStatus::ActorOnly);
+            assert_eq!(case.only(Role::HeadBlocker).session_id(), Some(fixture.holder_id.to_string()));
+            assert!(case.blames_no_statement(), "{printed}");
+            assert!(sql(answer).is_none() && printed.contains("SQL was not collected."), "{printed}");
+            let holder = format!("Session {} kept 1 request waiting.", fixture.holder_id);
+            assert!(answer.headline.as_ref().is_some_and(|headline| headline.starts_with(&holder)), "{printed}");
         })
     })
     .await;
