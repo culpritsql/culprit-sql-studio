@@ -106,6 +106,7 @@ pub enum QueryMeasure {
     /// The log a statement writes, its share of all of it, the rows it was for, and the period they were counted over.
     LogBytes,
     Rows,
+    /// Which columns have a histogram, and a plan that says on which conditions the server had to guess.
     Histograms,
     TemporaryWork,
     ParallelWorkers,
@@ -332,6 +333,9 @@ pub trait ScanEvidenceSource {
     fn unindexed_foreign_keys_are_sized(&self) -> bool;
     fn has_settings(&self) -> bool;
     fn has_histograms(&self) -> bool;
+    /// Whether the captured plan of the statement at `position` says on which conditions the server had to guess, see
+    /// [`crate::guessed_filters`].
+    fn guesses_are_known(&self, position: usize) -> bool;
     /// Whether the database's waits were read, each with its time.
     fn has_waits(&self) -> bool;
     fn indexes(&self) -> Vec<&IndexStat>;
@@ -884,7 +888,7 @@ fn assessed_query_ids<S: ScanEvidenceSource + ?Sized>(
                         })
                 }
                 QueryMeasure::Rows => q.rows_per_execution().is_some(),
-                QueryMeasure::Histograms => s.has_histograms(),
+                QueryMeasure::Histograms => s.has_histograms() && s.guesses_are_known(*position),
                 QueryMeasure::ParallelWorkers => costs.is_some_and(|costs| {
                     costs.parallel_workers.as_ref().and_then(|workers| workers.counts()).is_some()
                 }),
@@ -1418,6 +1422,14 @@ impl ScanEvidenceSource for SnapshotBase {
 
     fn has_histograms(&self) -> bool {
         self.fields().histograms.is_some()
+    }
+
+    fn guesses_are_known(&self, position: usize) -> bool {
+        let fields = self.fields();
+        let tables = fields.tables.iter().map(|table| (table.schema.as_str(), table.name.as_str(), table.rows));
+        self.queries().get(position).and_then(|query| query.plan.as_ref()).is_some_and(|plan| {
+            crate::guessed_filters::guesses_are_known(plan, &fields.server.engine, &fields.server.database, tables)
+        })
     }
 
     fn has_waits(&self) -> bool {

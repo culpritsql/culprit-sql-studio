@@ -10,6 +10,7 @@ use culprit_check_kit::{
     Applicability, CheckDecl, Contributed, Decision, Diagnosis, Evidence, ImpactEvidence, MetricEvidence, MetricValue,
     Scan, ScoreBasis, Verdict, Wording, Words,
     evidence::requirements::{QueryMeasure, Requirement},
+    guessed_filters::{SMALL_TABLE_ROWS, table_of_step},
     predicate_columns::predicate_columns,
     statement_handle::mentions_word,
     workload_finding::{query_impact, severity_for_statement_share},
@@ -24,13 +25,10 @@ use culprit_model::{
     workload::QueryStat,
 };
 
-fn observed_position(base: &SnapshotBase, target: &culprit_model::PlanRelationName) -> Option<usize> {
-    let schema = if target.schema.is_none() && target.catalog.is_none() {
-        None
-    } else {
-        Some(culprit_check_kit::index_findings::relation_target_in(&base.fields().server.database, target)?.0)
-    };
-    base.table_match(schema, target.relation.as_str())?.position()
+fn observed_position(base: &SnapshotBase, named: &culprit_model::PlanRelationName) -> Option<usize> {
+    let fields = base.fields();
+    let tables = fields.tables.iter().map(|table| (table.schema.as_str(), table.name.as_str()));
+    table_of_step(tables, &fields.server.database, named)
 }
 
 /// Admit this owner's plans before taking the most expensive statements.
@@ -342,7 +340,7 @@ pub fn decide_missing_histograms<'s>(
     let mut by_table = BTreeMap::<(String, String), (Vec<String>, f64, Vec<&HistogramQuery>)>::new();
     for query in queries {
         for step in &query.steps {
-            if step.rows.unwrap_or(0.0) < 1_000.0 {
+            if step.rows.is_none_or(|rows| rows < SMALL_TABLE_ROWS) {
                 continue;
             }
             if step.one_table_scan

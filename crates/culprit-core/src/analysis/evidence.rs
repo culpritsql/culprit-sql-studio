@@ -4,6 +4,7 @@
 use crate::SnapshotDraft as Snapshot;
 use crate::engines::evidence::evidence_of;
 use culprit_check_kit::evidence::requirements::{ScanEvidenceSource, TableMeasureFacts, table_is_measured};
+use culprit_check_kit::guessed_filters::guesses_are_known;
 use culprit_model::{LocalizedText, check_evidence::CheckEvidence, engine_access::EngineAccess};
 
 use culprit_check_kit::evidence::requirements::{Beside, Observation, Requirement, TableMeasure};
@@ -98,6 +99,14 @@ impl ScanEvidenceSource for Snapshot {
 
     fn has_histograms(&self) -> bool {
         self.histograms.is_some()
+    }
+
+    fn guesses_are_known(&self, position: usize) -> bool {
+        let tables = self.tables.iter().map(|table| (table.schema.as_str(), table.name.as_str(), table.rows));
+        self.queries()
+            .get(position)
+            .and_then(|query| query.plan.as_ref())
+            .is_some_and(|plan| guesses_are_known(plan.portable(), &self.server.engine, &self.server.database, tables))
     }
 
     fn has_waits(&self) -> bool {

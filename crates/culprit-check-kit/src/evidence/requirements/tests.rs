@@ -1294,6 +1294,9 @@ impl ScanEvidenceSource for ScopedSource {
     fn has_histograms(&self) -> bool {
         self.0.has_histograms()
     }
+    fn guesses_are_known(&self, position: usize) -> bool {
+        self.0.guesses_are_known(position)
+    }
     fn has_waits(&self) -> bool {
         self.0.has_waits()
     }
