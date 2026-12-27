@@ -33,6 +33,29 @@ fn operation(text: &str) -> String {
     text.lines().next().unwrap_or_default().split_whitespace().take(4).collect::<Vec<_>>().join(" ")
 }
 
+/// Kusto may reject a generated function with plain text before it produces a JSON envelope.
+/// Only these synthetic definitions have safe diagnostics. Ingestion errors can echo the input.
+fn rejection_detail(command: &str, body: &[u8]) -> String {
+    const MAX_DETAIL_BYTES: usize = 1024;
+    let size = body.len();
+    if command.starts_with(".create-or-alter function ") || command.starts_with(".create function ") {
+        let detail = String::from_utf8_lossy(&body[..size.min(MAX_DETAIL_BYTES)]);
+        format!("{size} bytes, {detail:?}")
+    } else {
+        format!("{size} bytes")
+    }
+}
+
+#[test]
+fn only_generated_function_rejections_show_a_bounded_diagnostic() {
+    let rejection = format!("Unknown column\n{}tail", "x".repeat(4096));
+    let detail = rejection_detail(".create-or-alter function FriendlySmoke()", rejection.as_bytes());
+    assert!(detail.contains("Unknown column") && !detail.contains("tail") && !detail.contains('\n'));
+    for command in [".ingest inline into table T", ".show functions"] {
+        assert_eq!(rejection_detail(command, rejection.as_bytes()), format!("{} bytes", rejection.len()));
+    }
+}
+
 struct Emulator {
     port: u16,
 }
@@ -60,18 +83,19 @@ impl Emulator {
             .limit(16 * 1024 * 1024)
             .read_to_vec()
             .map_err(|_| DeliveryProblem::Transport.error())?;
+        let rejected = || {
+            eprintln!("Owned emulator {} HTTP {status}: {}", operation(text), rejection_detail(text, &bytes));
+            DeliveryProblem::Transport.error()
+        };
+        if !status.is_success() {
+            return Err(rejected());
+        }
         let reply: Value = serde_json::from_slice(&bytes).map_err(|error| {
             eprintln!("Owned emulator {} HTTP {status}, {} bytes, invalid JSON: {error}", operation(text), bytes.len());
             DeliveryProblem::Integrity.error()
         })?;
-        if !status.is_success() || reply.get("error").is_some() || reply.get("Exceptions").is_some() {
-            const DIAGNOSTIC_CHARS: usize = 4096;
-            eprintln!(
-                "Owned emulator {} HTTP {status}: {}",
-                operation(text),
-                String::from_utf8_lossy(&bytes).chars().take(DIAGNOSTIC_CHARS).collect::<String>()
-            );
-            return Err(DeliveryProblem::Transport.error());
+        if reply.get("error").is_some() || reply.get("Exceptions").is_some() {
+            return Err(rejected());
         }
         Ok(reply)
     }
