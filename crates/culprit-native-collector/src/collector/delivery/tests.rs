@@ -345,7 +345,8 @@ async fn a_staged_payload_lost_before_commit_cannot_advance_the_recovery_checkpo
     }
     std::fs::remove_file(directory.join(&manifest.batches[0].object)).unwrap();
     let refused = commit_staged(&store, &owner, None, manifest, &staged).await.err().unwrap();
-    assert_eq!(refused.diagnostic().and_then(|it| it.locator_in_test()), Some("delivery.object_store.payload.exists"));
+    assert_eq!(refused.diagnostic().and_then(|it| it.locator_in_test()), Some("evidence.recovery_object.missing"));
+    assert_eq!(problem(refused), DeliveryProblem::Integrity);
     assert!(store.checkpoint_head().await.unwrap().is_none());
     assert!(store.checkpoint("db/resource-history").await.unwrap().is_none());
 }

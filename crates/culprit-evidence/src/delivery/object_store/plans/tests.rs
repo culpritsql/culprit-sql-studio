@@ -117,10 +117,14 @@ impl Objects {
         BodyLocation { pack, start: 0, length: body.len() as u32 }
     }
 
-    async fn read(mut self, pages: Vec<String>, bytes: u64) -> Result<(Vec<u8>, Vec<String>)> {
+    fn index(mut self, pages: Vec<String>, bytes: u64) -> (Arc<Self>, PayloadObject) {
         let batch = PayloadObject { object: "index".into(), sha256: digest(b"row"), bytes };
         self.contents.insert(batch.object.clone(), serde_json::to_vec(&PlanBatch { pages }).unwrap());
-        let objects = Arc::new(self);
+        (Arc::new(self), batch)
+    }
+
+    async fn read(self, pages: Vec<String>, bytes: u64) -> Result<(Vec<u8>, Vec<String>)> {
+        let (objects, batch) = self.index(pages, bytes);
         let mut stream = open(objects.clone(), "db", &batch).await?;
         let mut output = Vec::new();
         stream.read_to_end(&mut output).await.map_err(|error| {
@@ -161,9 +165,16 @@ async fn verifies_pages_order_length_digest_and_newlines_before_reporting_eof() 
 
 #[tokio::test]
 async fn a_missing_invalid_or_excessive_reference_fails_closed() {
-    for pages in [vec![], vec!["../other".into()], vec![digest(b"absent")], vec![digest(b"page"); MAX_PAGES + 1]] {
-        assert!(Objects::default().read(pages, 2).await.is_err());
+    // A one-GiB range with at most 100,000 rows must fit even when every other page is underfilled.
+    const WORST_CASE_PAGES: usize = 1_122;
+    let (objects, batch) = Objects::default().index(vec![digest(b"page"); WORST_CASE_PAGES], 2);
+    assert!(open(objects, "db", &batch).await.is_ok());
+    for pages in [vec![], vec!["../other".into()], vec![digest(b"page"); WORST_CASE_PAGES + 1]] {
+        let (objects, batch) = Objects::default().index(pages, 2);
+        assert!(open(objects.clone(), "db", &batch).await.is_err());
+        assert_eq!(*objects.reads.lock().unwrap(), ["index"]);
     }
+    assert!(Objects::default().read(vec![digest(b"absent")], 2).await.is_err());
     for count in [0, 2_049] {
         let mut objects = Objects::default();
         let rows: Vec<_> = (0..count).map(|_| line(None)).collect();
@@ -196,4 +207,16 @@ async fn recent_packs_are_shared_across_pages_and_evicted_by_bytes_and_count() {
         let packs = reads.iter().filter(|key| key.starts_with("plan-bodies/")).count();
         assert_eq!(packs, count - 1);
     }
+}
+
+#[tokio::test]
+async fn a_page_larger_than_one_escaped_record_with_references_is_refused_before_download() {
+    // At most twice one eight-MiB record and 256 bytes per row for the references.
+    let object = ObjectRead {
+        etag: "etag".into(),
+        bytes: 16 * 1024 * 1024 + 2048 * 256 + 1,
+        body: Box::pin(tokio::io::empty()),
+    };
+    let refused = super::super::read_bytes(object, MAX_PAGE_BYTES).await.unwrap_err();
+    assert_eq!(refused.diagnostic().and_then(|it| it.locator_in_test()), Some("evidence.recovery_object.size"));
 }

@@ -83,6 +83,7 @@ fn expand(compressed: &[u8]) -> Result<Vec<u8>> {
     let mut block = vec![0; crate::delivery::object::RECOVERY_CHUNK_BYTES];
     loop {
         let start = decoder.total_in() as usize;
+        let before = (start, output.len());
         let status = decoder
             .decompress(&compressed[start..], &mut block, FlushDecompress::None)
             .map_err(|_| locate_error!(integrity(), "evidence.plan_body.expand"))?;
@@ -99,7 +100,7 @@ fn expand(compressed: &[u8]) -> Result<Vec<u8>> {
             }
             return Ok(output);
         }
-        if consumed == start && written == 0 {
+        if (consumed, size) == before {
             return Err(locate_error!(integrity(), "evidence.plan_body.incomplete"));
         }
     }
