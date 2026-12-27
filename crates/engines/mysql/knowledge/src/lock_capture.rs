@@ -73,6 +73,13 @@ fn transactions(lists: InnodbLists) -> String {
     format!("({} LIMIT 100000)", lists.select(columns, lists::TRANSACTIONS, None))
 }
 
+/// Whether the transaction `b`, in front of the wait `w` in InnoDB's own lists, is in front with the request that it waits for
+/// itself. Whoever has the row can be waiting too, but for another one. So its state alone doesn't say it.
+///
+/// A transaction that shares the row and waits to change it has one name for both. It counts as one that waits: whoever
+/// keeps it from its change has the row as well.
+pub(super) const ONLY_REQUESTS_IT: &str = "COALESCE(b.trx_requested_lock_id=w.blocking_lock_id,0)";
+
 /// Every session with its number and with what the process list says that it does.
 pub(crate) const SESSIONS: &str = "(SELECT THREAD_ID,PROCESSLIST_ID,PROCESSLIST_COMMAND,PROCESSLIST_STATE FROM performance_schema.threads WHERE PROCESSLIST_ID>0 LIMIT 100000)";
 
@@ -444,7 +451,8 @@ impl RowLockList {
   JOIN {transactions} r ON r.trx_requested_lock_id = w.requested_lock_id
   LEFT JOIN {transactions} b ON b.trx_id = w.blocking_trx_id AND w.blocking_trx_id <> 0
   LEFT JOIN ({locks} LIMIT 100000) l ON l.lock_id = w.requested_lock_id",
-                    waits = lists.select("requested_lock_id, blocking_trx_id", lists::LOCK_WAITS, None),
+                    waits =
+                        lists.select("requested_lock_id, blocking_trx_id, blocking_lock_id", lists::LOCK_WAITS, None),
                     locks = lists.select("lock_id, lock_mode, lock_type, lock_table, lock_index", lists::LOCKS, None),
                 ),
             ),
@@ -543,7 +551,7 @@ pub struct SelectedLockEdge {
     pub owner_waits: bool,
     /// Whether it does so in `GET_LOCK()`. A server says who has the lock with a certain name.
     pub owner_in_get_lock: bool,
-    /// Whether it waits for a row, for this one or for another. Then somebody else is at the head.
+    /// Whether it's only in front with its own request for the row, so that somebody else has it.
     pub owner_waits_for_a_row: bool,
     pub blocker: Blocker,
     pub waiter_thread: u64,

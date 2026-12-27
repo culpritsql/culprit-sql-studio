@@ -120,7 +120,7 @@ impl Roster {
     pub fn gap(&self) -> Option<ListGap> {
         self.gap
     }
-    /// Whether the edges have somebody who doesn't wait for a row too.
+    /// Whether one of the edges has somebody with the lock, and not only somebody whose request comes first.
     pub fn names_a_holder(&self) -> bool {
         self.edges.iter().any(|edge| !edge.owner_waits_for_a_row)
     }

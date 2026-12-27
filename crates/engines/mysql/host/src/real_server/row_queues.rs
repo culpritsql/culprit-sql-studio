@@ -34,7 +34,10 @@ impl Queue {
     }
 
     async fn add(&mut self, fixture: &OwnedServer, statement: String) {
-        let mut waiter = fixture.control().await;
+        self.wait(fixture.control().await, statement);
+    }
+
+    fn wait(&mut self, mut waiter: Conn, statement: String) {
         self.waiters.push(waiter.id());
         self.waiting.spawn(async move {
             waiter.query_drop("USE culprit_smoke").await.unwrap();
@@ -247,6 +250,52 @@ async fn readers_behind_a_waiting_writer_belong_to_the_incident_of_whoever_has_t
     }
     assert!(asked > 0, "an incident asks who is in the way");
     live_shows_who_has_the_row(&fixture, std::slice::from_ref(&line), "readers behind a writer").await;
+    line.end().await;
+    control.query_drop("DROP TABLE culprit_queues").await.unwrap();
+    control.disconnect().await.unwrap();
+}
+
+/// Whoever has the row can wait too, for another one. InnoDB says of both that they wait, of this one and of everybody who
+/// stands in line for the row. Here somebody in line has changed something before, so its transaction is the older one.
+#[tokio::test]
+#[ignore = "requires the owned MySQL or MariaDB fixture"]
+async fn whoever_has_a_row_and_waits_for_another_one_is_named_and_not_somebody_in_line() {
+    let fixture = OwnedServer::open();
+    let mut control = fixture.control().await;
+    make_the_table(&mut control).await;
+    let mut line = Queue::behind_row(&fixture, 1, 0).await;
+    let (mut in_line, mut has_the_row) = (fixture.control().await, fixture.control().await);
+    for (session, row) in [(&mut in_line, 3), (&mut has_the_row, 2)] {
+        for sql in ["USE culprit_smoke", "START TRANSACTION"] {
+            session.query_drop(sql).await.unwrap();
+        }
+        session.query_drop(format!("UPDATE culprit_queues SET n=n+1 WHERE id={row}")).await.unwrap();
+    }
+    let session = |id: u32| BTreeSet::from([id.to_string()]);
+    let (head, blocker) = (session(line.holder.id()), session(has_the_row.id()));
+    let change = |row| format!("UPDATE culprit_queues SET n=n+1 WHERE id={row}");
+    line.wait(has_the_row, change(1));
+    tokio::time::sleep(Duration::from_millis(500)).await;
+    line.wait(in_line, change(2));
+    tokio::time::sleep(Duration::from_millis(500)).await;
+    for _ in 0..3 {
+        line.add(&fixture, change(2)).await;
+    }
+    let mut captures = OwnedCaptures::new().unwrap();
+    let mut checkpoint: Option<DiagnosticCheckpoint> = None;
+    for sample in 1..=2 {
+        tokio::time::sleep(Duration::from_millis(1_200)).await;
+        let polled = fixture.capture_request(&mut captures, "a-chain", poll()).await;
+        assert_eq!(waits_for(&polled, &line.waiters[0].to_string()), head, "poll {sample}");
+        for waiter in &line.waiters[1..] {
+            assert_eq!(waits_for(&polled, &waiter.to_string()), blocker, "poll {sample}");
+        }
+        let update = incidents(&polled, checkpoint.as_ref());
+        assert_eq!(update.checkpoint.episodes.len(), 1, "poll {sample}");
+        assert_eq!(blamed(&update.checkpoint), head, "poll {sample}");
+        checkpoint = Some(update.checkpoint);
+    }
+    live_shows_who_has_the_row(&fixture, std::slice::from_ref(&line), "a chain").await;
     line.end().await;
     control.query_drop("DROP TABLE culprit_queues").await.unwrap();
     control.disconnect().await.unwrap();

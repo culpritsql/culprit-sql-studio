@@ -1,6 +1,6 @@
 //! For whom everybody waits who waits for a row, with one row in the answer for each of them. All pairs of a long queue are
 //! too many to read.
-use super::{Blocker, RowLockList, invalid, row_holder::WHOSE, transactions};
+use super::{Blocker, ONLY_REQUESTS_IT, RowLockList, invalid, row_holder::WHOSE, transactions};
 use crate::{
     innodb_transactions::{
         LOCK_WAIT,
@@ -141,7 +141,7 @@ SELECT p.waiter, o.session AS blocking, p.trx AS blocking_transaction_id, o.stat
 fn everybody(flavor: Flavor) -> String {
     let lists = InnodbLists::Dear(flavor);
     let transactions = transactions(lists);
-    let waits = lists.select("requested_lock_id, blocking_trx_id", lists::LOCK_WAITS, None);
+    let waits = lists.select("requested_lock_id, blocking_trx_id, blocking_lock_id", lists::LOCK_WAITS, None);
     let columns = "lock_id, lock_type, lock_table, lock_index, lock_space, lock_page, lock_rec";
     let locks = lists.select(columns, lists::LOCKS, None);
     format!(
@@ -150,12 +150,12 @@ fn everybody(flavor: Flavor) -> String {
   CONCAT_WS(':',l.lock_space,l.lock_page,l.lock_rec) AS place, l.lock_type AS resource,
   REPLACE(l.lock_table,'`','') AS object, l.lock_index AS index_name
  FROM (SELECT r.trx_mysql_thread_id AS waiter, w.requested_lock_id AS lock_id,
-    COALESCE(b.trx_state='{LOCK_WAIT}',0) AS waits_too, MIN(b.trx_id) AS trx
+    {ONLY_REQUESTS_IT} AS waits_too, MIN(b.trx_id) AS trx
    FROM ({waits} LIMIT 100000) w
    JOIN {transactions} r ON r.trx_requested_lock_id=w.requested_lock_id
    LEFT JOIN {transactions} b ON b.trx_id=w.blocking_trx_id AND w.blocking_trx_id<>0
-   GROUP BY r.trx_mysql_thread_id, w.requested_lock_id, COALESCE(b.trx_state='{LOCK_WAIT}',0),
-     IF(b.trx_state='{LOCK_WAIT}',0,b.trx_id) LIMIT {MAX_ROWS}) f
+   GROUP BY r.trx_mysql_thread_id, w.requested_lock_id, {ONLY_REQUESTS_IT},
+     IF({ONLY_REQUESTS_IT},0,b.trx_id) LIMIT {MAX_ROWS}) f
  LEFT JOIN {transactions} b ON b.trx_id=f.trx
  LEFT JOIN ({locks} LIMIT 100000) l ON l.lock_id=f.lock_id
  LEFT JOIN performance_schema.threads bt ON bt.PROCESSLIST_ID=b.trx_mysql_thread_id"
@@ -225,6 +225,19 @@ mod tests {
             };
             let missing: Vec<_> = COLUMNS.into_iter().filter(|column| !is_named(column)).collect();
             assert!(missing.is_empty(), "{list:?}: {missing:?} in {selected}");
+        }
+    }
+
+    /// Tried on MySQL 5.7 and MariaDB 10.6 and 11.8. The state of a transaction doesn't say for which row it waits, so whoever
+    /// had the row and waited for another one was left out, or somebody in line was named instead.
+    #[test]
+    fn whoever_has_the_row_is_told_from_those_in_line_by_the_request_and_not_by_the_state() {
+        let queues = RowLockList::InnoDb.queues_sql(Flavor::Mariadb, 0);
+        let one = RowLockList::InnoDb.selected_sql(Flavor::Mariadb, 3);
+        for sql in [queues, one] {
+            assert!(sql.contains(&format!("{ONLY_REQUESTS_IT} AS waits_too")), "{sql}");
+            assert!(sql.contains("SELECT requested_lock_id, blocking_trx_id, blocking_lock_id FROM"), "{sql}");
+            assert!(!sql.contains("b.trx_state="), "{sql}");
         }
     }
 

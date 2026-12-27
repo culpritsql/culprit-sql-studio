@@ -3,7 +3,7 @@
 //! InnoDB's list of the transactions says which session works in each of them. But it's a copy, so it can be old, and the
 //! server cuts it at 16 MiB. With 1,000 sessions in the queue for one row, MySQL 8.0 left out the transaction that all of
 //! them waited for. The list of the locks is always new and whole. So MySQL 8 is asked there first.
-use super::{NUMBERS, RowLockList, transactions};
+use super::{NUMBERS, ONLY_REQUESTS_IT, RowLockList, transactions};
 use crate::{
     innodb_transactions::{
         gaps,
@@ -22,13 +22,15 @@ impl RowLockList {
         match self {
             Self::PerformanceSchema => by_the_locks(&gaps, lookahead),
             Self::InnoDb => {
-                let columns = ", r.trx_id AS requesting_transaction_id, wt.THREAD_ID AS requesting_native_thread,
+                let columns = format!(
+                    ", r.trx_id AS requesting_transaction_id, wt.THREAD_ID AS requesting_native_thread,
        bt.THREAD_ID AS blocking_native_thread, bt.PROCESSLIST_STATE AS blocker_state, NULL AS blocking_transaction_ms,
-       b.trx_state='LOCK WAIT' AS waits_too";
+       {ONLY_REQUESTS_IT} AS waits_too"
+                );
                 let threads = "
   JOIN performance_schema.threads wt ON wt.PROCESSLIST_ID = r.trx_mysql_thread_id
   LEFT JOIN performance_schema.threads bt ON bt.PROCESSLIST_ID = b.trx_mysql_thread_id";
-                let list = self.select(flavor, NUMBERS, columns, threads);
+                let list = self.select(flavor, NUMBERS, &columns, threads);
                 format!(
                     "SELECT f.*, gaps.* FROM (SELECT {gaps}) gaps
   LEFT JOIN ({list} WHERE r.trx_mysql_thread_id=? ORDER BY waits_too LIMIT {lookahead}) f ON TRUE ORDER BY f.waits_too"
