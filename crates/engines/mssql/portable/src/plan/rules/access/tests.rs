@@ -1,16 +1,10 @@
 //! A plan can count accesses without establishing selectivity or complete input size.
 
 use super::*;
-use crate::plan::rules::tests::{plan, step};
+use crate::plan::rules::test_support::{plan, scan, step};
 use culprit_model::plan::facts::PlanAccessRows;
 
 mod completion;
-
-fn scan(estimated: f64, actual: f64, expected_output: f64, actual_output: f64) -> PlanNode {
-    let mut node = step(1, "Table Scan", NodeKind::Scan, expected_output, actual_output, 1.0);
-    node.facts.access_rows = PlanAccessRows::new(Some(estimated), Some(actual));
-    node
-}
 
 fn measure(node: PlanNode) -> Option<AccessMeasurement> {
     let plan = plan(PlanKind::Actual, node);

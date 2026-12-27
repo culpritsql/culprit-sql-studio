@@ -21,6 +21,8 @@ mod statistics;
 mod table_input_loops;
 mod table_inputs;
 #[cfg(test)]
+mod test_support;
+#[cfg(test)]
 mod tests;
 
 pub use conversions::{ConversionEffect, ConversionEvidence, conversion_evidence};

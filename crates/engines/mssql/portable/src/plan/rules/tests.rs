@@ -1,52 +1,8 @@
 //! What the rules read from a step before any of them judges it.
 
+use super::test_support::{plan, step};
 use super::*;
 use culprit_model::{PortablePlanRule, plan::RelationalInputKind};
-
-pub(super) fn plan(kind: PlanKind, root: PlanNode) -> PortablePlan {
-    PortablePlan {
-        engine: crate::ID,
-        statement: None,
-        kind,
-        total_cost: 1.0,
-        root,
-        warnings: Vec::new(),
-        index_hints: Vec::new(),
-        props: Default::default(),
-        facts: Default::default(),
-        raw: None,
-        insights: None,
-        view: None,
-    }
-}
-
-pub(super) fn step(id: u32, op: &str, kind: NodeKind, estimated: f64, actual: f64, runs: f64) -> PlanNode {
-    PlanNode {
-        names: Default::default(),
-        facts: Default::default(),
-        id,
-        op: op.into(),
-        kind,
-        detail: None,
-        object: None,
-        index: None,
-        seek_predicate: None,
-        predicate: None,
-        est_rows: estimated,
-        est_executions: runs.max(1.0),
-        act_rows: Some(actual),
-        act_executions: Some(runs),
-        rows_read: None,
-        table_rows: None,
-        subtree_cost: 1.0,
-        self_cost: 1.0,
-        act_time_ms: None,
-        warnings: Vec::new(),
-        props: Default::default(),
-        children: Vec::new(),
-        runtime: None,
-    }
-}
 
 #[test]
 fn a_stored_table_with_a_dot_in_its_name_is_not_taken_for_a_variable() {

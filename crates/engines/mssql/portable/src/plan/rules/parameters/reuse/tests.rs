@@ -37,7 +37,9 @@ fn the_scan_must_be_a_unique_complete_read_of_the_same_binding_and_population() 
     refuse(|scan| scan.facts.serial_execution_count = None);
     refuse(|scan| scan.act_rows = Some(9_999.0));
     refuse(|scan| scan.runtime.as_mut().unwrap().logical_reads = Some(2.5));
-    refuse(|scan| scan.children.push(crate::plan::rules::tests::step(8, "Compute", NodeKind::Compute, 1.0, 1.0, 1.0)));
+    refuse(|scan| {
+        scan.children.push(crate::plan::rules::test_support::step(8, "Compute", NodeKind::Compute, 1.0, 1.0, 1.0))
+    });
     let mut other = original.clone();
     other.kind = PlanKind::Estimated;
     assert!(lookup_read_comparison(&lookup, &other).is_none());
