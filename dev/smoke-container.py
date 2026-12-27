@@ -20,6 +20,15 @@ ANALYTICAL_TABLES = frozenset({
 })
 
 
+def verify_allocator(diagnostics):
+    lines = diagnostics.splitlines()
+    for line in lines:
+        if "<jemalloc>:" in line or "ERROR: ld.so:" in line:
+            raise ValueError(f"Collector allocator startup failed: {line}")
+    if not any("calling init:" in line and line.rstrip().endswith("/libjemalloc.so.2") for line in lines):
+        raise ValueError("The collector must initialize jemalloc")
+
+
 def verify_schema(assets):
     routes = assets.get("routes")
     if not isinstance(routes, list) or not all(isinstance(route, dict) for route in routes):
@@ -109,11 +118,14 @@ def run(binary, licenses, keep_image):
             for index, command in enumerate(commands):
                 name = f"culprit-image-{owner}-{index}"
                 containers.append(name)
+                # The loader can ignore a missing preload and still exit successfully.
+                trace_loader = command == ["--version"]
+                diagnostics = ["--env", "LD_DEBUG=libs"] if trace_loader else []
                 result = subprocess.run([
                     "docker", "run", "--rm", "--name", name, "--label", f"{OWNER_LABEL}={owner}",
                     "--platform", selected_platform, "--network", "none", "--read-only", "--cap-drop", "ALL",
                     "--security-opt", "no-new-privileges", "--pids-limit", "64", "--memory", "512m", "--cpus", "1",
-                    "--mount", f"type=bind,source={mounted},target=/fixture,readonly", image, *command,
+                    "--mount", f"type=bind,source={mounted},target=/fixture,readonly", *diagnostics, image, *command,
                 ], capture_output=True, text=True, check=False, timeout=60)
                 if result.returncode:
                     # Only synthetic offline entry points run here. Preserve loader/runtime diagnostics
@@ -121,6 +133,8 @@ def run(binary, licenses, keep_image):
                     print(result.stdout, end="")
                     print(result.stderr, end="")
                     result.check_returncode()
+                if trace_loader:
+                    verify_allocator(result.stderr)
                 if command[1:2] == ["schema"]:
                     verify_schema(json.loads(result.stdout))
                 if (mounted / "state").exists():

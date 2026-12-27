@@ -12,12 +12,14 @@ LABEL org.opencontainers.image.title="Culprit Collector" \
       org.opencontainers.image.revision="${OCI_REVISION}" \
       org.opencontainers.image.licenses="MIT"
 RUN apt-get update \
-    && apt-get install -y --no-install-recommends ca-certificates libgcc-s1 libstdc++6 \
+    && apt-get install -y --no-install-recommends ca-certificates libgcc-s1 libjemalloc2 libstdc++6 \
     && rm -rf /var/lib/apt/lists/* \
     && install -d -m 0700 -o 65532 -g 65532 /var/lib/culprit
 COPY --chmod=0555 culprit-${TARGETARCH} /usr/local/bin/culprit
 COPY --chmod=0444 LICENSE THIRD-PARTY-LICENSES.txt /usr/share/doc/culprit/
-ENV CULPRIT_KEYCHAIN=off
+ENV CULPRIT_KEYCHAIN=off \
+    LD_PRELOAD=libjemalloc.so.2 \
+    MALLOC_CONF=narenas:2,background_thread:true,dirty_decay_ms:2000,muzzy_decay_ms:1000
 WORKDIR /var/lib/culprit
 USER 65532:65532
 EXPOSE 9098
