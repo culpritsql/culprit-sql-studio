@@ -81,3 +81,50 @@ pub fn participant_with_authority<N: NativeSessionDetails, L>(
     }
     value
 }
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use culprit_model::{ActivityKey, ActivityScopeBasis, NativeActivityIdentity};
+    use culprit_protocol::ActivityBlockingStatus;
+    use std::convert::Infallible;
+
+    #[test]
+    fn a_statement_belongs_only_to_a_known_request_of_the_same_session_generation() {
+        let name = |id: &str| NativeActivityIdentity { id: id.into(), generation: "g1".into() };
+        let sql = DefinitionPayload::from_redacted_text("UPDATE orders SET state = ?".into());
+        let mut row = RequestPoint::<Infallible, Infallible> {
+            session_context: None,
+            blocking_status: ActivityBlockingStatus::Known,
+            waiting_on_lock: None,
+            key: ActivityKey { session: name("71"), request: Some(name("2")), transaction: None },
+            idle: false,
+            scope: ActivityScopeBasis::RequestDatabase,
+            state: "running".into(),
+            database: Some("shop".into()),
+            command: Some("UPDATE".into()),
+            last_request_age_ms: None,
+            open_transactions: None,
+            elapsed_ms: None,
+            transaction_age_ms: None,
+            session_counters: Default::default(),
+            request_counters: None,
+            wait: None,
+            query_hash: None,
+            statement_identity: None,
+            client: None,
+            statement: sql.clone(),
+            code: None,
+            previous: None,
+            statement_maintenance: None,
+        };
+        let shown = |row: &RequestPoint<Infallible, Infallible>, qualified, same_generation| {
+            participant_with_authority(row, "2026-10-11T12:00:00Z", qualified, same_generation, None)
+        };
+        assert_eq!(shown(&row, Some(&sql), true)["statement"]["preview"], "UPDATE orders SET state = ?");
+        assert!(shown(&row, None, true)["statement"].is_null());
+        assert!(shown(&row, Some(&sql), false)["statement"].is_null());
+        row.key.request = None;
+        assert!(shown(&row, Some(&sql), true)["statement"].is_null());
+    }
+}

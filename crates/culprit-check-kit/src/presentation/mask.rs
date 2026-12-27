@@ -112,3 +112,59 @@ pub fn mask_replication_field(field: &ReplicationField, policy: SqlDisclosure) -
     }
     masked
 }
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::test_support::ScanFixture;
+    use culprit_model::{SourceId, SourceState, message};
+
+    fn public_copy() -> SqlDisclosure {
+        SqlDisclosure::redacted(ScanFixture::healthy().admit().engine())
+    }
+
+    #[test]
+    fn only_a_bounded_measurement_survives_as_a_number() {
+        for text in ["0", " -1.02 ", "2,145", "1_000.1", "3 000", "1\u{a0}200", "4\u{202f}500"] {
+            assert!(is_exact_measurement(text), "{text:?}");
+        }
+        assert!(is_exact_measurement(&"1".repeat(39)));
+        assert!(!is_exact_measurement(&"1".repeat(40)));
+        assert!(is_exact_measurement(&format!("-1{}", " 1".repeat(31))));
+        assert!(!is_exact_measurement(&format!("1{}", " 1".repeat(32))));
+        for text in ["", "-", "+1", ".1", "1.", "1.2.3", ",1", "1_", "1,,2", "1,.", "1.2,3", "1x2", "９"] {
+            assert!(!is_exact_measurement(text), "{text:?}");
+        }
+    }
+
+    #[test]
+    fn source_failures_keep_a_safe_message_and_drop_unstructured_engine_text() {
+        let failed = |reason| SourceOutcome {
+            source: SourceId::parse("test-source").unwrap(),
+            state: SourceState::Unavailable,
+            reason: Some(reason),
+        };
+        let raw = failed(LocalizedText::engine("the database printed private SQL"));
+        let masked = mask_source_outcome(&raw, public_copy());
+        assert_eq!((masked.state, masked.reason), (SourceState::Unavailable, None));
+        let known = failed(message!("collection.invalid_source").into());
+        assert_eq!(mask_source_outcome(&known, public_copy()), known);
+    }
+
+    #[test]
+    fn replication_names_keep_their_context_while_error_text_is_withheld() {
+        let show = |key: &str, value: &str| {
+            let field = ReplicationField { key: key.into(), label: "status".into(), value: Some(value.into()) };
+            mask_replication_field(&field, public_copy()).value.unwrap()
+        };
+        for key in ["Db", "Replica_Host", "last_error_server"] {
+            assert_eq!(show(key, "east password=private"), "east password=…", "{key}");
+        }
+        assert_eq!(show("last_error", "private SQL"), "…");
+        assert_eq!(show("last_error", "1,024.75"), "1,024.75");
+        assert_eq!(show("last_error", "123_"), "…");
+        for key in ["last_error_at", "last_error_at_local", "status"] {
+            assert_eq!(show(key, "yesterday"), "yesterday", "{key}");
+        }
+    }
+}
