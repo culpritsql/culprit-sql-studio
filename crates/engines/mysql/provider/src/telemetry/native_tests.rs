@@ -474,6 +474,7 @@ async fn healthy_activity_skips_lock_detail_and_sql_and_process_epoch_survives_s
 #[tokio::test]
 #[ignore = "requires the owned MySQL/MariaDB fixture"]
 async fn a_session_that_builds_an_index_is_in_every_poll_once() {
+    use culprit_mysql_knowledge::reads::innodb_copy::WAITS_AT_MOST;
     use mysql_async::prelude::Queryable;
     use std::sync::{
         Arc,
@@ -509,6 +510,8 @@ async fn a_session_that_builds_an_index_is_in_every_poll_once() {
         builder.disconnect().await.unwrap();
     });
     while !building.is_finished() {
+        // Polling in a tight loop keeps the same InnoDB transaction list, even if a build has started since.
+        assert!(provider.connector.innodb_copy.until_renewed(WAITS_AT_MOST).await);
         let (frame, _) = activity(&provider).await;
         let listed: Vec<_> = frame.rows.iter().filter(|row| row.key.session.id == id).collect();
         assert!(listed.len() <= 1, "the same session {} times", listed.len());
