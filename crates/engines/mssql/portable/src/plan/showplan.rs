@@ -832,6 +832,18 @@ mod tests {
     use super::*;
 
     #[test]
+    fn only_a_literal_module_handle_remains_in_a_shared_plan() {
+        for name in ["StatementSqlHandle", "BatchSqlHandle"] {
+            for (handle, expected) in [("0x0300bc", "0x0300bc"), ("0300bc", "…"), ("0x0200ad", "…")] {
+                let xml =
+                    format!("<ShowPlanXML xmlns='{SHOWPLAN_NAMESPACE}'><StmtSimple {name}='{handle}'/></ShowPlanXML>");
+                let shared = try_redact_showplan(&xml, &crate::GRAMMAR).unwrap();
+                assert!(shared.contains(&format!("{name}='{expected}'")), "{shared}");
+            }
+        }
+    }
+
+    #[test]
     fn redaction_and_walk_keep_original_utf8_locations_after_the_declaration() {
         let body = format!(
             "<p:ShowPlanXML xmlns:p='{SHOWPLAN_NAMESPACE}' Version='1.0'>\r\n<!-- été -->\

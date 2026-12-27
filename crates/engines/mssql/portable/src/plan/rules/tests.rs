@@ -4,6 +4,8 @@ use super::test_support::{plan, step};
 use super::*;
 use culprit_model::{PortablePlanRule, plan::RelationalInputKind};
 
+mod access_concerns;
+
 #[test]
 fn a_stored_table_with_a_dot_in_its_name_is_not_taken_for_a_variable() {
     let read = |object: &str| {
