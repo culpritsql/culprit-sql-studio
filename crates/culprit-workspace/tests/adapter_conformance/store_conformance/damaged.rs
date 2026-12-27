@@ -271,6 +271,31 @@ pub async fn assert_one_good_copy_is_enough(archive: &impl Archive, families: &[
     assert!(answers.iter().all(|answer| answer == &answers[0]), "{answers:?}");
 }
 
+/// What another copy in a real archive makes of an answer, if the copy says something else.
+pub enum Contradicts {
+    /// The good row is enough.
+    ARow,
+    /// What the answer says of the capture and its rows is what was written, but the capture is damaged.
+    TheCompletion,
+}
+
+pub fn assert_a_copy_costs_only_itself(
+    range: &CommittedRange,
+    contradicts: Contradicts,
+    before: &EvidenceCapture,
+    after: &EvidenceCapture,
+) {
+    let mut expected = Answer::of(range, before);
+    match contradicts {
+        Contradicts::ARow => {
+            let returned = before.metrics().returned_rows + 1;
+            assert_eq!(after.metrics().returned_rows, returned, "the archive has the copy and it's another one");
+        }
+        Contradicts::TheCompletion => expected.about_all.insert(0, damaged_capture()),
+    }
+    assert_eq!(Answer::of(range, after), expected);
+}
+
 /// What a reader is told if it can't be sure of the whole capture.
 pub fn damaged_capture() -> EvidenceGap {
     EvidenceGap { stream: None, batch_id: None, row_ordinal: None, reason: EvidenceGapReason::Damaged }

@@ -2,7 +2,6 @@ use super::*;
 use culprit_evidence::analytical::evidence::*;
 use culprit_evidence::analytical::indexes::ProjectionIndexes;
 use culprit_model::{
-    error_detail::DeliveryProblem,
     native_counters::CounterUnit,
     plan::{DefinitionPayload, PayloadUnavailable, digest},
     runtime_measurement::MeasurementValue,
@@ -12,6 +11,7 @@ use culprit_protocol::TelemetryStream;
 use std::sync::atomic::Ordering;
 
 use super::super::evidence::suspect_pages::assertions as suspect_pages;
+use crate::adapter_conformance::store_conformance::damaged::{Contradicts, assert_a_copy_costs_only_itself};
 
 fn mssql_fixture_grammar() -> &'static culprit_model::dialect::grammar::GrammarProfile {
     let id = culprit_portable_roster::engine_ids::MSSQL;
@@ -164,8 +164,8 @@ async fn typed_evidence_reads_keep_nanoseconds_unknowns_scope_and_native_counter
         digest(b"another-native-query-parent"),
         scenario.range.manifest().range_id,
     ));
-    let error = reader.read_capture(&scenario.range, &families, budget, None).await.unwrap_err();
-    assert_eq!(error.detail, Some(culprit_model::error::ErrorDetail::Delivery(DeliveryProblem::Integrity)));
+    let copied = reader.read_capture(&scenario.range, &families, budget, None).await.unwrap();
+    assert_a_copy_costs_only_itself(&scenario.range, Contradicts::ARow, &result, &copied);
 
     let sql = DefinitionPayload::sql_with_grammar(
         "SELECT payload FROM dbo.orders WHERE customer_id=9264",
@@ -345,8 +345,8 @@ async fn suspect_pages_readback(server: &Server, catalog: &SchemaCatalog) {
                  AS Details) FROM {table} WHERE RangeId='{}' LIMIT 1",
                 publication.range_id,
             ));
-            let error = reader.read_capture(&scenario.range, FAMILY, budget(), None).await.unwrap_err();
-            assert_eq!(error.detail, Some(culprit_model::error::ErrorDetail::Delivery(DeliveryProblem::Integrity)));
+            let copied = reader.read_capture(&scenario.range, FAMILY, budget(), None).await.unwrap();
+            assert_a_copy_costs_only_itself(&scenario.range, Contradicts::ARow, &capture, &copied);
         }
         assert_eq!(scenario.recovery.object_reads.load(Ordering::SeqCst), opens);
     }
