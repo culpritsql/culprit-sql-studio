@@ -8,6 +8,7 @@ use crate::views::incident_history::issue_message;
 use culprit_model::{
     ActivityKey,
     coverage::StateSourceCoverage,
+    derived_diagnosis::DerivedParticipantRole as Role,
     i18n::{Message, MessageValue, ReportText},
     message,
     plan::{DefinitionPayload, PayloadUnavailable},
@@ -19,7 +20,9 @@ use culprit_protocol::{
         NativeSessionDetails, RequestCode, RequestPoint,
     },
     collector_fleet::DiagnosticAnalysisIssue,
-    derived_diagnosis::participants::{DerivedParticipants, DerivedStatement, DerivedTransaction},
+    derived_diagnosis::participants::{
+        DerivedParticipants, DerivedSighting, DerivedStatement, DerivedTransaction, DerivedWaitBlocker,
+    },
 };
 
 /// Everything that an incident about a chain doesn't know, with the reason.
@@ -43,7 +46,25 @@ pub fn about_gaps<Row>(
 
 /// What this poll of the case doesn't know about its sessions, with the reason.
 pub fn about_poll(taken: &DerivedParticipants, poll: &StateSourceCoverage) -> Vec<Message> {
-    poll.unread_blockers_message().into_iter().chain(about_transactions(taken, poll)).collect()
+    let blockers = lacks_a_blocker(taken).then(|| poll.unread_blockers_message()).flatten();
+    blockers.into_iter().chain(about_transactions(taken, poll)).collect()
+}
+
+/// Whether somebody in the case waits, or can wait, and nobody knows for whom. Then it matters what the poll didn't read
+/// about blockers. What it lacks can be about the sessions of another case.
+fn lacks_a_blocker(taken: &DerivedParticipants) -> bool {
+    let is_told = |waiter: &str| {
+        let mut edges = taken.edges.iter().filter(|edge| edge.waiter == waiter);
+        edges.any(|edge| matches!(edge.blocker, DerivedWaitBlocker::Participant { .. }))
+    };
+    let can_wait = |seen: &DerivedSighting| match seen.waited {
+        Some(waited) => waited,
+        None => seen.wait.is_some() || seen.waiters.is_some(),
+    };
+    taken
+        .entries
+        .iter()
+        .any(|one| one.is(Role::LastKnownBlocker) || one.sightings.iter().any(can_wait) && !is_told(one.id()))
 }
 
 /// `None` if the poll shows the transactions of its sessions, or if nobody in the case has one open.

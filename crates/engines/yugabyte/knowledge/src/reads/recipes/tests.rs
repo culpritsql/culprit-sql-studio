@@ -188,7 +188,7 @@ async fn run(route: Route, session: &mut Session, budget: CollectionBudget) -> R
                 let poll = activity::capture(session, HOST, PORT, &budget, Approval::default()).await?;
                 let (frame, answer) = poll.with_last_question(session, last.as_ref(), Some(&Forgetful)).await?;
                 let coverage = frame.snapshot.coverage;
-                assert_eq!((coverage.unread_blockers, coverage.unread_texts), (None, None));
+                assert_eq!((coverage.unread_blockers, coverage.unread_texts), (vec![], None));
                 let started = UtcInstant::parse("2020-01-01T05:00:00Z").unwrap();
                 assert_eq!(coverage.server_started_at, Some(started), "a restart since the last poll ends every wait");
                 last = Some(answer);

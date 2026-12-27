@@ -1222,13 +1222,17 @@ impl UnreadAnswer {
 
     /// `unknown` says what nobody knows without the answer.
     fn message(&self, unknown: crate::i18n::Message) -> crate::i18n::Message {
+        crate::i18n::Message::paragraph([unknown].into_iter().chain(self.reasons()).collect())
+    }
+
+    fn reasons(&self) -> impl Iterator<Item = crate::i18n::Message> {
         let rests = match self {
             Self::Rests { until, .. } => {
                 Some(crate::message!("collection.question_rests", until = crate::format::moment(until.as_str())))
             }
             Self::Stopped(_) | Self::Refused(_) => None,
         };
-        crate::i18n::Message::paragraph([unknown].into_iter().chain(rests).chain([self.reason()]).collect())
+        rests.into_iter().chain([self.reason()])
     }
 
     fn reason(&self) -> crate::i18n::Message {
@@ -1293,10 +1297,11 @@ pub struct StateSourceCoverage {
     #[serde(default, skip_serializing_if = "Option::is_none")]
     #[ts(optional)]
     pub unplaced: Option<UnplacedAnswer>,
-    /// Set when sessions wait for a lock and the read that asks for whom ended early. The other rows are complete.
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    #[ts(optional)]
-    pub unread_blockers: Option<UnreadAnswer>,
+    /// Why nobody knows for whom some of the sessions wait that wait for a lock: one reason for each question without an
+    /// answer. The other rows are complete.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    #[ts(as = "Option<Vec<UnreadAnswer>>", optional)]
+    pub unread_blockers: Vec<UnreadAnswer>,
     /// Set when the server doesn't show which transactions the sessions have open. The other rows are complete.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     #[ts(optional)]
@@ -1399,8 +1404,8 @@ impl StateSourceCoverage {
     }
 
     /// Every session is there, only whom those that wait for a lock wait for isn't.
-    pub fn with_unread_blockers(mut self, unread: Option<UnreadAnswer>) -> Self {
-        self.unread_blockers = unread;
+    pub fn with_unread_blockers(mut self, unread: impl IntoIterator<Item = UnreadAnswer>) -> Self {
+        self.unread_blockers = unread.into_iter().collect();
         self
     }
 
@@ -1411,8 +1416,10 @@ impl StateSourceCoverage {
     }
 
     pub fn unread_blockers_message(&self) -> Option<crate::i18n::Message> {
-        let unread = self.unread_blockers.as_ref()?;
-        Some(unread.message(crate::message!("collection.unread_blockers")))
+        let reasons = self.unread_blockers.iter().flat_map(UnreadAnswer::reasons);
+        let unknown = crate::message!("collection.unread_blockers");
+        (!self.unread_blockers.is_empty())
+            .then(|| crate::i18n::Message::paragraph(std::iter::once(unknown).chain(reasons).collect()))
     }
 
     /// Every session is there, only some of those who had the memory for queries aren't among them.
@@ -1616,7 +1623,7 @@ impl StateSourceCoverage {
             unread_log: None,
             unread_lock_waits: None,
             unplaced: None,
-            unread_blockers: None,
+            unread_blockers: Vec::new(),
             unread_transactions: None,
             query_memory: None,
             unread_texts: None,
@@ -1688,9 +1695,10 @@ impl StateSourceCoverage {
                 .as_ref()
                 .is_none_or(|locks| self.records > 0 && locks.possible_locks > locks.limit)
             && self.unplaced.as_ref().is_none_or(|answer| self.state == SourceState::Partial && answer.is_valid())
-            && [&self.unread_blockers, &self.unread_transactions, &self.unread_texts]
+            && [&self.unread_transactions, &self.unread_texts]
                 .into_iter()
                 .flatten()
+                .chain(&self.unread_blockers)
                 .all(|unread| self.records > 0 && unread.is_valid())
             && self.query_memory.as_ref().is_none_or(|gap| self.records > 0 && gap.is_valid())
             && (!self.unknown_rest || self.state == SourceState::Partial)
@@ -2121,7 +2129,7 @@ mod tests {
         assert_eq!(outcome.reason_text().unwrap(), format!("{words} {}", CollectionStop::TimedOut.message().render()));
         let right = crate::error::DeclaredRight::everywhere("SEE LOCKS");
         let refused = UnreadAnswer::because_of(&SourceRefusal::missing_right(&[right]).into_error());
-        let named = poll.clone().with_unread_blockers(Some(refused)).missing_rows_message().unwrap().render();
+        let named = poll.clone().with_unread_blockers(Some(refused.clone())).missing_rows_message().unwrap().render();
         assert!(named.starts_with(words) && named.contains("the right SEE LOCKS"), "{named}");
         let nobody = StateSourceCoverage::collected("sessions".into(), 0);
         assert!(!nobody.with_unread_blockers(Some(late.clone())).is_valid(), "nobody was there to wait");
@@ -2135,7 +2143,16 @@ mod tests {
             resting.unread_blockers_message().unwrap().render(),
             format!("{words} {asked_again} {}", CollectionStop::TimedOut.message().render())
         );
-        assert!(!poll.clone().with_unread_blockers(Some(rests(rests(late)))).is_valid(), "a rest has one reason");
+        assert!(
+            !poll.clone().with_unread_blockers(Some(rests(rests(late.clone())))).is_valid(),
+            "a rest has one reason"
+        );
+        let both = poll.clone().with_unread_blockers([late, refused]);
+        let said = both.unread_blockers_message().unwrap().render();
+        assert!(
+            both.is_valid() && said.starts_with(&format!("{words} {}", CollectionStop::TimedOut.message().render()))
+        );
+        assert!(said.contains("the right SEE LOCKS") && said.matches(words).count() == 1, "{said}");
         assert!(serde_json::to_value(poll).unwrap().get("unread_blockers").is_none());
     }
 

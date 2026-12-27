@@ -132,7 +132,8 @@ impl Polled {
             }
             resting.filter(|_| is_worth_asking)
         };
-        self.frame.snapshot.coverage.unread_blockers = unread.filter(|_| !self.frame.rows.is_empty());
+        self.frame.snapshot.coverage.unread_blockers =
+            unread.filter(|_| !self.frame.rows.is_empty()).into_iter().collect();
         Ok((self.frame, last))
     }
 

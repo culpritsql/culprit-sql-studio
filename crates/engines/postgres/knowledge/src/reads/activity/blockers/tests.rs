@@ -443,7 +443,7 @@ fn a_question_without_a_usable_answer_leaves_the_poll_as_it_was_and_says_so() {
         assert_eq!(frame.rows, before.rows, "{reason:?}");
         assert_eq!(frame.snapshot.observed_until, before.snapshot.observed_until);
         assert!(frame.snapshot.coverage.fully_observed(), "every session is there");
-        assert_eq!(frame.snapshot.coverage.unread_blockers, Some(UnreadAnswer::Stopped(reason)));
+        assert_eq!(frame.snapshot.coverage.unread_blockers, [UnreadAnswer::Stopped(reason)]);
         let said = frame.snapshot.coverage.missing_rows_message().unwrap().render();
         assert!(
             said.starts_with("If a session waits for a lock, it isn't known for whom")
@@ -453,7 +453,7 @@ fn a_question_without_a_usable_answer_leaves_the_poll_as_it_was_and_says_so() {
     }
     // An empty answer is no failure: the wait ended before the server was asked.
     let (frame, asked) = ask(poll(rows(), 2), Ok(vec![row(&[("observed_at", Some(ASKED)), ("owner_pid", None)])]));
-    assert_eq!((asked.len(), frame.snapshot.coverage.unread_blockers), (1, None));
+    assert_eq!((asked.len(), frame.snapshot.coverage.unread_blockers), (1, vec![]));
     assert_eq!(frame.rows, rows());
 }
 
@@ -492,6 +492,6 @@ fn a_poll_asks_for_the_sql_of_a_statement_only_if_no_wait_needs_the_question() {
         let asked = (*seen.0.lock().unwrap() == 1, !server.asked.is_empty());
         assert_eq!(asked, (asks_for_sql, asks_for_blockers), "{version}, {sessions} sessions");
         let coverage = frame.snapshot.coverage;
-        assert_eq!((coverage.unread_blockers, coverage.unread_texts), (None, None));
+        assert_eq!((coverage.unread_blockers, coverage.unread_texts), (vec![], None));
     }
 }

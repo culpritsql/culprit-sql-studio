@@ -427,7 +427,7 @@ async fn native_poll_keeps_the_waiting_sessions_of_a_crowded_server_and_says_how
     assert_eq!(poll.frame.rows.len(), 13, "the poll has no place for the holder");
     let poll = poll.with_last_question(&mut reader, None).await;
     assert_eq!(reader.close().await, SourceShutdown::Quiescent);
-    assert_eq!(poll.snapshot.coverage.unread_blockers, None);
+    assert_eq!(poll.snapshot.coverage.unread_blockers, []);
     // One session waits for the holder's transaction. The others stand behind it, for the row.
     let owners = |row: &culprit_postgres_knowledge::family::activity_point::BackendPoint| {
         let owners = row.wait.iter().flat_map(|wait| &wait.owners);

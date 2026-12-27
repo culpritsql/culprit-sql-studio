@@ -313,7 +313,7 @@ fn report_for(
             unread_log: None,
             unread_lock_waits: None,
             unplaced: None,
-            unread_blockers: None,
+            unread_blockers: Vec::new(),
             unread_transactions: None,
             query_memory: None,
             unread_texts: None,

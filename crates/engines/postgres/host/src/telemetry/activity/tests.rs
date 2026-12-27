@@ -265,7 +265,7 @@ async fn a_drained_row_witness_retains_the_prefix_with_partial_native_coverage()
     assert_eq!(reader.calls.len(), 6);
     let last = &reader.calls[5].0;
     assert!(last.contains("pg_blocking_pids") && !last.contains("pg_locks"), "{last}");
-    assert_eq!(native.coverage.unread_blockers, None, "the wait had ended when the server was asked");
+    assert_eq!(native.coverage.unread_blockers, [], "the wait had ended when the server was asked");
 }
 
 /// Its sixth answer is the last one, and can cost the connection.
@@ -330,7 +330,7 @@ async fn a_poll_is_kept_whole_if_asking_for_the_blockers_takes_too_long() {
     let poll = description.observation.activity().unwrap();
     assert_eq!((poll.observations, poll.native_rows), (2, 2));
     assert!(poll.coverage.fully_observed());
-    assert_eq!(poll.coverage.unread_blockers, Some(UnreadAnswer::Stopped(CollectionStop::TimedOut)));
+    assert_eq!(poll.coverage.unread_blockers, [UnreadAnswer::Stopped(CollectionStop::TimedOut)]);
     let CollectionRead::Page { records, next_cursor: None, .. } =
         source.read_page(TelemetryStream::ActivityObservations, None).await.unwrap()
     else {

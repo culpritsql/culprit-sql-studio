@@ -86,7 +86,7 @@ impl Polled {
                 }
                 // Nobody of them waits any more.
                 Ok(None) => (),
-                Err(error) => self.frame.snapshot.coverage.unread_blockers = Some(UnreadAnswer::because_of(&error)),
+                Err(error) => self.frame.snapshot.coverage.unread_blockers = vec![UnreadAnswer::because_of(&error)],
             }
         } else if let Some(seen) = seen.filter(|_| statement_texts::sessions_name_statements(self.version)) {
             statement_texts::learn(reader, seen, PROFILE.grammar(), &mut self.frame).await;

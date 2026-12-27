@@ -13,18 +13,28 @@ use culprit_model::{
     wait_resources::{ObservedWaitResource, WaitResourceKind},
 };
 use culprit_protocol::{
-    CollectionStop,
+    ActivityWaitOwner, CollectionStop, UnknownWaitOwner,
     activity::{ActivityBlockingFocusResult, ChainAnswer, ChainAnswers, ChainMember, LockedObject, NameLookup},
 };
-use std::collections::BTreeMap;
+use std::{collections::BTreeMap, convert::Infallible};
 
 /// One session waits for another one that runs nothing.
 fn chain(text: DefinitionPayload) -> DerivedParticipants {
-    let blocker: Point = idle_session("51");
-    let mut waiter: Point = request("60");
-    waits_on(&mut waiter, vec![session_owner(&blocker)]);
-    waiter.statement = text;
-    let rows = [waiter, blocker];
+    waiters([("60", Some(session_owner(&idle_session::<Infallible>("51"))))], text)
+}
+
+/// The case about the first of these sessions. Each waits for whoever stands beside it, and 51 runs nothing.
+fn waiters<const N: usize>(
+    waiting: [(&str, Option<ActivityWaitOwner>); N],
+    text: DefinitionPayload,
+) -> DerivedParticipants {
+    let waiting = waiting.map(|(id, owner)| {
+        let mut waiter: Point = request(id);
+        waits_on(&mut waiter, owner.into_iter().collect());
+        waiter.statement = text.clone();
+        waiter
+    });
+    let rows: Vec<_> = waiting.into_iter().chain([idle_session("51")]).collect();
     let receipts: Vec<_> = rows.iter().map(receipt).collect();
     let receipts: BTreeMap<_, _> = rows.iter().zip(&receipts).map(|(row, one)| (row.key.clone(), one)).collect();
     let index = index(&rows);
@@ -102,7 +112,8 @@ fn a_case_says_that_the_server_hides_the_transactions_if_somebody_in_it_has_one_
 
 #[test]
 fn a_case_says_that_nobody_was_asked_who_blocks_whom_and_until_when() {
-    let taken = chain(DefinitionPayload::Unavailable { reason: PayloadUnavailable::NotCollected });
+    let missing = DefinitionPayload::Unavailable { reason: PayloadUnavailable::NotCollected };
+    let taken = waiters([("60", None)], missing.clone());
     let poll = StateSourceCoverage::collected("sessions".into(), 2);
     let after = Box::new(UnreadAnswer::Stopped(CollectionStop::TimedOut));
     let until = culprit_model::UtcInstant::parse("2026-01-17T10:06:00Z").unwrap();
@@ -111,6 +122,14 @@ fn a_case_says_that_nobody_was_asked_who_blocks_whom_and_until_when() {
     let said = said.render();
     assert!(said.contains("it isn't known for whom") && said.contains("from 2026-01-17T10:06:00Z on"), "{said}");
     assert_eq!(about_poll(&taken, &poll), []);
+
+    // What wasn't read is about the sessions of another case.
+    assert_eq!(about_poll(&chain(missing.clone()), &resting), []);
+    // Whoever is in front waits as well, and nobody knows for whom.
+    let nobody = ActivityWaitOwner::Unknown { native_id: "a table".into(), reason: UnknownWaitOwner::Other };
+    let in_front = session_owner(&request::<Infallible>("61"));
+    let unclear = waiters([("60", Some(in_front)), ("61", Some(nobody))], missing);
+    assert_eq!(about_poll(&unclear, &resting).len(), 1);
 }
 
 fn gaps(missing: Vec<MissingPart>, left_out: u32) -> Vec<String> {

@@ -240,7 +240,9 @@ impl Told {
     }
 
     fn unread(&self) -> Option<UnreadAnswer> {
-        self.frame.snapshot.coverage.unread_blockers.clone()
+        let reasons = &self.frame.snapshot.coverage.unread_blockers;
+        assert!(reasons.len() <= 1, "there is only one question");
+        reasons.first().cloned()
     }
 }
 

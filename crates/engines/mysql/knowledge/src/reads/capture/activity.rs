@@ -87,6 +87,6 @@ pub async fn capture<R: QueryRead>(
     let mut polled = ActivityFrame { context, snapshot, rows: frame.observations };
     let sessions = polled.snapshot.native_rows;
     polled.snapshot.coverage.unread_blockers =
-        frame.row_waits.ask(reader, &before, earlier, &mut polled.rows, sessions).await;
+        frame.row_waits.ask(reader, &before, earlier, &mut polled.rows, sessions).await.into_iter().collect();
     Ok(polled)
 }
