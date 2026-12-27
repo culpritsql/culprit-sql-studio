@@ -965,7 +965,7 @@ mod failure_tests {
     }
 
     /// The server's side of a connection whose TLS handshake gets no answer. Nothing else may arrive here.
-    fn silent_server() -> (std::net::TcpListener, Client, Arc<QuestionSessions>) {
+    async fn silent_server() -> (std::net::TcpListener, Client, Arc<QuestionSessions>) {
         let server = std::net::TcpListener::bind(("127.0.0.1", 0)).unwrap();
         let spec = ConnectionSpec {
             host: "127.0.0.1".into(),
@@ -975,6 +975,13 @@ mod failure_tests {
             ..Default::default()
         };
         let client = Client::new(&spec, crate::DRIVER.owner(), None).unwrap();
+        // The first statement of a process loads the messages in every language, and the first one of a client prepares TLS.
+        // Either can take longer than these tests wait for a connection, so a statement that ends at once does both.
+        let first = server.try_clone().unwrap();
+        let closed = tokio::task::spawn_blocking(move || drop(first.accept().unwrap()));
+        client.dispatch("SELECT 1".into(), vec![], QueryOutput::Native).await.unwrap_err();
+        closed.await.unwrap();
+        assert_eq!(client.shutdown(), SourceShutdown::Quiescent);
         let journal = Arc::new(QuestionSessions::default());
         client.journal_sessions(journal.clone());
         (server, client, journal)
@@ -999,7 +1006,7 @@ mod failure_tests {
 
     #[tokio::test]
     async fn a_server_that_opens_no_connection_was_sent_nothing() {
-        let (server, client, journal) = silent_server();
+        let (server, client, journal) = silent_server().await;
         let budget = CollectionBudget { total_timeout_ms: 300, statement_timeout_ms: 5000, ..Default::default() };
         for _ in 0..2 {
             let limited = client.with_budget(&budget, None).unwrap();
@@ -1015,7 +1022,7 @@ mod failure_tests {
 
     #[tokio::test]
     async fn a_caller_that_leaves_before_the_connection_is_open_leaves_nothing_behind() {
-        let (server, client, _) = silent_server();
+        let (server, client, _) = silent_server().await;
         let person = client.for_person(Duration::from_secs(1));
         let left = person.dispatch("SELECT 1".into(), vec![], QueryOutput::Display { rows: 1 });
         assert!(tokio::time::timeout(Duration::from_millis(200), left).await.is_err());
