@@ -367,8 +367,11 @@ fn parallel_from(cost: &str, maxdop: &str) -> Vec<Finding> {
 #[test]
 fn query_checks_report() {
     // The digest of the query's own identity. A finding keeps its ID only as long as this stays the same.
-    let recompiled = "compilation-policy:25d0d1f11f85472f45c99933c168348c16f344414361191527dda7a737f61bb2";
-    assert_reports(recompiled, Severity::Low, recompiles(1_000, 1_000.0));
+    assert_reports(
+        "compilation-policy:25d0d1f11f85472f45c99933c168348c16f344414361191527dda7a737f61bb2",
+        Severity::Low,
+        recompiles(1_000, 1_000.0),
+    );
     assert_reports("compile-queue:server", Severity::Low, waiting_to_compile(3.0));
     assert_reports("tuning-advice:forced-failing:42", Severity::Medium, forcing_fails(1_000.0));
     assert_reports("missing-index:app.orders(status)", Severity::Medium, requested_index(1_000_000.0, 100_000.0, 95.0));
