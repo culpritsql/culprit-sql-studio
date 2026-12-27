@@ -79,38 +79,72 @@ async fn answers(emulator: &Emulator, label: &str, until: &str) -> Vec<Vec<Value
         columns.map(|(name, kind)| Column { column_name: name.into(), column_type: kind.into() }).into_iter().collect();
     emulator.values(query, BTreeMap::new(), columns).await
 }
-pub(super) async fn run(emulator: &Arc<Emulator>, catalog: &SchemaCatalog) {
-    deployment::assert_compiled_template();
-    let (source, output) = crate::capture_fixtures::derived_diagnoses::derived_diagnosis_output(false, false);
-    assert_eq!(output.incidents[0].entry.revision.get(), 1);
-    assert_eq!(output.incidents[0].entry.lifecycle, DiagnosticLifecycle::Active);
+
+/// The same landed diagnosis supports the visibility boundary, the copied namespaces and the
+/// standalone freshness query. Publish it only after the boundary assertions in the visibility case.
+struct StagedDiagnosis {
+    source: CollectionDescription,
+    output: DerivedDiagnosis,
+    first: Scenario,
+    commands: Vec<String>,
+}
+
+impl StagedDiagnosis {
+    async fn stage(emulator: &Arc<Emulator>, catalog: &SchemaCatalog) -> Self {
+        deployment::assert_compiled_template();
+        let (source, output) = crate::capture_fixtures::derived_diagnoses::derived_diagnosis_output(false, false);
+        assert_eq!(output.incidents[0].entry.revision.get(), 1);
+        assert_eq!(output.incidents[0].entry.lifecycle, DiagnosticLifecycle::Active);
+        let first = Scenario::new(
+            Recovery::capture(
+                "adx:test",
+                catalog.digest(),
+                source.clone(),
+                output.clone().into_records().collect(),
+                6_100,
+            ),
+            emulator.clone(),
+        )
+        .await;
+        let commands = culprit_store_adx::query_assets::configured(binding(
+            &first.range,
+            output.description.analyzer.clone(),
+            output.description.rules_version.clone(),
+        ))
+        .unwrap()
+        .commands;
+        for command in &commands {
+            emulator.management(true, command);
+        }
+        deployment::assert_stored_bodies(emulator, &commands);
+        first.dispatch(emulator).await;
+        Self { source, output, first, commands }
+    }
+
+    async fn published(emulator: &Arc<Emulator>, catalog: &SchemaCatalog) -> Self {
+        let staged = Self::stage(emulator, catalog).await;
+        staged.first.publish(emulator).await;
+        staged
+    }
+
+    fn after(&self) -> String {
+        (self.output.incidents[0].entry.recorded_at.datetime() + chrono::Duration::days(8)).to_rfc3339()
+    }
+}
+
+pub(super) async fn published_diagnoses(emulator: &Arc<Emulator>, catalog: &SchemaCatalog) {
+    let staged = StagedDiagnosis::stage(emulator, catalog).await;
+    let after = staged.after();
+    let StagedDiagnosis { source, output, first, commands } = staged;
     let label = serde_json::to_string(&output.description.display.connection_alias).unwrap();
     let original_time = output.incidents[0].entry.recorded_at.datetime();
     let from = (original_time - chrono::Duration::minutes(1)).to_rfc3339();
     let until = (original_time + chrono::Duration::minutes(1)).to_rfc3339();
     let later = (original_time + chrono::Duration::days(7)).to_rfc3339();
-    let after = (original_time + chrono::Duration::days(8)).to_rfc3339();
     // The status only counts an incident of which there was news in the last seven days.
     let within_a_week = (original_time + chrono::Duration::days(6)).to_rfc3339();
     // An alert asks what arrived. All of it is about 2020, and it arrives while the test runs.
     let arrived = "ago(1h),now(),now()";
-    let first = Scenario::new(
-        Recovery::capture("adx:test", catalog.digest(), source.clone(), output.clone().into_records().collect(), 6_100),
-        emulator.clone(),
-    )
-    .await;
-    let commands = culprit_store_adx::query_assets::configured(binding(
-        &first.range,
-        output.description.analyzer.clone(),
-        output.description.rules_version.clone(),
-    ))
-    .unwrap()
-    .commands;
-    for command in &commands {
-        emulator.management(true, command);
-    }
-    deployment::assert_stored_bodies(emulator, &commands);
-    first.dispatch(emulator).await;
     let contract = serde_json::to_string(&first.range.manifest().contract.id().unwrap()).unwrap();
     let store = serde_json::to_string(first.range.store_id()).unwrap();
     assert_eq!(
@@ -463,11 +497,40 @@ pub(super) async fn run(emulator: &Arc<Emulator>, catalog: &SchemaCatalog) {
     );
     analyses::assert_shown_once(emulator, catalog, &output.description).await;
     analyses::assert_found_in_their_hours(emulator, catalog, &output.description).await;
-    arrivals::assert_arrivals(emulator, &first.range, &output.description).await;
-    arrivals::assert_counting(emulator, &first.range, &output.description).await;
-    arrivals::assert_rhythms(emulator, &first.range, &output.description).await;
-    arrivals::assert_open_incidents(emulator, &first.range, &output.description).await;
-    contradictions::assert_neither_is_shown(emulator, &first.range, &output.description).await;
     census::assert_published_counts(emulator, &after).await;
+}
+
+/// Each check uses the complete history, including late arrivals and replayed publications.
+pub(super) enum ArrivalCase {
+    Timeline,
+    IncidentAlerts,
+    FirstFindingAlerts,
+    LaterFindingAlerts,
+}
+
+pub(super) async fn incident_arrivals(emulator: &Arc<Emulator>, catalog: &SchemaCatalog, check: ArrivalCase) {
+    let staged = StagedDiagnosis::published(emulator, catalog).await;
+    arrivals::assert_arrivals(emulator, &staged.first.range, &staged.output.description, check).await;
+    census::assert_published_counts(emulator, &staged.after()).await;
+}
+
+pub(super) async fn several_analyses(emulator: &Arc<Emulator>, catalog: &SchemaCatalog) {
+    let staged = StagedDiagnosis::published(emulator, catalog).await;
+    arrivals::assert_counting(emulator, &staged.first.range, &staged.output.description).await;
+    census::assert_published_counts(emulator, &staged.after()).await;
+}
+
+pub(super) async fn operational_views(emulator: &Arc<Emulator>, catalog: &SchemaCatalog) {
+    let staged = StagedDiagnosis::published(emulator, catalog).await;
+    let (range, description) = (&staged.first.range, &staged.output.description);
+    arrivals::assert_rhythms(emulator, range, description).await;
+    arrivals::assert_open_incidents(emulator, range, description).await;
+    contradictions::assert_neither_is_shown(emulator, range, description).await;
+    census::assert_published_counts(emulator, &staged.after()).await;
+}
+
+pub(super) async fn query_store_views(emulator: &Arc<Emulator>, catalog: &SchemaCatalog) {
+    // The window examples call installed functions. The final freshness check needs a published incident.
+    StagedDiagnosis::published(emulator, catalog).await;
     query_store::assert_shared_cases(emulator, catalog).await;
 }

@@ -321,7 +321,9 @@ def warehouse_columns(program):
     rows = []
     for statement in json.loads(schema.stdout)["commands"]:
         if table := re.match(r"CREATE TABLE IF NOT EXISTS `(\w+)` \(\n", statement):
-            rows += [[table[1], name, kind] for name, kind in re.findall(r"^`(\w+)` (.*?),?$", statement, re.MULTILINE)]
+            # system.columns returns the type separately from the default expression.
+            for name, declaration in re.findall(r"^`(\w+)` (.*?),?$", statement, re.MULTILINE):
+                rows.append([table[1], name, declaration.partition(" DEFAULT ")[0]])
     return rows
 
 

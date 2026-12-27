@@ -21,6 +21,7 @@ use culprit_store_adx::ready::ReadyDispatcher;
 use culprit_store_adx::response::Column;
 use culprit_store_adx::response::QueryTable;
 use culprit_store_adx::sink::AdxStore;
+use query_helpers::ArrivalCase;
 use serde_json::{Value, json};
 use std::{
     collections::{BTreeMap, BTreeSet},
@@ -262,16 +263,71 @@ async fn missing_tables_and_columns(emulator: &Arc<Emulator>) {
     }
 }
 
-#[tokio::test]
-#[ignore = "Run only through dev/smoke-adx.py on its owned x86 Linux emulator; no Azure/ADX resources are used."]
-async fn functional_contract_and_canonical_sets() {
+// The supervisor gives each case a fresh emulator. An arrival case changes the ingestion-time policy,
+// and a publication case must begin before any other resource is visible.
+async fn database() -> (Arc<Emulator>, SchemaCatalog) {
     let port = std::env::var("CULPRIT_TEST_KUSTO_PORT").expect("owned emulator port").parse::<u16>().unwrap();
     assert!(port > 0);
     let emulator = Arc::new(Emulator { port });
     emulator.management(false,".create database CulpritFixture persist (@\"/kustodata/dbs/CulpritFixture/md\", @\"/kustodata/dbs/CulpritFixture/data\")");
     missing_tables_and_columns(&emulator).await;
-    let catalog = SchemaCatalog::new().unwrap();
-    query_helpers::run(&emulator, &catalog).await;
+    (emulator, SchemaCatalog::new().unwrap())
+}
+
+#[tokio::test]
+#[ignore = "Run only through dev/smoke-adx.py on its owned x86 Linux emulator; no Azure/ADX resources are used."]
+async fn published_diagnoses() {
+    let (emulator, catalog) = database().await;
+    query_helpers::published_diagnoses(&emulator, &catalog).await;
+}
+
+#[tokio::test]
+#[ignore = "Run only through dev/smoke-adx.py on its owned x86 Linux emulator; no Azure/ADX resources are used."]
+async fn incident_arrivals() {
+    let (emulator, catalog) = database().await;
+    query_helpers::incident_arrivals(&emulator, &catalog, ArrivalCase::Timeline).await;
+}
+
+#[tokio::test]
+#[ignore = "Run only through dev/smoke-adx.py on its owned x86 Linux emulator; no Azure/ADX resources are used."]
+async fn new_incident_alerts() {
+    let (emulator, catalog) = database().await;
+    query_helpers::incident_arrivals(&emulator, &catalog, ArrivalCase::IncidentAlerts).await;
+}
+
+#[tokio::test]
+#[ignore = "Run only through dev/smoke-adx.py on its owned x86 Linux emulator; no Azure/ADX resources are used."]
+async fn new_finding_alerts_first_window() {
+    let (emulator, catalog) = database().await;
+    query_helpers::incident_arrivals(&emulator, &catalog, ArrivalCase::FirstFindingAlerts).await;
+}
+
+#[tokio::test]
+#[ignore = "Run only through dev/smoke-adx.py on its owned x86 Linux emulator; no Azure/ADX resources are used."]
+async fn new_finding_alerts_next_window() {
+    let (emulator, catalog) = database().await;
+    query_helpers::incident_arrivals(&emulator, &catalog, ArrivalCase::LaterFindingAlerts).await;
+}
+
+#[tokio::test]
+#[ignore = "Run only through dev/smoke-adx.py on its owned x86 Linux emulator; no Azure/ADX resources are used."]
+async fn several_analyses() {
+    let (emulator, catalog) = database().await;
+    query_helpers::several_analyses(&emulator, &catalog).await;
+}
+
+#[tokio::test]
+#[ignore = "Run only through dev/smoke-adx.py on its owned x86 Linux emulator; no Azure/ADX resources are used."]
+async fn operational_views() {
+    let (emulator, catalog) = database().await;
+    query_helpers::operational_views(&emulator, &catalog).await;
+}
+
+#[tokio::test]
+#[ignore = "Run only through dev/smoke-adx.py on its owned x86 Linux emulator; no Azure/ADX resources are used."]
+async fn functional_contract_and_canonical_sets() {
+    let (emulator, catalog) = database().await;
+    query_helpers::query_store_views(&emulator, &catalog).await;
     provider_incident_readback(&emulator, &catalog).await;
     shared_resource_scopes(&emulator, &catalog).await;
     let first =
