@@ -3,7 +3,10 @@ use std::collections::BTreeSet;
 
 use culprit_model::{
     ObservationBounds, Result, UtcInstant,
-    coverage::{HiddenRows, OtherMembers, SourceFailure, SourcePart, SourceState, StateSourceCoverage, UnreadAnswer, UnreadCount},
+    coverage::{
+        HiddenRows, OtherMembers, SourceFailure, SourcePart, SourceState, StateSourceCoverage, UnreadAnswer,
+        UnreadCount,
+    },
     parse_utc_instant,
 };
 use serde::{Deserialize, Serialize};
