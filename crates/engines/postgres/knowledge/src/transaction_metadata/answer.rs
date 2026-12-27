@@ -86,6 +86,11 @@ impl TransactionMetadataAnswer {
             && (self.observation.is_some() || self.overflowed_backends.is_empty())
             && self.overflowed_backends.iter().all(|actor| actor.is_valid() && sessions.insert(actor))
     }
+    /// Only a valid observation distinguishes zero overflows from lost visibility.
+    fn observed_overflow_count(&self) -> Option<u32> {
+        (self.is_valid() && self.observation.is_some()).then_some(self.overflowed_backends.len() as u32)
+    }
+
     pub fn references(&self) -> impl Iterator<Item = &DiagnosticEvidenceRef> {
         std::iter::once(&self.basis).chain(self.observation.iter())
     }
@@ -104,9 +109,7 @@ culprit_protocol::own_answers! {
 
         fn history(&self) -> Vec<Message> {
             let Self::TransactionMetadata(value) = self;
-            let overflowed =
-                (value.is_valid() && value.observation.is_some()).then_some(value.overflowed_backends.len() as u32);
-            crate::incident_history::transaction_metadata(overflowed)
+            crate::incident_history::transaction_metadata(value.observed_overflow_count())
         }
 
         fn without_capture(&self) -> Option<Message> {
@@ -127,3 +130,6 @@ impl PostgresAnswer {
             && matches!(&answer.basis.native_key, NativeRecordIdentity::Activity(original) if original == key)
     }
 }
+
+#[cfg(test)]
+mod tests;
