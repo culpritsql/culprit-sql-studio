@@ -41,8 +41,7 @@ pub fn keep_original(
 ) -> Result<Keep<SnapshotDraft, CapturedOperationalRead>> {
     let unsupported = || DeliveryProblem::UnsupportedSchema.error();
     let header = read.description.observation.snapshot().ok_or_else(unsupported)?;
-    let (saved, keep) = (kind.saved().ok_or_else(unsupported)?, kind.keep(header.dataset).ok_or_else(unsupported)?);
-    access.require_owner(&saved.engine)?;
+    let keep = kind.keep(header.dataset).ok_or_else(unsupported)?;
     explain_captured(kind, read, access)?;
     Ok(keep)
 }

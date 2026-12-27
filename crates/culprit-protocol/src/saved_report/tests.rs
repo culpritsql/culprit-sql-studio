@@ -20,6 +20,7 @@ use std::{convert::Infallible, sync::LazyLock};
 mod history;
 
 const RIVER: EngineId = EngineId::from_static("river");
+const WELL: EngineId = EngineId::from_static("well");
 
 #[derive(Clone, Copy, Debug, PartialEq)]
 enum RiverDataset {
@@ -339,6 +340,16 @@ fn database() -> CollectionTarget {
     DatabaseIdentity::server(RIVER, "orders", "db.invalid", 1000, None).into()
 }
 
+/// The same place on a server of another engine.
+fn of_a_well(target: CollectionTarget) -> CollectionTarget {
+    match target {
+        CollectionTarget::Database(database) => DatabaseIdentity { engine: WELL, ..database }.into(),
+        CollectionTarget::Shared(resource) => {
+            CollectionTarget::Shared(SharedResourceIdentity { engine: WELL, ..resource })
+        }
+    }
+}
+
 fn shared(kind: SharedResourceKind) -> CollectionTarget {
     CollectionTarget::Shared(SharedResourceIdentity {
         engine: RIVER,
@@ -484,6 +495,19 @@ fn one_report_can_explain_captures_of_several_datasets() {
     let mut capture = Capture::basin();
     capture.source.snapshot.dataset = DatasetFields::Operational;
     assert_eq!(capture.explain(RiverReport::Basin, true).unwrap().1.len(), 3);
+}
+
+/// The capture of a well may have the same dataset and the same kind of place. The river still has nothing to say about it.
+#[test]
+fn a_capture_of_another_engine_is_refused_before_its_rows_are_read() {
+    let river = Capture::flood();
+    let accepts = |target: &CollectionTarget| report(RiverReport::Flood).accepts(target, &river.source.snapshot);
+    assert!(accepts(&river.source.target).is_ok());
+    assert_refused(accepts(&of_a_well(database())), DeliveryProblem::UnsupportedSchema);
+    let mut capture = Capture::flood();
+    capture.source.target = of_a_well(database());
+    let read = capture.lend(true).unwrap();
+    assert_refused(report(RiverReport::Flood).explain(&read), DeliveryProblem::UnsupportedSchema);
 }
 
 #[test]

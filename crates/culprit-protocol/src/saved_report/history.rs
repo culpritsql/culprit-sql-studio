@@ -72,9 +72,13 @@ pub struct SavedHistoryReport<Fact, Interval, Kind, Report> {
 }
 
 impl<Fact, Interval, Kind, Report> SavedHistoryReport<Fact, Interval, Kind, Report> {
-    /// Whether the report can be about such a capture. The caller asks before it opens a row.
+    /// Whether the report can be about such a capture. The caller asks before it opens a row: a history of another engine
+    /// may be perfectly valid.
     pub fn accepts(&self, target: &CollectionTarget) -> Result<()> {
-        if self.place.holds(target) { Ok(()) } else { Err(DeliveryProblem::UnsupportedSchema.error()) }
+        if target.engine() != self.engine || !self.place.holds(target) {
+            return Err(DeliveryProblem::UnsupportedSchema.error());
+        }
+        Ok(())
     }
 
     pub fn explain(&self, history: &SavedHistory<'_, Fact, Interval>) -> Result<Report> {

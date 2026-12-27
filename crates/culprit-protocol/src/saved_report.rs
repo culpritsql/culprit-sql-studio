@@ -222,8 +222,8 @@ impl<Fact, Kind, Dataset: PartialEq, Report> SavedReport<Fact, Kind, Dataset, Re
         if let ReadSources::Only(sources) = self.sources { Some(sources) } else { None }
     }
 
-    /// Whether the report can be about such a capture. The caller asks before it opens a row: a capture of something
-    /// else may be perfectly valid, and so may one that asked none of the report's sources.
+    /// Whether the report can be about such a capture. The caller asks before it opens a row: a capture of another engine
+    /// or of something else may be perfectly valid, and so may one that asked none of the report's sources.
     pub fn accepts(
         &self,
         target: &CollectionTarget,
@@ -243,7 +243,7 @@ impl<Fact, Kind, Dataset: PartialEq, Report> SavedReport<Fact, Kind, Dataset, Re
     }
 
     fn is_about(&self, target: &CollectionTarget, dataset: &DatasetFields<Dataset>) -> Result<()> {
-        if !self.datasets.contains(dataset) || !self.place.holds(target) {
+        if target.engine() != self.engine || !self.datasets.contains(dataset) || !self.place.holds(target) {
             return Err(DeliveryProblem::UnsupportedSchema.error());
         }
         Ok(())

@@ -35,8 +35,8 @@ impl MssqlCaptureAnalysis {
         context: NativeReadContext,
         access: EngineAccess,
     ) -> Result<LocalSnapshotReport> {
-        // The dataset fits the report by now. Another owner means that the capture contradicts itself, even without a row.
-        access.require_owner(MSSQL).map_err(|_| locate_error!(invalid()))?;
+        // A capture of another engine isn't what these reports are about, even without a row.
+        access.require_owner(MSSQL).map_err(|_| DeliveryProblem::UnsupportedSchema.error())?;
         match self {
             MssqlCaptureAnalysis::Compilation => {
                 let input = SingleSource::local(read)?.input;

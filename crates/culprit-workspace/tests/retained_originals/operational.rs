@@ -384,7 +384,7 @@ async fn standalone_empty_failure_and_memory_reports_are_bound_to_the_original_s
         )
         .unwrap_err()
         .detail,
-        DeliveryProblem::Integrity.error().detail,
+        DeliveryProblem::UnsupportedSchema.error().detail,
     );
 
     let (memory, _) = crate::capture_fixtures::observations::memory_failure_evidence();

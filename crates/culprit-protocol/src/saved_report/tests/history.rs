@@ -78,6 +78,8 @@ fn a_history_of_something_else_is_refused_before_its_intervals_are_read() {
     assert!(tides().accepts(&shared(SharedResourceKind::Instance)).is_ok());
     assert_refused(tides().accepts(&shared(SharedResourceKind::Pool)), DeliveryProblem::UnsupportedSchema);
     assert_refused(tides().accepts(&database()), DeliveryProblem::UnsupportedSchema);
+    let another_engine = of_a_well(shared(SharedResourceKind::Instance));
+    assert_refused(tides().accepts(&another_engine), DeliveryProblem::UnsupportedSchema);
 }
 
 #[test]

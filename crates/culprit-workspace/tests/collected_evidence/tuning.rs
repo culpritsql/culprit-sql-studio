@@ -268,9 +268,12 @@ async fn local_tuning_requires_its_vendor_and_complete_original_instance_owner()
         } else {
             Fixture::new(source, records).await.read_families(&[family]).await
         };
+        // Another engine's capture is no broken one. It is only not what this report is about.
+        let problem =
+            if wrong == "foreign-engine" { DeliveryProblem::UnsupportedSchema } else { DeliveryProblem::Integrity };
         assert_eq!(
             own_reports::tuning::explain(&capture).unwrap_err().detail,
-            Some(ErrorDetail::Delivery(DeliveryProblem::Integrity)),
+            Some(ErrorDetail::Delivery(problem)),
             "{wrong}",
         );
     }
