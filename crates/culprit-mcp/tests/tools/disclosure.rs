@@ -1074,7 +1074,10 @@ impl SweepWarehouse {
             plan::{DefinitionPayload, digest},
             time::SourceContinuity,
         };
-        use culprit_model::{derived_diagnosis::DerivedDisplayContext, plan::NodeKind};
+        use culprit_model::{
+            derived_diagnosis::{DerivedDisplayContext, DerivedOutputCoverage::Evaluated, DerivedOutputCoverageSet},
+            plan::NodeKind,
+        };
         use culprit_protocol::{
             IncidentDatabaseSelector, IncidentReadGap, PublishedResourceCoverage, PublishedResourceGap,
             PublishedResourcePosition, PublishedResourceTime, WarehouseFleetFreshness, WarehouseFleetReport,
@@ -1210,6 +1213,12 @@ impl SweepWarehouse {
                     recent_regressions: 1,
                     recent_changes: 2,
                     input_read_complete: true,
+                    output_coverage: Some(DerivedOutputCoverageSet {
+                        incidents: Evaluated,
+                        findings: Evaluated,
+                        changes: Evaluated,
+                    }),
+                    left_out: None,
                     limitations: vec![],
                     telemetry: None,
                 }

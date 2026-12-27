@@ -219,6 +219,7 @@ mod tests {
     use super::*;
     use crate::WarehouseDelegation;
     use culprit_core::{Report, WarehouseArtifactRecord, WarehouseArtifactReport, WarehouseDefinitionArtifact};
+    use culprit_model::derived_diagnosis::{DerivedOutputCoverage::Evaluated, DerivedOutputCoverageSet};
     use culprit_model::plan::{DefinitionPayload, NodeKind};
     use culprit_protocol::{
         WarehouseArtifactScope, WarehouseArtifactText, WarehouseFleetFreshness, WarehouseFleetReport,
@@ -387,7 +388,7 @@ mod tests {
                 active_incidents: 1,
                 high_finding_resources: 1,
                 regression_resources: 1,
-                stale_or_partial_resources: 0,
+                stale_or_partial_resources: 1,
             },
             rows: vec![
                 WarehouseFleetRowFacts {
@@ -398,7 +399,7 @@ mod tests {
                     connection_alias: Some("orders-prod".into()),
                     environment: Some("production".into()),
                     shared_group: None,
-                    freshness: WarehouseFleetFreshness::Observed,
+                    freshness: WarehouseFleetFreshness::Partial,
                     latest_collected_from: "2026-11-25T12:00:00Z".into(),
                     latest_collected_until: "2026-11-25T12:01:00Z".into(),
                     latest_observed_from: Some("2026-11-25T11:55:00Z".into()),
@@ -410,6 +411,15 @@ mod tests {
                     recent_regressions: 1,
                     recent_changes: 3,
                     input_read_complete: true,
+                    output_coverage: Some(DerivedOutputCoverageSet {
+                        incidents: Evaluated,
+                        findings: Evaluated,
+                        changes: Evaluated,
+                    }),
+                    left_out: culprit_protocol::derived_diagnosis::DerivedLeftOut::new(
+                        1,
+                        ["private-check", "private-check", "other-check"],
+                    ),
                     limitations: vec![],
                     telemetry: None,
                 }
@@ -457,6 +467,11 @@ mod tests {
         let fleet_json = body(&fleet_res);
         assert_eq!(fleet_json["rows"][0]["connection_alias"], "orders-prod");
         assert_eq!(fleet_json["rows"][0]["active_incidents"], 1);
+        assert_eq!(fleet_json["rows"][0]["input_read_complete"], true);
+        assert_eq!(fleet_json["rows"][0]["output_coverage"]["findings"]["state"], "evaluated");
+        assert_eq!(fleet_json["rows"][0]["incidents_omitted"], 1);
+        assert_eq!(fleet_json["rows"][0]["findings_omitted"], 3);
+        assert!(!fleet_json.to_string().contains("private-check"));
         assert_eq!(fleet_json["rows"][0]["recent_changes"], 3);
         assert_eq!(fleet_json["rows"][0]["recent_regressions"], 1);
         assert_eq!(fleet_json["rows"][0]["needs_attention"], true);

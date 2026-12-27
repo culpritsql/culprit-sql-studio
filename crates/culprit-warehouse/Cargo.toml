@@ -16,6 +16,7 @@ test-support = []
 [dependencies]
 async-trait.workspace = true
 chrono.workspace = true
+futures-util.workspace = true
 tokio.workspace = true
 tokio-util.workspace = true
 culprit-protocol.workspace = true
