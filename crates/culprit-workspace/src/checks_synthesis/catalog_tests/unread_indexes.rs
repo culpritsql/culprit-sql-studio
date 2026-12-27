@@ -36,8 +36,17 @@ async fn judged<const N: usize>(
         let selected = originals.each_ref();
         let replayed = policy.replay(&selected, "2020-02-01T00:00:00Z", &display, vec![], after(&kept));
         let (output, hours) = replayed.map(|replayed| (replayed.diagnosis, replayed.hours)).unwrap();
-        let [AnalyzedHour { page, .. }] = <[AnalyzedHour; 1]>::try_from(hours).unwrap();
-        kept.hours.push(page);
+        let unread = originals
+            .iter()
+            .filter_map(|original| original.source().observation.snapshot())
+            .flat_map(|snapshot| &snapshot.sources)
+            .any(|source| source.unread_use.is_some());
+        if unread {
+            assert!(hours.is_empty(), "missing counters cannot count toward a week without reads");
+        } else {
+            let [AnalyzedHour { page, .. }] = <[AnalyzedHour; 1]>::try_from(hours).unwrap();
+            kept.hours.push(page);
+        }
         last = Some(output);
     }
     let last = last.expect("at least one day");
